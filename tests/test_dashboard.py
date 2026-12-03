@@ -139,7 +139,7 @@ V = v1
 check("header and info", V.title.text() == "core1" and "Cisco" in V.sub.text() and V.info.rowCount() >= 3)
 check("latest checks with the worst first", V.checks.rowCount() == 1 and V.checks.item(0, 1).text() == "WARN")
 check("buttons reflect what the device supports", V.buttons["ssh"].isEnabled() and V.buttons["backup"].isEnabled() and not V.buttons["snmp"].isEnabled())
-Vf = A.DeviceView([x for x in db.list_devices() if x["name"] == "edge-fw"][0]); check("an API firewall has no SSH button but can open its web page", not Vf.buttons["ssh"].isEnabled() and Vf.buttons["web"].isEnabled() and Vf.buttons["backup"].isEnabled())
+Vf = A.DeviceView([x for x in db.list_devices() if x["name"] == "edge-fw"][0]); check("an API firewall has an SSH button (its SSH login, asked for when none is stored) and can open its web page", Vf.buttons["ssh"].isEnabled() and Vf.buttons["web"].isEnabled() and Vf.buttons["backup"].isEnabled())
 Vf.close()
 check("history lists every check, ticked; Trends gets the numbers", list(V.keys) == ["CPU", "Events"] and [c for c, _p in V.panels.line_series()] == ["cpu"]
       and [p.checks for p in V.panels.panels] == [["cpu"], ["events"]])

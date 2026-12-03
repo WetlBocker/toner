@@ -27,10 +27,24 @@ class Probe:
         return self.state != "down"
 
 
+def by_ssh(dev):
+    """A FortiGate or Palo Alto saved with an SSH login and no API key: its checks go over SSH, so SSH is the port to try."""
+    if not (dev or {}).get("vendor") in API_PORTS:
+        return False
+    from core import profiles
+    try:
+        return not profiles.api_secret(dev) and profiles.has_ssh_login(dev)
+    except Exception:                                      # no vault open: as before, its API port
+        return False
+
+
 def management_port(dev):
-    """SSH for the SSH vendors (the device's own port, else the default SSH port); the API port for Fortinet and Palo Alto."""
+    """SSH for the SSH vendors (the device's own port, else the default SSH port); the API port for Fortinet and Palo Alto, or the
+    default SSH port when one is checked over SSH because it has no API key (by_ssh)."""
     dev = dev or {}
     if dev.get("vendor") in API_PORTS:
+        if by_ssh(dev):
+            return int(db.get_setting("default_ssh_port") or 22)       # (its Port field is its API's)
         return int(dev.get("port") or API_PORTS[dev["vendor"]])
     return int(dev.get("port") or db.get_setting("default_ssh_port") or 22)
 
@@ -40,7 +54,8 @@ def probe(dev, host=None, port=None, timeout=5):
     dev = dev or {}
     host = host or dev.get("host") or ""
     port = int(port or management_port(dev))
-    cfg = None if dev.get("vendor") in API_PORTS else proxy.for_device(dev if dev.get("name") else None, host)      # the API connects directly
+    direct = dev.get("vendor") in API_PORTS and not by_ssh(dev)
+    cfg = None if direct else proxy.for_device(dev if dev.get("name") else None, host)      # the API connects directly; SSH as the checks go
     t0 = time.time()
     ms = lambda: (time.time() - t0) * 1000
     try:

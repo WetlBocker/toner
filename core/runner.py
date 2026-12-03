@@ -112,14 +112,15 @@ def snmp_extras(dev, thresholds, opts, have, on_check=None, only=None):
     return [r for r in rows if r.check != "reachability"]
 
 
-SSH_FILL = {"fortinet": ("cpu", "memory", "uptime"), "paloalto": ("cpu", "memory", "uptime", "firmware")}
+SSH_FILL = {"fortinet": ("cpu", "memory", "uptime", "firmware"), "paloalto": ("cpu", "memory", "uptime", "firmware")}
 FG_COMMANDS = {"cpu": 'get system performance status | grep "CPU states"', "memory": "get system performance status | grep Memory",
-               "uptime": "get system performance status | grep Uptime"}       # one line each, so the pager never starts
+               "uptime": "get system performance status | grep Uptime", "firmware": "get system status | grep Version"}   # one line each, so the pager never starts
 
 
-def ssh_extras(dev, thresholds, opts, wanted, on_check=None):
-    """A FortiGate's or Palo Alto's CPU, memory, uptime (and Palo Alto's version) from its command line, with the SSH login stored on
-    it, for the `wanted` subjects: a row for each it could read. A failed session is one ssh ERROR row."""
+def ssh_extras(dev, thresholds, opts, wanted, on_check=None, strict=False):
+    """A FortiGate's or Palo Alto's CPU, memory, uptime and version from its command line, with the SSH login stored on it, for the
+    `wanted` subjects: a row for each it could read. A failed session is one ssh ERROR row; strict=True raises it instead (a device
+    checked by SSH alone, whose run then fails as any other device's login does)."""
     from core import cmdrun
     from drivers import fortinet, paloalto, sshbase
     vendor, rows = dev["vendor"], []
@@ -131,9 +132,11 @@ def ssh_extras(dev, thresholds, opts, wanted, on_check=None):
             text = "\n".join(o for _c, o in cmdrun.run_cli(dev, [FG_COMMANDS[s] for s in SSH_FILL[vendor] if s in wanted], opts,
                                                            device_type="fortinet_readonly", before=lambda c: not c._vdoms))
             cpu, mem, up = fortinet.cli_cpu(text), fortinet.cli_memory(text), re.search(r"^Uptime:.*$", text, re.M)
+            model, version = fortinet.cli_version(text)
             read = {"cpu": lambda: cpu is not None and drv.level_check("cpu", cpu),
                     "memory": lambda: mem is not None and drv.level_check("memory", mem),
-                    "uptime": lambda: up and drv.uptime_row(sshbase.uptime_hours(up.group(0)))}
+                    "uptime": lambda: up and drv.uptime_row(sshbase.uptime_hours(up.group(0))),
+                    "firmware": lambda: version and drv.result("firmware", OK, version, model)}
         else:
             text = "\n".join(o for _c, o in cmdrun.run_cli(dev, (["show system info"] if {"uptime", "firmware"} & set(wanted) else [])
                                                            + (["show system resources"] if {"cpu", "memory"} & set(wanted) else []), opts))
@@ -143,6 +146,8 @@ def ssh_extras(dev, thresholds, opts, wanted, on_check=None):
                     "uptime": lambda: drv.uptime_row(paloalto.uptime_hours(paloalto.cli_field(text, "uptime"))),
                     "firmware": lambda: sw and drv.result("firmware", OK, sw, paloalto.cli_field(text, "model"))}
     except Exception as e:
+        if strict:
+            raise
         return [Result(dev["name"], "ssh", ERROR, "", "SSH: " + Driver.explain(e))]
     for s in SSH_FILL[vendor]:
         try:
@@ -160,10 +165,11 @@ def tagged(row, source, failed="", main="API"):
     return dataclasses.replace(row, message=f"{msg}; the {main} check failed: {failed}" if failed else msg)
 
 
-def fill_gaps(dev, thresholds, opts, res, on_check=None, signed_in=True):
+def fill_gaps(dev, thresholds, opts, res, on_check=None, signed_in=True, ssh=True):
     """After a device's own driver: the CPU, memory, storage, uptime and interfaces it did not give, or failed at, by SNMP once that
     is set up, each filled row saying so; then, on a FortiGate or Palo Alto, what is still missing over SSH (SSH_FILL) with the SSH
-    login stored on it. A main ERROR row goes once all it covers is filled. signed_in=False: the run raised."""
+    login stored on it. A main ERROR row goes once all it covers is filled. signed_in=False: the run raised. ssh=False: SSH is not
+    tried (it is what just failed, on a device checked by SSH alone; a second try with a refused password only helps lock it out)."""
     vendor, name = dev["vendor"], dev["name"]
     if not vendors.fills(vendor):
         return res
@@ -177,7 +183,7 @@ def fill_gaps(dev, thresholds, opts, res, on_check=None, signed_in=True):
     failed = {s: rows[0].message for s, rows in about.items() if rows and all(r.status == ERROR for r in rows)}
     wanted = [s for s in on if s in failed or not about[s] and (s != "firmware" or not signed_in)]
     snmp_on = profiles.snmp_configured(dev)
-    ssh_on = bool(set(wanted) & set(by_ssh)) and bool((dev.get("username") or "").strip()) and bool(profiles.ssh_secret(dev))
+    ssh_on = ssh and bool(set(wanted) & set(by_ssh)) and bool((dev.get("username") or "").strip()) and bool(profiles.ssh_secret(dev))
     if not wanted or not (snmp_on or ssh_on):
         return res
     by_snmp = [s for s in wanted if s in checks.SUBJECTS]
@@ -198,6 +204,39 @@ def fill_gaps(dev, thresholds, opts, res, on_check=None, signed_in=True):
         covers = [s for s in on if r.check in (s, gov[s])]
         return own(r) and r.status == ERROR and covers and all(s in done for s in covers)
     return [r for r in res if not dropped(r)] + [tagged(r, src, failed.get(r.check, ""), main) for r, src in filled] + errors
+
+
+NO_LOGIN = "No {secret} and no SSH login stored for this device: add either under Edit device > Access."
+API_ONLY = {"fortinet": "HA, VPN, licences, certificates, interfaces, FortiAPs, FortiSwitches, routing and the rest",
+            "paloalto": "sessions, HA, interfaces, routing, licences, content updates, disk, Panorama and the last commit"}
+
+
+def without_api(dev, thresholds, opts, drv, on_check=None):
+    """A FortiGate or Palo Alto saved with an SSH login and no API key: the API is not tried (an empty key is only ever refused).
+    CPU, memory, uptime and version are read over SSH, storage and interfaces by SNMP once that is set up, and one N/A row says
+    what the API key would add. A failed SSH sign-in raises, so the run reports it as any device's failed login."""
+    vendor, name = dev["vendor"], dev["name"]
+    secret = vendors.get(vendor)["secret"]
+    if not profiles.has_ssh_login(dev):
+        raise AuthRejected(NO_LOGIN.format(secret=secret))
+    on = lambda s: checks.key(vendor, checks.governs(vendor, s)) not in opts["disabled"]
+    wanted = [s for s in SSH_FILL[vendor] if on(s)]
+    rows = ssh_extras(dev, thresholds, opts, wanted, on_check, strict=True) if wanted else []
+    for r in rows:
+        if r.check == "firmware" and r.status == OK:
+            drv.found_software(r.value)                    # the Version column, as the API's run would have kept it
+    rows = [tagged(r, "SSH") for r in rows]
+    done = {r.check for r in rows}
+    by_snmp = [s for s in checks.SUBJECTS if on(s) and s not in done]
+    if by_snmp and profiles.snmp_configured(dev):
+        got = snmp_extras(dev, thresholds, opts, rows, on_check, only=by_snmp)
+        rows += [tagged(r, "SNMP") if r.status != ERROR else r for r in got if r.check in by_snmp or r.status == ERROR]
+    if wanted and not done:
+        rows.append(Result(name, "ssh", WARN, "", "Signed in over SSH, but CPU, memory, uptime and version could not be read"
+                                                 + (" (a FortiGate with VDOMs is not read over SSH)" if vendor == "fortinet" else "")))
+    rows.append(Result(name, "api", NA, "", f"No {secret} stored, so the checks use the SSH login. Add the {secret} under "
+                                            f"Edit device > Access for {API_ONLY.get(vendor, 'the checks the API answers')}."))
+    return rows
 
 
 def _no_login(dev, opts):
@@ -229,17 +268,21 @@ def run_one(dev, thresholds, opts=None, on_check=None):
             drv = DRIVERS[dev["vendor"]](dev, thresholds, opts)
             drv.on_check = on_check
             drv.custom = custom.for_device(dev, opts.get("custom"))        # user-defined checks that apply here
-            res = drv.run()
-            keep_software(dev, drv)
-            if not getattr(drv, "wan_in_run", True) and ifaces.wan_capable(dev["vendor"]) and drv.enabled("wan usage"):
-                drv.safe(res, "wan usage", drv.wan_usage)                  # by SNMP once it is set up (Driver.interface_counters)
-            if dev["vendor"] in vendors.SNMP_EXTRAS and profiles.snmp_configured(dev):
-                res += snmp_extras(dev, thresholds, opts, res, on_check)     # the managers: CPU, memory, storage, uptime, interfaces by SNMP, beside the API
-            elif vendors.fills(dev["vendor"]):
-                try:                                                         # what the device's own checks lacked or failed at, by SNMP or SSH;
-                    res = fill_gaps(dev, thresholds, opts, res, on_check)    # a failure here never costs the device its own rows
-                except Exception:
-                    quiet.ignored()
+            if vendors.api_or_ssh(dev["vendor"]) and not profiles.api_secret(dev):
+                res = without_api(dev, thresholds, opts, drv, on_check)     # no API key: SSH (and SNMP) instead, nothing more to fill
+                keep_software(dev, drv)
+            else:
+                res = drv.run()
+                keep_software(dev, drv)
+                if not getattr(drv, "wan_in_run", True) and ifaces.wan_capable(dev["vendor"]) and drv.enabled("wan usage"):
+                    drv.safe(res, "wan usage", drv.wan_usage)              # by SNMP once it is set up (Driver.interface_counters)
+                if dev["vendor"] in vendors.SNMP_EXTRAS and profiles.snmp_configured(dev):
+                    res += snmp_extras(dev, thresholds, opts, res, on_check)     # the managers: CPU, memory, storage, uptime, interfaces by SNMP, beside the API
+                elif vendors.fills(dev["vendor"]):
+                    try:                                                     # what the device's own checks lacked or failed at, by SNMP or SSH;
+                        res = fill_gaps(dev, thresholds, opts, res, on_check)    # a failure here never costs the device its own rows
+                    except Exception:
+                        quiet.ignored()
             res += custom.run_network(dev, drv.custom)                       # web, port, certificate, ping, SNMP
             if "all:support" not in opts.get("disabled", ()):
                 res += support.rows(dev, thresholds)                         # support, warranty and licence dates kept in the device's fields
@@ -263,7 +306,8 @@ def run_one(dev, thresholds, opts=None, on_check=None):
             try:                                   # web, port, certificate and ping checks do not need the login
                 rows += _no_login(dev, opts)
                 if not _transient(e):              # nor does SNMP; a device that did not answer is not filled
-                    rows += fill_gaps(dev, thresholds, opts, [], on_check, signed_in=False)
+                    by_api = not (vendors.api_or_ssh(dev["vendor"]) and not profiles.api_secret(dev))      # (SSH is what failed otherwise)
+                    rows += fill_gaps(dev, thresholds, opts, [], on_check, signed_in=False, ssh=by_api)
             except Exception:
                 quiet.ignored()
             return rows

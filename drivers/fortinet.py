@@ -45,6 +45,13 @@ def cli_memory(text):
     return float(m.group(1)) if m else None
 
 
+def cli_version(text):
+    """(model, version) from the `Version:` line of `get system status`, 'Version: FortiGate-60F v7.4.3,build2573,240201 (GA.F)' ->
+    ('FortiGate-60F', 'v7.4.3'), the version as the API gives it; ('', '') when there is none."""
+    m = re.search(r"^Version:\s*(\S+)\s+(v[\d.]+)", text, re.M)
+    return (m.group(1), m.group(2)) if m else ("", "")
+
+
 class FortinetDriver(Driver):
     wan_in_run = True                    # its run reads wan usage from the interface list it already has
 

@@ -32,6 +32,7 @@ MiB Swap:   4000.0 total,   3560.0 free,    440.0 used.    635.2 avail Mem
 FG_CPU = "CPU states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq"
 FG_MEM = "Memory: 2042628k total, 1187340k used (58.1%), 589720k free (28.9%), 265568k freeable (13.0%)"
 FG_UP = "Uptime: 31 days,  4 hours,  0 minutes"
+FG_VER = "Version: FortiGate-60F v7.4.3,build2573,240201 (GA.F)"
 
 print("== Palo Alto")
 cpu, mem = paloalto.cpu_memory(PA_TOP)
@@ -95,7 +96,8 @@ def fake_cli(dev, commands, opts=None, read_timeout=30, device_type=None, before
     CLI["calls"].append((dev["name"], list(commands), device_type))
     if CLI["raise"]: raise CLI["raise"]
     canned = {'get system performance status | grep "CPU states"': FG_CPU, "get system performance status | grep Memory": FG_MEM,
-              "get system performance status | grep Uptime": FG_UP, "show system info": PA_INFO, "show system resources": CLI["top"]}
+              "get system performance status | grep Uptime": FG_UP, "get system status | grep Version": FG_VER,
+              "show system info": PA_INFO, "show system resources": CLI["top"]}
     return [(c, canned[c]) for c in commands]
 cmdrun.run_cli = fake_cli
 SNMP_ON = [False]
@@ -107,7 +109,7 @@ def named(rows, c): return [r for r in rows if r.check == c]
 def api(name, *rows): return [R(name, c, s, "1", m) for c, s, m in rows]
 def show(rows): return [(r.check, r.status, r.value, r.message) for r in rows]
 
-check("SSH_FILL as given", runner.SSH_FILL == {"fortinet": ("cpu", "memory", "uptime"), "paloalto": ("cpu", "memory", "uptime", "firmware")})
+check("SSH_FILL as given", runner.SSH_FILL == {"fortinet": ("cpu", "memory", "uptime", "firmware"), "paloalto": ("cpu", "memory", "uptime", "firmware")})
 reset(); out = fill(api("fw", ("cpu", "OK", ""), ("memory", "OK", ""), ("firmware", "OK", ""), ("interfaces", "OK", "")))
 up = named(out, "uptime")
 check("Fortinet, no API uptime, no SNMP: one run_cli call, fortinet_readonly, exactly the Uptime command",
@@ -161,7 +163,9 @@ out = fill(api("fw", ("cpu", "OK", ""), ("memory", "OK", ""), ("firmware", "OK",
 check("an SNMP ERROR row for a subject SSH then fills is dropped", [(r.status, r.message) for r in named(out, "uptime")] == [("OK", "via SSH")], show(out))
 SD.SnmpDriver.run = SD_run
 reset(); out = fill(api("fw", ("cpu", "OK", ""), ("memory", "OK", ""), ("uptime", "OK", ""), ("firmware", "ERROR", "HTTP 500"), ("interfaces", "OK", "")))
-check("a FortiGate's firmware is not read over SSH", CLI["calls"] == [] and [r.status for r in named(out, "firmware")] == ["ERROR"], (CLI["calls"], show(out)))
+check("a FortiGate's firmware the API failed at is read over SSH, model and version as the API gives them",
+      CLI["calls"] == [("fw", ["get system status | grep Version"], "fortinet_readonly")]
+      and [(r.status, r.value, r.message) for r in named(out, "firmware")] == [("OK", "v7.4.3", "FortiGate-60F, via SSH; the API check failed: HTTP 500")], (CLI["calls"], show(out)))
 reset(); out = fill(api("pa", ("resources", "OK", ""), ("uptime", "OK", ""), ("firmware", "ERROR", "HTTP 403")), dev=pa)
 check("a Palo Alto firmware ERROR: show system info only, firmware filled, the ERROR row gone",
       [c[1] for c in CLI["calls"]] == [["show system info"]] and show(named(out, "firmware")) == [("firmware", "OK", "11.1.4", "PA-VM, via SSH; the API check failed: HTTP 403")], (CLI["calls"], show(out)))
@@ -195,6 +199,7 @@ runner.reachability = lambda d, o: []; runner.resolve_host = lambda h: None; run
 real_fill = runner.fill_gaps
 def boom(*a, **k): raise RuntimeError("fill broke")
 runner.fill_gaps = boom
+db.set_secret(db.secret_name("fg9"), "api-token")
 out = runner.run_one({"name": "fg9", "vendor": "fortinet", "host": "h"}, TH, dict(OPTS))
 check("fill_gaps raises: the driver's rows kept, no connection row", [r.check for r in out][:2] == ["cpu", "memory"] and not named(out, "connection"), show(out))
 runner.fill_gaps = real_fill; runner.reachability, runner.resolve_host, runner.DRIVERS["fortinet"] = real_reach, real_resolve, real_fg

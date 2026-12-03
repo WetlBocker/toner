@@ -1503,7 +1503,7 @@ class SessionsTab(QWidget):
                 if not p.connected():
                     p.connect_now()
                 return p
-        spec = self._spec({"name": dev["name"], "kind": "ssh", "host": dev["host"], "port": dev.get("port") or int(db.get_setting("default_ssh_port")),
+        spec = self._spec({"name": dev["name"], "kind": "ssh", "host": dev["host"], "port": vendors.ssh_port(dev, int(db.get_setting("default_ssh_port") or 22)),
                            "device": dev["name"], "org": dev.get("org"), "options": {"paging": True}})
         self.open_spec(spec)
         return self.current_pane()

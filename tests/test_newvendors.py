@@ -315,8 +315,8 @@ print("== SSH and SNMP beside the API on ISE, FMC and SD-WAN")
 from core import cmdrun, profiles, runner
 check("the three have a command line type for SSH, and one account serves the API and SSH", vendors.CLI_TYPES["ciscoise"] == "cisco_ios" and vendors.CLI_TYPES["ciscofmc"] == "cisco_ftd"
       and vendors.CLI_TYPES["ciscosdwan"] == "cisco_viptela" and all(vendors.shared_login(v) for v in ("ciscoise", "ciscofmc", "ciscosdwan")) and not vendors.shared_login("fortinet"))
-check("an SSH session can be opened to them, as to a switch, and the Command Runner takes them (a FortiGate keeps its SSH login for the Command Runner only, as before)",
-      all(vendors.ssh_reachable(v) for v in ("ciscoise", "ciscofmc", "ciscosdwan", "cisco")) and not vendors.ssh_reachable("fortinet") and not vendors.ssh_reachable("meraki")
+check("an SSH session can be opened to them, as to a switch and to a FortiGate or Palo Alto with its SSH login, and the Command Runner takes them",
+      all(vendors.ssh_reachable(v) for v in ("ciscoise", "ciscofmc", "ciscosdwan", "cisco", "fortinet", "paloalto")) and not vendors.ssh_reachable("meraki")
       and cmdrun.kind_of({"vendor": "ciscofmc"}) == "cli")
 db.save_device(dict(name="ise-pan", vendor="ciscoise", host="10.0.0.40", port=0, platform="", username="admin", site="", verify_ssl=0, ha_expected=0, enabled=1, location="", details="", folder_id=None))
 db.set_secret(db.secret_name("ise-pan"), "api-pw")
@@ -332,10 +332,11 @@ check("the FMC dialog asks for Username and Password, offers an optional SSH pas
 g.close()
 for v in ("fortinet", "paloalto"):
     g = I.DeviceDialog(); g.vendor.setCurrentIndex(g.vendor.findData(v))
-    check(f"the {v} dialog says its SSH login also serves the checks the API cannot answer (the checks fill CPU, memory and uptime with it)",
+    check(f"the {v} dialog says its SSH login is enough without an API key, and also serves the checks the API cannot answer",
           g.access.labelForField(g.username).text() == "SSH user name"
-          and g.username.placeholderText() == "optional, for the Command Runner, config backups and checks the API can't answer"
-          and g.username.toolTip().endswith("The checks use the API key, and this login for what the API can't answer."),
+          and g.username.placeholderText() == "the SSH login: enough on its own, or beside the API key"
+          and g.username.toolTip().startswith("An SSH login is enough without an API key")
+          and "this login for what the API can't answer" in g.username.toolTip(),
           (g.username.placeholderText(), g.username.toolTip()))
     g.close()
 check("the catalogue lists the SNMP checks for the managers, switchable like the rest", all(("cpu", "CPU (via SNMP, when set up)") in checks.CATALOG[v] for v in ("ciscoise", "ciscofmc", "ciscosdwan", "vmware", "sonicwall")))

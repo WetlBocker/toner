@@ -142,6 +142,7 @@ reset(); out = fill(PA, dev=pa, disabled={"paloalto:disk"})
 check("paloalto:disk switched off: no storage row", not named(out, "storage"), [(r.check, r.message) for r in out])
 
 print("== run_one")
+db.set_secret(db.secret_name("fw"), "api-token")          # checked through its API (with none, tests/test_ssh_only_firewalls.py)
 class Fake:
     rows = []
     def __init__(self, d, t, o): self.name = d["name"]

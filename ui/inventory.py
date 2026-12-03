@@ -347,14 +347,46 @@ class DeviceDialog(QDialog):
         was, now = words(self.dev.get("vendor")), words(self._vendor())
         return (was, now) if was and now and was != now else None
 
+    def _stored(self, kind="main"):
+        """The device's own stored secret of this kind (not its profile's), or ''."""
+        if not self.dev.get("name"):
+            return ""
+        try:
+            with db.within(self.dev.get("org")):
+                return keyring.get_password(db.SERVICE, db.secret_name(self.dev["name"], kind)) or ""
+        except Exception:
+            return ""
+
+    def _carried_password(self):
+        """A device whose stored password was its SSH login (a switch, or one imported with no vendor) now made a FortiGate or Palo Alto,
+        with no API key typed and no SSH password of its own: that password, which becomes its SSH password. '' otherwise."""
+        was = self.dev.get("vendor") or ""
+        if not vendors.api_or_ssh(self._vendor()) or self.secret.text() or self.ssh_pw.text() or self._stored("ssh"):
+            return ""
+        if was and not vendors.uses_ssh_login(was) or vendors.api_or_ssh(was):
+            return ""
+        return self._stored()
+
+    def _ssh_instead(self):
+        """A FortiGate or Palo Alto needs no API key when it has an SSH login: a user name, and an SSH password typed, stored or carried."""
+        return (vendors.api_or_ssh(self._vendor()) and bool(self.username.text().strip())
+                and bool(self.ssh_pw.text() or self._stored("ssh") or self._carried_password()))
+
+    def drops_secret(self):
+        """True when saving should remove the stored secret: it is of another kind (a password, another vendor's key) and a FortiGate or
+        Palo Alto is being saved with its SSH login instead of an API key, so the old value is never sent as the key."""
+        return bool(self._other_secret()) and not self.secret.text() and self._ssh_instead()
+
     def _needs_secret(self):
-        """True, after saying so, when the secret must be typed because the stored one is of another kind."""
+        """True, after saying so, when the secret must be typed because the stored one is of another kind. A FortiGate or Palo Alto
+        with an SSH login needs none: the checks use that login, and the old value is dropped (drops_secret)."""
         other = self._other_secret()
-        if not other or self.secret.text():
+        if not other or self.secret.text() or self._ssh_instead():
             return False
         self.tabs.setCurrentIndex(1)
         self.secret.setFocus()
-        QMessageBox.warning(self, "Missing data", f"Enter the {other[1]}: the stored value is this device's {other[0]}.")
+        either = ", or an SSH user name and SSH password" if vendors.api_or_ssh(self._vendor()) else ""
+        QMessageBox.warning(self, "Missing data", f"Enter the {other[1]}{either}: the stored value is this device's {other[0]}.")
         return True
 
     def adapt(self, vendor):
@@ -395,9 +427,10 @@ class DeviceDialog(QDialog):
         self.access.setRowVisible(self.username, info["username"] or cli)
         self.access.setRowVisible(self.ssh_pw, cli)
         self.access.labelForField(self.username).setText("SSH user name" if cli and not shared else "Username")
-        self.username.setPlaceholderText("optional, for the Command Runner, config backups and checks the API can't answer" if cli and not shared else "")
-        tip = ("The Command Runner runs commands over this SSH login, and config backups use it when there is no API token or the API fails. "
-               "The checks use the API key, and this login for what the API can't answer.") if cli and not shared else \
+        self.username.setPlaceholderText("the SSH login: enough on its own, or beside the API key" if cli and not shared else "")
+        tip = ("An SSH login is enough without an API key: the checks then read CPU, memory, uptime and version over SSH. With an API key "
+               "the checks use the API, and this login for what the API can't answer. SSH sessions, the Command Runner and config backups "
+               "use this login too.") if cli and not shared else \
               ("The checks sign in to the API with this user name and password; SSH sessions and the Command Runner use the same account, "
                "or the SSH password below when the SSH login differs.") if shared else ""
         self.username.setToolTip(tip)
@@ -444,7 +477,10 @@ class DeviceDialog(QDialog):
         self._windows_rows()
         self._link_rows()
         other = self._other_secret()
-        self.secret.setPlaceholderText(self._keep if not other else
+        optional = vendors.api_or_ssh(vendor) and not shared
+        self.secret.setPlaceholderText(self._keep if not other and (self.dev or not optional) else
+                                       "optional with an SSH login below" if not other else
+                                       f"enter the {other[1]}, or the SSH login below" if optional else
                                        "enter the password for this login" if other[1] == "password" else f"enter the {other[1]}")
         if snmp_only:
             self.use_snmp.setChecked(True)
@@ -511,8 +547,10 @@ class DeviceDialog(QDialog):
         return ""
 
     def ssh_secrets(self):
-        """A firewall's SSH password and a Cisco device's enable password, when they were typed."""
-        out = {"ssh": self.ssh_pw.text()} if self._vendor() in vendors.CLI_TYPES and self.ssh_pw.text() else {}
+        """A firewall's SSH password (typed, or its old login password carried over: _carried_password) and a Cisco device's enable
+        password, when they were typed."""
+        ssh = (self.ssh_pw.text() or self._carried_password()) if self._vendor() in vendors.CLI_TYPES else ""
+        out = {"ssh": ssh} if ssh else {}
         if self.enable_pw.text():
             out["enable"] = self.enable_pw.text()
         return out
@@ -764,7 +802,9 @@ class DeviceDialog(QDialog):
             dev["_proxy_secret"] = self.proxy_pw.text()
         if self.proxy_otp_key.text().strip():
             dev["_proxy_otp_secret"] = proxy.clean_key(self.proxy_otp_key.text())
-        dev["_secrets"] = {k: s for k, s in self.snmp_secrets().items() if s}        # typed but not saved yet
+        dev["_secrets"] = {k: s for k, s in {**self.snmp_secrets(), **self.ssh_secrets()}.items() if s}        # typed but not saved yet
+        if self.drops_secret():
+            dev["_no_api_secret"] = True                     # the stored value is another kind's: not sent as the API key
         QApplication.setOverrideCursor(self.cursor())
         try:
             # a test must not move the error-counter baselines that real runs compare against
@@ -1872,7 +1912,7 @@ class InventoryTab(QWidget):
             self.edit() if self.editable(self.org_of(item)) else self.show_details()
 
     # ---------- devices ----------
-    def _save(self, dev, secret, old_name=None, extra_secrets=None, link=None):
+    def _save(self, dev, secret, old_name=None, extra_secrets=None, link=None, drop=False):
         org = dev.get("org")
         try:
             db.save_device(dev)
@@ -1889,6 +1929,8 @@ class InventoryTab(QWidget):
                 unifikids.rename(old_name, dev["name"])
             if secret:
                 db.set_secret(db.secret_name(dev["name"]), secret)
+            elif drop:                                                 # a stale key or password of another kind (DeviceDialog.drops_secret)
+                db.delete_secret(db.secret_name(dev["name"]))
             for kind, value in (extra_secrets or {}).items():
                 if value:
                     db.set_secret(db.secret_name(dev["name"], kind), value)
@@ -1968,14 +2010,15 @@ class InventoryTab(QWidget):
             here = d.get("org", db.target())
             if dest is not None and dest != here:                    # Global: the Organization field changed
                 vals.update(org=here, shared=0)
-                if not self._save(vals, dlg.secret.text(), old_name=d["name"], extra_secrets={**dlg.snmp_secrets(), **dlg.proxy_secrets(), **dlg.ssh_secrets()}):
+                if not self._save(vals, dlg.secret.text(), old_name=d["name"], extra_secrets={**dlg.snmp_secrets(), **dlg.proxy_secrets(), **dlg.ssh_secrets()},
+                                  drop=dlg.drops_secret()):
                     return
                 moved = db.get_device(d["id"], here)
                 if moved:
                     self.move_to_org([moved], dest, shared=dlg.values()["shared"])
                 return
             self._save(vals, dlg.secret.text(), old_name=d["name"], extra_secrets={**dlg.snmp_secrets(), **dlg.proxy_secrets(), **dlg.ssh_secrets()},
-                       link=dlg.link_row)
+                       link=dlg.link_row, drop=dlg.drops_secret())
 
     def _kid_selected(self):
         """The one selected row, when it is a console's device."""
@@ -2335,7 +2378,8 @@ class InventoryTab(QWidget):
                 bad.append(f"{label}: {e}")
                 continue
             folder = [p for p in (dev.pop("folder", "") or "").replace("\\", "/").split("/") if p.strip()]
-            ready.append((label, dev, secret, community, folder))
+            ssh_pw = dev.pop("ssh_password", "")
+            ready.append((label, dev, (secret, ssh_pw), community, folder))
         made = []
         picks = orgassign.choose([(dev["name"], folder, "Device") for _l, dev, _s, _c, folder in ready], self, made)   # Global: whose each one is
         if picks is None:
@@ -2343,7 +2387,7 @@ class InventoryTab(QWidget):
         if made:
             self.orgs_created.emit()
         existing = {}
-        for (label, dev, secret, community, folder), org in zip(ready, picks):
+        for (label, dev, (secret, ssh_pw), community, folder), org in zip(ready, picks):
             with db.within(org):                              # an import only adds to the organization it goes to
                 here = db.target()
                 if here not in existing:
@@ -2363,6 +2407,8 @@ class InventoryTab(QWidget):
                 existing[here].add(dev["name"].lower())
                 if secret:
                     db.set_secret(db.secret_name(dev["name"]), secret)
+                if ssh_pw:
+                    db.set_secret(db.secret_name(dev["name"], "ssh"), ssh_pw)
                 if community:
                     db.set_secret(db.secret_name(dev["name"], "snmp"), community)
             added += 1

@@ -234,8 +234,11 @@ CPU, memory, storage, uptime and interface checks by SNMP, as do vCenter and Son
 **Filled in via SNMP or SSH.** A device reached by SSH or by its own API, with SNMP also set up on it (the device's SNMP tab),
 gets via SNMP whichever of CPU, memory, storage, uptime, interface status and interface errors its main method does not report or
 failed to read. The row's message says "via SNMP", with the reason when a check failed. A Fortinet or Palo Alto with an SSH login
-stored on the device gets CPU, memory and uptime over SSH when neither the API nor SNMP gives them ("via SSH"); these checks never
-change a FortiGate's configuration, and a FortiGate with VDOMs is not read over SSH. Devices monitored through a vendor's cloud
+stored on the device gets CPU, memory, uptime and its version over SSH when neither the API nor SNMP gives them ("via SSH"); these
+checks never change a FortiGate's configuration, and a FortiGate with VDOMs is not read over SSH. An SSH login is enough on its own:
+a Fortinet or Palo Alto saved with an SSH user name and password and no API key is checked over SSH (and SNMP when set up), with one
+N/A row saying what the API key would add, and opens an SSH session on the SSH port rather than the API's. Import files can carry
+it in an `ssh_password` column. Devices monitored through a vendor's cloud
 (Meraki, Mist, UniFi Site Manager), Windows computers and status pages are not filled, nor is a device that does not answer at all.
 
 **N/A.** A chosen check that does not apply to a device still gets a grey **N/A** row, so it never just goes missing: BGP, OSPF or

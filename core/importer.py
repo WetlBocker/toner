@@ -21,7 +21,8 @@ ALIASES = {
     "dns_name": "host", "fqdn": "host", "device": "name", "device_name": "name",
     "type": "vendor", "make": "vendor", "manufacturer": "vendor",
     "user": "username", "login": "username",
-    "pass": "secret", "password": "secret", "token": "secret", "api_token": "secret", "secret": "secret",
+    "pass": "secret", "password": "secret", "token": "secret", "api_token": "secret", "api_key": "secret", "secret": "secret",
+    "ssh_pass": "ssh_password", "ssh_secret": "ssh_password",          # a FortiGate's or Palo Alto's SSH login, beside (or instead of) its API key
     "ssl": "verify_ssl", "verify": "verify_ssl", "verify_cert": "verify_ssl",
     "ha": "ha_expected", "loc": "location", "site_name": "site",
     "notes": "details", "note": "details", "description": "details", "comment": "details",
@@ -133,6 +134,8 @@ def normalize(raw):
            "snmp_community": text("snmp_community"),
            "verify_ssl": _flag(row.get("verify_ssl"), tlsverify.default_for_new()), "ha_expected": _flag(row.get("ha_expected"), 0),
            "enabled": _flag(row.get("enabled"), 1), "winopts": winopts, "proxy": proxy_cfg, "checkopts": _checkopts(row)}
+    if vendor in vendors.CLI_TYPES and text("ssh_password"):
+        dev["ssh_password"] = text("ssh_password")             # kept as the device's SSH secret by the caller, never in the database
     return dev, text("secret") or None
 
 

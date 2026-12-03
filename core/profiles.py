@@ -217,6 +217,19 @@ def ssh_secret(dev):
     return (secret(dev) or "") if vendors.uses_ssh_login(v) else ""
 
 
+def api_secret(dev):
+    """The API key or token the checks would send: one typed into the device dialog's Test, the device's own, then its profile's.
+    '' when the dialog's Test is told the stored one is of another kind and goes when the device is saved (_no_api_secret)."""
+    if not dev.get("password") and dev.get("_no_api_secret"):
+        return ""
+    return dev.get("password") or secret(dev, "main") or ""
+
+
+def has_ssh_login(dev):
+    """Whether the device has an SSH user name (its own or its profile's) and an SSH password to go with it (ssh_secret)."""
+    return bool((username(dev) or "").strip()) and bool(ssh_secret(dev))
+
+
 def resolve(dev):
     """A copy of the device with the username filled in from its profile. Secrets are looked up on demand."""
     out = dict(dev)
