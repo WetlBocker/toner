@@ -190,10 +190,10 @@ R.resolve_host = lambda host: None
 real_pa_run = DRIVERS["paloalto"].run
 DRIVERS["paloalto"].run = lambda self: []
 try:
-    rows = {x.check: x for x in R.run_one({**PA, "name": "pa-run"}, TH)}
+    rows = {x.check: x for x in R.run_one({**PA, "name": "pa-run", "password": "api-key"}, TH)}
     check("the runner adds WAN usage after a Palo Alto run (its first run sets the baseline)", rows.get("wan usage") is not None
           and rows["wan usage"].value == "baseline set", list(rows))
-    rows = {x.check: x for x in R.run_one({**NOSNMP, "name": "pa-run2"}, TH)}
+    rows = {x.check: x for x in R.run_one({**NOSNMP, "name": "pa-run2", "password": "api-key"}, TH)}
     check("...and the N/A row when SNMP is not set up", rows.get("wan usage") is not None and rows["wan usage"].status == "N/A", list(rows))
     rows = {x.check: x for x in R.run_one({**PA, "name": "pa-run3", "checkopts": {}}, TH)}
     check("...and nothing when no WAN interface is chosen", "wan usage" not in rows, list(rows))

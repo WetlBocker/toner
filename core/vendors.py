@@ -168,11 +168,24 @@ def uses_ssh_login(vendor):
     return get(vendor).get("kind") == "ssh" or vendor == "unifi"     # UniFi stores a password that SSH can reuse
 
 
+def api_or_ssh(vendor):
+    """A firewall checked through its API that keeps an SSH login of its own beside the API key (FortiGate, Palo Alto): either one is
+    enough to save it and check it. With no API key the checks read what they can over SSH (core/runner.py: without_api)."""
+    return vendor in CLI_TYPES and vendor not in SHARED_LOGIN
+
+
 def ssh_reachable(vendor):
-    """Whether an SSH session can be opened to this kind of device with the login it stores: switches and routers, UniFi, and the
-    Cisco managers whose one account serves SSH too. (A FortiGate or Palo Alto keeps an SSH login for the Command Runner, and its checks
-    use it to fill CPU, memory and uptime the API and SNMP did not give.)"""
-    return uses_ssh_login(vendor) or shared_login(vendor)
+    """Whether an SSH session can be opened to this kind of device: switches and routers, UniFi, the Cisco managers whose one account
+    serves SSH too, and the FortiGate and Palo Alto firewalls with the SSH login kept beside their API key (asked for when none is stored)."""
+    return uses_ssh_login(vendor) or vendor in CLI_TYPES
+
+
+def ssh_port(dev, default):
+    """The port an SSH session to an inventory device uses: the device's own Port where SSH is how it is checked (and for a device with
+    no vendor yet, imported from a terminal program with its SSH port); `default`, the Settings SSH port, where Port is the API's
+    (FortiGate, Palo Alto, UniFi, the Cisco managers), as the Command Runner and config backups already do."""
+    kind = get(dev.get("vendor") or "").get("kind")
+    return int(dev.get("port") or default) if kind in ("ssh", "") else int(default)
 
 
 def platform_keys(vendor):

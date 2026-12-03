@@ -63,7 +63,7 @@ check("the list is as tall as its rows, so the panel ends under the last device"
 b = d.row_actions(2)
 check("the row buttons are bordered, with a ... for acknowledge and snooze", b["open"].property("outline") and b["run"].property("outline") and b["connect"].text() == "SSH"
       and b["more"].text() == "···" and b["more"].toolTip() == "More: open, run checks, connect, ping, acknowledge or snooze" and b["more"].property("ghost"))
-check("a firewall reached by API has no Connect; a switch has SSH", d.row_actions(1)["connect"] is None and d.row_actions(2)["connect"].text() == "SSH")
+check("a firewall reached by API has SSH too (its SSH login), as a switch has", d.row_actions(1)["connect"].text() == "SSH" and d.row_actions(2)["connect"].text() == "SSH")
 check("the Checked time is quiet", t.item(0, 3).foreground().color().name() == theme.current()["muted"].lower())
 down = d.row_actions(0)
 check("a device Toner could not reach offers Open and Ping; Run checks and SSH wait in its ... menu", down["open"].text() == "Open" and down["run"] is None

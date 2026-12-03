@@ -50,7 +50,8 @@ check("its buttons: Run checks, SSH for a switch, Details and Edit", [inv.pane.b
 pick("pc-1")
 check("a Windows computer offers Remote Desktop", inv.pane.buttons["connect"].text() == "Remote Desktop" and inv.pane.chip.text() == "OK")
 pick("edge-fw")
-check("an API firewall has nothing to connect to, so no Connect", not inv.pane.buttons["connect"].isVisibleTo(inv.pane) and inv.pane.chip.text() == "FAIL")
+check("an API firewall offers SSH too (its SSH login, asked for when none is stored)", inv.pane.buttons["connect"].isVisibleTo(inv.pane)
+      and inv.pane.buttons["connect"].text() == "SSH" and inv.pane.chip.text() == "FAIL")
 got = []
 for sig in (inv.run_checks, inv.open_details, inv.open_ssh, inv.open_rdp_tab):
     sig.disconnect()                                           # the window would really run the checks and open sessions
