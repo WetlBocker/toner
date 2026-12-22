@@ -3,7 +3,7 @@
 The themes and the colour maths live in ui/themes.py. This module adds what Qt needs: the derived colours (hover row, selected
 row, soft accent), the shape and type tokens of each Look, the palette and the stylesheet, and `current()` for widgets that paint
 themselves."""
-import json, os
+import gc, json, os
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainterPath, QPalette, QRegion
 from PySide6.QtWidgets import QApplication, QMenu, QProxyStyle
@@ -433,19 +433,25 @@ def apply(app: QApplication, look=None, font_size=0, style=None, ctx=None):
     if not isinstance(look, dict):
         look = _legacy_look(look, style)
     t = tokens(look, ctx)
-    try:                                                 # window frames and native pop-ups follow (Qt 6.8+)
-        app.styleHints().setColorScheme(Qt.ColorScheme.Dark if t["dark"] else Qt.ColorScheme.Light)
-    except Exception:
-        quiet.ignored()
-    _current.clear()
-    _current.update(t)
-    app.setStyle(RoundedMenus("Fusion"))                 # one style everywhere, so the stylesheet looks the same
-    app.setPalette(palette(t))
-    font = QFont(app.font())
-    font.setFamilies(["Segoe UI Variable Text", "Segoe UI", "Inter", "Helvetica Neue", "Arial"])
-    font.setPointSize(int(font_size) if font_size and int(font_size) > 0 else BASE_POINT_SIZE + t["point_delta"])
-    app.setFont(font)
-    app.setStyleSheet(stylesheet(t))
+    collecting = gc.isenabled()                          # Qt goes through a list of every widget here, calling RoundedMenus.polish for each:
+    gc.disable()                                         # a collection then would delete a leftover one (a closed chart's menu) still on it, a crash
+    try:
+        try:                                             # window frames and native pop-ups follow (Qt 6.8+)
+            app.styleHints().setColorScheme(Qt.ColorScheme.Dark if t["dark"] else Qt.ColorScheme.Light)
+        except Exception:
+            quiet.ignored()
+        _current.clear()
+        _current.update(t)
+        app.setStyle(RoundedMenus("Fusion"))             # one style everywhere, so the stylesheet looks the same
+        app.setPalette(palette(t))
+        font = QFont(app.font())
+        font.setFamilies(["Segoe UI Variable Text", "Segoe UI", "Inter", "Helvetica Neue", "Arial"])
+        font.setPointSize(int(font_size) if font_size and int(font_size) > 0 else BASE_POINT_SIZE + t["point_delta"])
+        app.setFont(font)
+        app.setStyleSheet(stylesheet(t))
+    finally:
+        if collecting:
+            gc.enable()
 
 
 def current():
