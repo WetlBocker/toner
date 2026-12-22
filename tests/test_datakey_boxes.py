@@ -22,7 +22,7 @@ def check(name, cond, extra=""):
     if cond: ok += 1
     else: bad += 1; print("FAIL", name, extra)
 
-import base64, json, statistics
+import base64, json
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -211,9 +211,9 @@ for _ in range(5):
     real.append(timed(lambda: D.check_password("Old", PW)))
     fake.append(timed(lambda: D.check_password("nobody", PW)))
     D.check_password("Old", PW)
-real, fake = statistics.median(real), statistics.median(fake)
+real, fake = min(real), min(fake)             # the fastest: a busy computer only adds time
 check("unknown name takes >= 80% of a real (upgraded) check", fake >= 0.8 * real, f"{fake:.3f} vs {real:.3f}")
-print(f"   timing medians: right {real:.3f}s, unknown {fake:.3f}s")
+print(f"   fastest: right {real:.3f}s, unknown {fake:.3f}s")
 
 # nothing secret in the file
 blob = D.path().read_bytes()

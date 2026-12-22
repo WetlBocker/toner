@@ -22,7 +22,7 @@ def check(name, cond, extra=""):
     if cond: ok += 1
     else: bad += 1; print("FAIL", name, extra)
 
-import base64, importlib, re, shutil, statistics
+import base64, importlib, re, shutil
 from pathlib import Path
 from core import sqldb
 from core import datakey as D
@@ -205,6 +205,22 @@ check("unknown name: same message", e1 is not None and e2 is not None and str(e1
 D.open_with_password("admin", PW)           # reset the count
 
 
+def scrypts(fn):
+    """The cost (n, r, p) of every scrypt fn runs."""
+    ran, real_kek = [], D._kek
+    D._kek = lambda secret, salt, kdf: (ran.append((kdf["n"], kdf["r"], kdf["p"])), real_kek(secret, salt, kdf))[1]
+    try:
+        fn()
+    finally:
+        D._kek = real_kek
+    return ran
+
+
+work = [scrypts(lambda: D.check_password(*a)) for a in (("admin", PW), ("nobody", PW), ("admin", BAD))]
+D.check_password("admin", PW)
+check("a right password, an unknown name and a wrong password run the same one scrypt", len(work[0]) == 1 and work[0] == work[1] == work[2], work)
+
+
 def timed(fn):
     t = time.perf_counter(); fn(); return time.perf_counter() - t
 
@@ -216,10 +232,10 @@ for _ in range(5):                          # reset between tries so the shared 
     D.check_password("admin", PW)
     wrong.append(timed(lambda: D.check_password("admin", BAD)))
     D.check_password("admin", PW)
-real, fake, wrong = map(statistics.median, (real, fake, wrong))
+real, fake, wrong = map(min, (real, fake, wrong))     # the fastest: a busy computer only adds time, and a slow moment can cover most of one kind's tries
 check("unknown name takes >= 80% of a real check", fake >= 0.8 * real, f"{fake:.3f} vs {real:.3f}")
 check("unknown name takes >= 80% of a wrong password on a real name", fake >= 0.8 * wrong, f"{fake:.3f} vs {wrong:.3f}")
-print(f"   timing medians: right {real:.3f}s, unknown {fake:.3f}s, wrong {wrong:.3f}s")
+print(f"   fastest: right {real:.3f}s, unknown {fake:.3f}s, wrong {wrong:.3f}s")
 D.check_password("nobody", PW)
 check("unknown name adds no record", b"nobody" not in D.path().read_bytes() and [a["name"] for a in D.accounts()] == ["admin", "jsmith"])
 check("no per-account counters", all(set(a) == {"kind", "kdf", "key", "created", "box_pub", "role"} for a in __import__("json").loads(D.path().read_text())["accounts"].values()))
