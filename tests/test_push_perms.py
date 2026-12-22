@@ -190,6 +190,12 @@ def drive_windows_and_proxmox(who, allowed):
     v, msg = verdict(lambda: pvekey.create_token({"host": "10.0.0.9"}, "root@pam", "pw"))
     check(f"{who}: Proxmox token " + ("allowed" if allowed else "denied"), (v == "passed") == allowed and (allowed or msg == TIP), (v, msg))
     check(f"{who}: " + ("Proxmox sign-in attempted" if allowed else "nothing sent to Proxmox"), bool(posted) == allowed, posted)
+    from core import cmdrun, fortikey
+    dialed, real = [], cmdrun.ConnectHandler
+    cmdrun.ConnectHandler = lambda **k: dialed.append(k["host"]) or (_ for _ in ()).throw(RuntimeError("no network in tests"))
+    v, msg = verdict(lambda: fortikey.create_token({"host": "10.0.0.9", "vendor": "fortinet"}, "admin", "pw"))
+    cmdrun.ConnectHandler = real
+    check(f"{who}: FortiGate token " + ("allowed" if allowed else "denied, nothing sent"), (v == "passed") == allowed and bool(dialed) == allowed and (allowed or msg == TIP), (v, msg, dialed))
     # the windows
     import ui.serviceswindow as SW
     rows = [{"name": "Spooler", "display": "Print Spooler", "state": "Stopped", "start": "Auto", "delayed": False}]
@@ -215,7 +221,7 @@ def drive_windows_and_proxmox(who, allowed):
     # the device dialog's button
     import ui.inventory as I
     dlg = I.DeviceDialog(); KEEP.append(dlg); dlg.show(); app.processEvents()
-    for vendor, gated in (("proxmox", True), ("paloalto", False)):
+    for vendor, gated in (("proxmox", True), ("fortinet", True), ("paloalto", False)):
         dlg.vendor.setCurrentIndex(dlg.vendor.findData(vendor)); app.processEvents()
         b = dlg.get_key
         want = gated and not allowed
