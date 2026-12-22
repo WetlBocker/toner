@@ -1,10 +1,11 @@
-"""WHOIS Lookup: who an address belongs to (the registry's RDAP record) and, when an API key is saved, where it is. Opened
-from the right-click menu on any selected IP address (ui/ipmenu.py)."""
+"""WHOIS Lookup: who an address belongs to (the registry's RDAP record) and where it is (from the
+provider whose API key is saved, else from DB-IP's data on this computer). Opened from the right-click menu on any selected IP address (ui/ipmenu.py)."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from core import iplookup, rdap, subnets
 from ui import theme
+from ui.geodata import GetData
 from ui.tools import Call
 
 
@@ -17,20 +18,30 @@ def _table(rows):
 
 
 def gather(ip):
-    """Both look-ups, for the window (off the window thread): {'rdap': rows or error text, 'ipstack': rows, error text or None}."""
+    """Both look-ups, for the window (off the window thread): {'rdap': rows or error text, 'where': (rows, credit), error text or None}."""
     out = {}
     try:
         out["rdap"] = rdap.summary(rdap.lookup(ip)) or "The registry sent a record with nothing Toner shows."
     except Exception as e:
         out["rdap"] = f"Registry: {e}"
-    if iplookup.has_key():
-        try:
-            out["ipstack"] = iplookup.fields(iplookup.lookup(ip))
-        except Exception as e:
-            out["ipstack"] = f"{iplookup.host()}: {e}"
-    else:
-        out["ipstack"] = None
+    out["where"] = place(ip) if iplookup.source() else None
     return out
+
+
+def place(ip):
+    """Where an address is: (rows, credit), or an error's text."""
+    try:
+        return iplookup.where(ip)
+    except Exception as e:
+        return f"{iplookup.host() if iplookup.has_key() else 'Location data'}: {e}"
+
+
+def place_html(got):
+    """What `place` gave, as rich text: the rows with the credit DB-IP's licence asks for under them."""
+    if isinstance(got, str):
+        return theme.muted(_esc(got))
+    rows, credit = got
+    return _table(rows) + (f"<p>{credit}</p>" if credit else "")
 
 
 class WhoisDialog(QDialog):
@@ -59,6 +70,12 @@ class WhoisDialog(QDialog):
         self.where_title = QLabel("<b>Location</b>")
         lay.addWidget(self.where_title)
         lay.addWidget(self.where)
+        self.where.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.where.setOpenExternalLinks(True)                # the credit's link
+        self.get = GetData()
+        self.get.hide()
+        self.get.done.connect(self._have_data)
+        lay.addWidget(self.get)
         lay.addStretch(1)
         area = QScrollArea()
         area.setWidgetResizable(True)
@@ -77,10 +94,11 @@ class WhoisDialog(QDialog):
             self.where_title.hide()
             self.where.hide()
             return
-        if not iplookup.has_key():
-            self.where.setText(theme.muted("Add an API key under Settings &gt; Connections to see where it is."))
-        else:
+        source = iplookup.source()
+        if source == "provider":
             self.where.setText(f"Asking {_esc(iplookup.host())}...")
+        elif not source:
+            self.get.show()
         self.worker = Call(lambda: gather(self.ip))
         self.worker.done.connect(self._show)
         self.worker.start()
@@ -91,11 +109,12 @@ class WhoisDialog(QDialog):
             return
         r = res.get("rdap")
         self.registry.setText(_table(r) if isinstance(r, list) else theme.muted(f"{_esc(r)}"))
-        w = res.get("ipstack")
-        if isinstance(w, list):
-            self.where.setText(_table(w))
-        elif w:
-            self.where.setText(theme.muted(f"{_esc(w)}"))
+        if res.get("where"):
+            self.where.setText(place_html(res["where"]))
+
+    def _have_data(self):
+        self.get.hide()
+        self.where.setText(place_html(place(self.ip)))
 
     def closeEvent(self, e):
         if self.worker is not None:

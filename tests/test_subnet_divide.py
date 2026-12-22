@@ -74,9 +74,9 @@ check("Join's tooltip says what it does now", S.join.toolTip() == "Join the sele
 check("the note above the tree says how to join", S.split_note.text() == "Choose a network in the tree, then split it into smaller subnets; select subnets and Join to merge them.", S.split_note.text())
 readme = open(_os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "README.md"), encoding="utf-8").read()
 check("README: Join merges the subnets you select", "Join to merge the subnets you select" in readme and "Join to put them back" not in readme)
-check("README: the Look up uses your IP lookup provider", "a **Look up** with your IP lookup provider (the API URL and key go under Settings > Connections)" in readme
+check("README: the Look up needs no key, or uses your IP lookup provider", "a **Look up** of where it is, without an API key" in readme and "or with your IP lookup provider (the API URL and key go under Settings > Connections)" in readme
       and "at ipstack.com (location" not in readme)
-check("README: WHOIS shows where it is with an IP lookup key", "and, with an IP lookup key, where it is" in readme and "with an ipstack key" not in readme)
+check("README: WHOIS shows where it is, without a key", "and where it is; neither needs a key" in readme and "with an ipstack key" not in readme)
 
 print(f"{ok} passed, {bad} failed")
 raise SystemExit(1 if bad else 0)
