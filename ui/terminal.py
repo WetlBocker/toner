@@ -376,7 +376,11 @@ class TerminalView(QWidget):
         alt = bool(mods & Qt.KeyboardModifier.AltModifier)
         if ctrl and shift and key == Qt.Key.Key_C:
             return self.copy()
-        if ctrl and shift and key == Qt.Key.Key_V:
+        if ctrl and not alt and key == Qt.Key.Key_C and self.selected_text().strip():
+            self.copy()
+            self.sel = None                   # copied: the next Ctrl+C interrupts the device, as it does with nothing selected
+            return self.update()
+        if ctrl and not alt and key == Qt.Key.Key_V:       # with or without Shift
             return self.paste()
         if shift and key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
             page = self.rows - 1
