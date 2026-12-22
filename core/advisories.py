@@ -1,23 +1,27 @@
-"""Known vulnerabilities for the software a device runs (the Scanning section). The version the health checks read is looked up
-at Cisco PSIRT openVuln (Cisco platforms, with the account's client id and secret from Settings > Scanning) or at NIST's NVD
-(Fortinet, Juniper, Palo Alto, MikroTik, Arista, HPE) and, for a Windows computer's exact build, at NVD's microsoft: products.
-A FortiGate whose version NVD has nothing for is also looked up in Fortinet's advisory feed (core/fortifeed: CSAF files, one
+"""Known vulnerabilities for the software a device runs (the Scanning section). The version the health checks read is looked up in
+the CVE database kept on this computer (core/cvedb), which needs no account; a Cisco device is asked about at Cisco PSIRT openVuln
+first when there is an account under Settings > Scanning. Without a copy of the database, NIST's NVD is asked online instead.
+A FortiGate whose version neither has anything for is also looked up in Fortinet's advisory feed (core/fortifeed: CSAF files, one
 a second; a partial read is kept in memory for an hour, not in the day cache). Every CVE found is checked against CISA's
-known-exploited list and FIRST's EPSS scores, and the answer becomes one row per check, like a health run, followed by the
-hardening rules (core/hardening). Lookups are cached for a day in the Global file: many organizations run the same handful of
-versions, and Cisco rate-limits. An NVD answer of nothing is "could not confirm" (N/A), except for a Windows build, where it is clean."""
+known-exploited list (in the database) and FIRST's EPSS scores, and the answer becomes one row per check, like a health run, followed
+by the hardening rules (core/hardening). Online lookups are cached for a day in the Global file: many organizations run the same handful
+of versions, and Cisco rate-limits. An answer of nothing is "could not confirm" (N/A), except for a Windows build, where it is clean."""
 import json
+import logging
 import re
 import threading
 import time
 from urllib.parse import urlparse
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 import keyring
 import requests
 
-from core import db, fortifeed, proxy, quiet
+from core import cvedb, db, fortifeed, proxy, quiet
 from drivers.base import ERROR, FAIL, NA, OK, WARN, Driver, Result
+
+log = logging.getLogger("toner")
 
 TOKEN_URL = "https://id.cisco.com/oauth2/default/v1/token"
 PSIRT_URL = "https://apix.cisco.com/security/advisories/v2/OSType/{os}?version={version}"
@@ -77,6 +81,8 @@ def pan_title(cve):
 
 SECRETS = {"psirt_id": "service:psirt-id", "psirt_secret": "service:psirt-secret", "nvd_key": "service:nvd-key"}
 SOFTWARE, ADVISORIES, KEV = "Software version", "Advisories", "Known exploited (CISA)"
+UNSETTLED = "May be affected"                                            # CVEs the database can't settle for the version: said, never counted as found
+FIXED_ROWS = {SOFTWARE, ADVISORIES, KEV, UNSETTLED}                      # the rows that are not an advisory of their own
 SEVERITY_BANDS = (("Low", 0, 4), ("Medium", 4, 7), ("High", 7, 9), ("Critical", 9, 10.01))     # CVSS: from <= score < to
 
 
@@ -98,8 +104,13 @@ NO_SOURCE = "No advisory source for this vendor yet."
 OFF = "Vulnerability lookups are off under Settings > Scanning."
 NONE_FOUND = "No known advisories for this version"
 COULD_NOT_CONFIRM = "NVD has no data for this version, so Toner could not confirm it is clean."
+NOT_CONFIRMED = "Nothing in the CVE database settles this version, so Toner could not confirm it is clean."
+NOT_COMPARED = "The CVE database can't compare this version, so Toner could not confirm it is clean."
 NO_PATCH = "The full Windows build is not known yet. Run the health checks; an older agent needs updating."
 FROM_NVD = "from NVD (Cisco PSIRT was not available)"
+NO_PSIRT = "(Cisco PSIRT was not available)"
+DATABASE = "CVE database of {date}"
+OUT_OF_DATE = "which is out of date (Settings > Scanning)"
 FROM_FEED = "from Fortinet's advisory feed (its 50 newest advisories)"
 NONE_KEV = "None of the advisories are on CISA's known exploited list"
 CHECK_SETTINGS = "Check Settings > Scanning."
@@ -403,6 +414,11 @@ def _nvd_status(r):
         raise LookupError_(f"NVD: HTTP {r.status_code}")
 
 
+def first_sentence(text):
+    text = text.split(". ")[0]
+    return text if len(text) <= TITLE_MAX else text[:TITLE_MAX - 1].rstrip() + "…"
+
+
 def _nvd_entry(cve, product, ver, upd, vendor="", build=False):
     """One advisory dict (see nvd()) from an NVD CVE record, its fixes worked out for `product` at `ver` `upd`."""
     metrics = cve.get("metrics") or {}
@@ -413,8 +429,7 @@ def _nvd_entry(cve, product, ver, upd, vendor="", build=False):
             score = float(base) if base is not None else None
             break
     fixed = fixed_from(cve, product, ver if upd == "*" else ver + upd)
-    desc = next((d["value"] for d in cve.get("descriptions") or [] if d.get("lang") == "en"), "").split(". ")[0]
-    summary = desc if len(desc) <= TITLE_MAX else desc[:TITLE_MAX - 1].rstrip() + "…"
+    summary = first_sentence(next((d["value"] for d in cve.get("descriptions") or [] if d.get("lang") == "en"), ""))
     return {"id": cve.get("id") or "", "title": pan_title(cve.get("id") or "") if vendor == "paloalto" else "", "summary": summary,
             "cves": [cve.get("id") or ""], "cvss": score, "sir": "", "fixed": [f"build {x}" for x in fixed] if build else fixed, "url": NVD_PAGE.format(cve=cve.get("id") or "")}
 
@@ -431,7 +446,8 @@ def kev():
 
 
 def epss(cves):
-    """{cve: probability 0..1} from FIRST's EPSS for these CVEs, in batches of 100. A failure leaves the scores out, never the scan."""
+    """{cve: probability 0..1} from FIRST's EPSS for these CVEs, in batches of 100. A failure leaves the scores out, never the scan;
+    the batches after it are not asked for, as they would wait and fail too (a Windows server can have thousands of CVEs)."""
     out = {}
     cves = sorted(set(c for c in cves if c))
     for i in range(0, len(cves), 100):
@@ -440,7 +456,7 @@ def epss(cves):
             got = _cached("epss:" + ",".join(batch), lambda: _epss_fetch(batch))
         except LookupError_:
             quiet.ignored()
-            continue
+            break
         out.update(got)
     return out
 
@@ -476,28 +492,129 @@ def windows_cpe(software):
     return (f"microsoft:{name}", f"10.0.{m.group(1)}.{m.group(2)}") if name else None
 
 
+# ---------------------------------------------------------------- the CVE database on this computer
+class Answer(NamedTuple):
+    what: str                 # what was looked up: 'FortiOS 7.2.5'
+    found: list               # the advisories, as nvd() gives them
+    confirmed: bool           # False: nothing found is not proof the version is clean
+    unsettled: str = ""       # the CVEs that may affect it, in words
+    exploited: dict = None    # {CVE: ''} for those on CISA's list, when the source says; None: ask kev()
+    note: str = ""            # which day's database answered
+    why: str = ""             # when not confirmed: why
+
+
+def in_database(dev):
+    """(NVD's product name, the version as the database takes it, the product's name, what is looked up) for a prepared device."""
+    vendor, version = dev.get("vendor") or "", db.software_of(dev)["version"]
+    if vendor == "cisco":
+        os_, _guessed = cisco_os(dev)
+        v = cisco_version(version)
+        return cisco_cpe(os_, v)[0], v, CISCO_NAMES[os_], f"{CISCO_NAMES[os_]} {v}"
+    if vendor == "windows":
+        product, v = windows_cpe(version)
+        name = product.split(":")[1].replace("_", " ").title()
+        return product, v, name, f"{name} {v}"
+    ver, upd = cpe_version(vendor, version)
+    return NVD_CPE[vendor], version.split()[0], OS_NAMES[vendor], f"{OS_NAMES[vendor]} {ver}" + (f" {upd}" if upd != "*" else "")
+
+
+def _asked_here(question, *args):
+    """What the database here answers, or None when there is none to ask (then the sources are asked online)."""
+    try:
+        return question(*args)
+    except cvedb.Unreadable as e:
+        log.warning("Scanning: %s", e)
+        return None
+
+
+def _only_on(conditions):
+    """' Only on SRX Series, vSRX Series.' for a CVE that is limited to some models or setups, else ''."""
+    names = list(dict.fromkeys(re.sub(r"^\w+:", "", x).replace("_", " ").strip() for c in conditions for x in c.split(", ")))
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return f" Only on {', '.join(names[:3])}{more}." if names else ""
+
+
+def _here_entry(h, build=False):
+    """One advisory dict (see nvd()) from a CVE of the database."""
+    title, limits = h["title"].strip() or first_sentence(h["summary"]), _only_on(h["conditions"])
+    return {"id": h["cve"], "title": (title.rstrip(".") + "." + limits if limits else title), "summary": "", "cves": [h["cve"]], "cvss": h["cvss"], "sir": "",
+            "fixed": [f"build {x}" for x in h["fixed"]] if build else h["fixed"], "url": NVD_PAGE.format(cve=h["cve"])}
+
+
+def _unsettled(got, name):
+    """The May be affected row's words: CVEs whose published data doesn't settle this version, and CVEs that give no version at all."""
+    maybe = sorted(got.maybe, key=lambda h: not h["kev"])                  # (CISA's first; otherwise the newest first, as they are)
+    parts = []
+    if maybe:
+        names = [h["cve"] + (" (on CISA's known exploited list)" if h["kev"] else "") for h in maybe[:10]]
+        more = f" and {len(maybe) - 10} more" if len(maybe) > 10 else ""
+        parts.append(f"{len(maybe)} CVE{'s' if len(maybe) != 1 else ''} may affect this version; what is published does not settle it: {', '.join(names)}{more}.")
+    if got.unread:
+        n = len(got.unread)
+        parts.append(f"{n} CVE{'s' if n != 1 else ''} for {name} give{'' if n != 1 else 's'} no version to compare with.")
+    return " ".join(parts)
+
+
+def _lookup_here(dev):
+    """The Answer of the CVE database here, or None when it can't be asked about this device."""
+    product, version, name, what = in_database(dev)
+    got = _asked_here(cvedb.lookup, product, version)
+    if got is None:
+        return None
+    note = DATABASE.format(date=cvedb.date()) + (f", {OUT_OF_DATE}" if cvedb.stale() else "")
+    if dev.get("vendor") == "cisco" and cisco_os(dev)[1]:
+        what += " (platform assumed from the version)"
+    return Answer(what, [_here_entry(h, dev.get("vendor") == "windows") for h in got.hits], got.state != "unconfirmed",
+                  _unsettled(got, name) if got.readable else "", {h["cve"]: "" for h in got.hits if h["kev"]}, note, NOT_CONFIRMED if got.readable else NOT_COMPARED)
+
+
+def _exploited(cves):
+    """{CVE: CISA's name for it, or ''} for the ones on CISA's known exploited list, from the database here, else from CISA."""
+    got = _asked_here(cvedb.exploited, cves)
+    return kev() if got is None else dict.fromkeys(got, "")
+
+
 def lookup(dev, creds=None):
-    """(what was looked up, [advisories], confirmed) for a device, by its vendor and version; raises LookupError_ when no source could be
-    asked. confirmed is False when the answer is NVD's nothing, which is not proof the version is clean. Cisco asks PSIRT first and NVD
-    when PSIRT cannot answer. `creds` overrides the stored account: {'psirt_id', 'psirt_secret', 'nvd_key'} (the Settings page's Test)."""
+    """The Answer for a device, by its vendor and version; raises LookupError_ when no source could be asked. Cisco asks PSIRT first when
+    it can; then the CVE database here answers, and without one NVD online. Fortinet's feed is asked when they have nothing for a version.
+    `creds` overrides the stored account: {'psirt_id', 'psirt_secret', 'nvd_key'} (the Settings page's Test)."""
     creds = creds or {}
+    if dev.get("vendor") != "cisco":
+        here = _lookup_here(dev)
+        if here and (here.found or here.confirmed or dev.get("vendor") != "fortinet"):
+            return here
+        if here:
+            try:
+                feed = fortinet_feed(db.software_of(dev)["version"])
+            except LookupError_:
+                feed = []
+            return here._replace(what=f"{here.what} {FROM_FEED}", found=feed, confirmed=True, exploited=None, note="") if feed else here
+    return _lookup_online(dev, creds)
+
+
+def _lookup_online(dev, creds):
+    """lookup() at PSIRT (Cisco, whose fallback is the database here), NVD and Fortinet's feed."""
     vendor, version = dev.get("vendor") or "", db.software_of(dev)["version"]
     if vendor == "cisco":
         os_, guessed = cisco_os(dev)
         v = cisco_version(version)
         what = f"{CISCO_NAMES[os_]} {v}" + (" (platform assumed from the version)" if guessed else "")
         try:
-            return what, psirt(os_, v, creds.get("psirt_id"), creds.get("psirt_secret")), True
+            return Answer(what, psirt(os_, v, creds.get("psirt_id"), creds.get("psirt_secret")), True)
         except LookupError_ as e:
+            here = _lookup_here(dev)
+            if here:
+                account = (creds.get("psirt_id") or get_secret("psirt_id")) and (creds.get("psirt_secret") or get_secret("psirt_secret"))
+                return here._replace(what=f"{here.what} {NO_PSIRT}") if account else here
             try:
                 product, ver = cisco_cpe(os_, v)
                 found = nvd_cve(product, ver, "*", "cisco", creds.get("nvd_key"))
             except LookupError_:
                 raise e from None
-            return f"{what} {FROM_NVD}", found, bool(found)
+            return Answer(f"{what} {FROM_NVD}", found, bool(found))
     if vendor == "windows":                    # an exact patched build answers, so nothing found is a clean version
         product, ver = windows_cpe(version)
-        return f"{product.split(':')[1].replace('_', ' ').title()} {ver}", nvd_cve(product, ver, "*", "windows", creds.get("nvd_key"), build=True), True
+        return Answer(f"{product.split(':')[1].replace('_', ' ').title()} {ver}", nvd_cve(product, ver, "*", "windows", creds.get("nvd_key"), build=True), True)
     ver, upd = cpe_version(vendor, version)
     what = f"{OS_NAMES[vendor]} {ver}" + (f" {upd}" if upd != "*" else "")
     try:
@@ -509,7 +626,7 @@ def lookup(dev, creds=None):
     else:
         err = None
     if found or vendor != "fortinet":
-        return what, found, bool(found)
+        return Answer(what, found, bool(found))
     try:
         feed = fortinet_feed(version)
     except LookupError_:
@@ -517,10 +634,10 @@ def lookup(dev, creds=None):
         if err:
             raise err from None
     if feed:
-        return f"{what} {FROM_FEED}", feed, True
+        return Answer(f"{what} {FROM_FEED}", feed, True)
     if err:
         raise err
-    return what, [], False
+    return Answer(what, [], False)
 
 
 # where a stored configuration backup states the software version, for a device whose checks have not recorded one
@@ -594,27 +711,29 @@ def split_fixed(message):
 
 
 def versions(dev):
-    """The version rows of one device: its software version (and whether it could be looked up), one row per advisory found,
-    an 'advisories' row when none was, and the CISA known-exploited row."""
+    """The version rows of one device: its software version (and whether it could be looked up), one row per advisory found, an
+    'advisories' row when none was, one for the CVEs that could not be settled, and the CISA known-exploited row."""
     name, org = dev["name"], dev.get("org")
     row = lambda check, status, value="", message="": Result(name, check, status, value, message, org=org)
     dev, version, source, why = _prepared(dev)
     if why:
         return [row(SOFTWARE, NA, version, why)]
     try:
-        what, found, confirmed = lookup(dev)
-        exploited = kev() if found else {}
+        answer = lookup(dev)
+        what, found = answer.what, answer.found
+        exploited = answer.exploited if answer.exploited is not None else _exploited([c for a in found for c in a["cves"]]) if found else {}
     except LookupError_ as e:
         return [row(SOFTWARE, ERROR, version, f"{version}: {e}")]
-    if not found and not confirmed:
-        return [row(SOFTWARE, NA, version, COULD_NOT_CONFIRM)]
+    unsettled = [row(UNSETTLED, NA, "", answer.unsettled)] if answer.unsettled else []
+    if not found and not answer.confirmed:
+        return [row(SOFTWARE, NA, version, answer.why or COULD_NOT_CONFIRM)] + unsettled
     scores = epss([c for a in found for c in a["cves"]])
     found = sorted(found, key=lambda a: (a["cvss"] is None, -(a["cvss"] or 0), a["id"]))
     statuses = [status_of(a, exploited) for a in found]
     worst = FAIL if FAIL in statuses else WARN if WARN in statuses else OK            # the version is as bad as its worst advisory
     bad = ", ".join(f"{statuses.count(s)} {s}" for s in (FAIL, WARN) if s in statuses)
     tail = (f", {len(found)} advisor{'y' if len(found) == 1 else 'ies'}" + (f": {bad}" if bad else "")) if found else ""
-    rows = [row(SOFTWARE, worst, version, what + source + tail)]
+    rows = [row(SOFTWARE, worst, version, what + source + tail + (f". {answer.note}" if answer.note else ""))]
     if not found:
         rows.append(row(ADVISORIES, OK, "", NONE_FOUND))
     for a, status in zip(found, statuses):
@@ -624,14 +743,25 @@ def versions(dev):
         title = a.get("title") or next((exploited[c] for c in a["cves"] if exploited.get(c)), "") or a.get("summary", "")
         message = title + (f" {FIXED_IN} {', '.join(a['fixed'][:3])}." if a["fixed"] else "")
         rows.append(row(a["id"], status, value, message.strip()))
+    rows += unsettled
     hot = sorted({c for a in found for c in a["cves"] if c in exploited})
     rows.append(row(KEV, FAIL if hot else OK, "", f"{', '.join(hot)} on CISA's known exploited list" if hot else NONE_KEV) if found else row(KEV, OK, "", NONE_KEV))
     return rows
 
 
+def _freshen(devices, always=False):
+    """A newer CVE database first, when it is time for one (core/cvedb.refresh)."""
+    if devices and enabled():
+        try:
+            cvedb.refresh(always)
+        except Exception:                                    # the scan goes on with what is here
+            quiet.ignored()
+
+
 def scan_all(devices, on_rows=None, workers=4):
     """scan() each device, a few at a time (the sources rate-limit); on_rows(rows) per device as they finish. Returns every row."""
     from concurrent.futures import ThreadPoolExecutor
+    _freshen(devices)
     out = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for rows in ex.map(_safe_scan, devices):
@@ -654,6 +784,9 @@ CVE_ID = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I)
 AFFECTED = "Affected: {what}. {score}, {fix}."
 OUTSIDE = "Not affected: {what} is outside the affected versions."
 NOT_LISTED = "Not affected: {cve} does not list {product}."
+NOT_SETTLED = "Cannot tell: what is published about {cve} does not settle it for {what}."
+WITHDRAWN = "{cve} was withdrawn. It is not a vulnerability."
+NOT_KNOWN = "The CVE database has no record of {cve}."
 NOT_ANALYSED = "Cannot tell: NVD has not analysed {cve} yet."
 NO_RECORD = "NVD has no record of {cve}."
 
@@ -699,10 +832,45 @@ def _affected(what, a, exploited):
     return (WARN if status == OK else status), details, a.get("url") or ""        # affected is never a green OK, however low the score
 
 
+def _check_here(dev, cve):
+    """check_cve's answer from the CVE database here, or None without one."""
+    page = NVD_PAGE.format(cve=cve)
+    product, version, name, what = in_database(dev)
+    known = _asked_here(cvedb.record, cve, product)
+    got = _asked_here(cvedb.lookup, product, version)
+    if known is None or got is None:
+        return None
+    if known in ("listed", "not listed") and not got.readable:        # an HPE switch: AOS-CX and AOS-S have no name of their own in the database, so 'not listed' would prove nothing
+        return NA, NOT_COMPARED, page
+    if known != "listed":
+        return {"": (NA, NOT_KNOWN.format(cve=cve), page), "rejected": (NA, WITHDRAWN.format(cve=cve), page), "not analysed": (NA, NOT_ANALYSED.format(cve=cve), page),
+                "not listed": (OK, NOT_LISTED.format(cve=cve, product=name), page)}[known]
+    hit = next((h for h in got.hits if h["cve"] == cve), None)
+    if hit:
+        return _affected(what, _here_entry(hit, dev.get("vendor") == "windows"), {cve: ""} if hit["kev"] else {})
+    if cve in got.unread or any(h["cve"] == cve for h in got.maybe):
+        return NA, NOT_SETTLED.format(cve=cve, what=what), page
+    return OK, OUTSIDE.format(what=what), page
+
+
+def _check_feed(dev, version, cve, exploited):
+    """check_cve's answer when Fortinet's feed lists the CVE for this version, else None."""
+    try:
+        hit = next((a for a in fortinet_feed(version) if cve in a["cves"]), None)
+    except LookupError_:
+        hit = None
+    return _affected(in_database(dev)[3], hit, exploited()) if hit else None
+
+
 def check_cve(dev, version, cve, record, exploited):
-    """(status, details, link) for whether `cve` affects this prepared device (see _prepared). `record(cve)` is nvd_record, asked once
-    per CVE by the caller; `exploited()` is CISA's list. Cisco asks PSIRT first, Fortinet the feed when NVD cannot tell, as Scan does."""
+    """(status, details, link) for whether `cve` affects this prepared device (see _prepared). Cisco asks PSIRT first, the CVE database
+    here answers next, and Fortinet's feed is asked when that cannot tell, as Scan does. Without a database NVD is asked: `record(cve)` is
+    nvd_record, asked once per CVE by the caller, and `exploited()` is CISA's list."""
     vendor, page = dev.get("vendor") or "", NVD_PAGE.format(cve=cve)
+    if vendor != "cisco":
+        here = _check_here(dev, cve)
+        if here:
+            return here if here[0] != NA or vendor != "fortinet" else _check_feed(dev, version, cve, exploited) or here
     if vendor == "cisco":
         os_, _guessed = cisco_os(dev)
         v = cisco_version(version)
@@ -712,10 +880,16 @@ def check_cve(dev, version, cve, record, exploited):
         try:
             hit = next((a for a in psirt(os_, v) if cve in a["cves"]), None)
         except LookupError_:
-            hit = False                                  # PSIRT cannot answer: NVD below
+            hit = False                                  # PSIRT cannot answer: the database here, else NVD below
+            here = _check_here(dev, cve)
+            if here:
+                return here
         if hit:
             return _affected(what, hit, exploited())
         if hit is None:                                  # PSIRT answered for this version without it
+            known = _asked_here(cvedb.record, cve, product)
+            if known is not None:
+                return OK, (NOT_LISTED.format(cve=cve, product=name) if known == "not listed" else OUTSIDE.format(what=what)), page
             try:
                 rec = record(cve)
             except LookupError_:
@@ -737,20 +911,17 @@ def check_cve(dev, version, cve, record, exploited):
             return OK, NOT_LISTED.format(cve=cve, product=name), page
         hit = nvd_affects(cve, rec["parts"][product], product, ver, upd, vendor, build=build)
         return _affected(what, hit, exploited()) if hit else (OK, OUTSIDE.format(what=what), page)
-    if vendor == "fortinet":                             # NVD cannot tell yet: Fortinet's own feed may
-        try:
-            hit = next((a for a in fortinet_feed(version) if cve in a["cves"]), None)
-        except LookupError_:
-            hit = None
-        if hit:
-            return _affected(what, hit, exploited())
+    feed = _check_feed(dev, version, cve, exploited) if vendor == "fortinet" else None      # NVD cannot tell yet: Fortinet's own feed may
+    if feed:
+        return feed
     return NA, (NOT_ANALYSED if rec else NO_RECORD).format(cve=cve), page
 
 
 def check_all(devices, cves, on_rows=None):
-    """Check CVEs: [{device, cve, status, details, link}] for every device and CVE, one device at a time (NVD rate-limits);
+    """Check CVEs: [{device, cve, status, details, link}] for every device and CVE, one device at a time (online sources rate-limit);
     on_rows(rows) per device as it finishes. NVD is asked about each CVE once, whatever the number of devices."""
     records, kev_list = {}, []
+    _freshen(devices, always=True)                       # a CVE asked about by name is often days or hours old
 
     def record(cve):
         if cve not in records:

@@ -63,6 +63,12 @@ Do each way you plan to use.
 - Event errors match Event Viewer (System and Application, Critical and Error, last 24 hours).
 - A certificate in *Local Machine > Personal* that expires within 90 days is listed.
 
+## Scanning
+
+- Scanning > **Scan** on a computer that has never scanned: Settings > Scanning then shows the day the CVE database was built. (The tests use a small stand-in.)
+- Pick one CVE from a device's list and open its page: the device's version should be among the affected ones, and the "Fixed in" release among the fixed ones.
+- With a Cisco API account saved, a Cisco device's rows are Cisco's own advisories (`cisco-sa-...`); without one they are CVEs.
+
 ## Notifications, updates, installer
 
 - Settings > Notifications: send a test to each channel you use.

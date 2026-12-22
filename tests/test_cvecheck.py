@@ -8,6 +8,7 @@ import os, time
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "cvecheck%d.db" % int(time.time())); os.environ["APPDATA"] = SP
 from core import db
 db.init()
+db.set_setting("cve_update", "manual")                      # these tests are about the online sources: no CVE database is fetched (tests/test_scan_cvedb.py has that)
 import keyring
 STORE = {}
 keyring.set_password = lambda s, u, p: STORE.__setitem__((s, u), p)
