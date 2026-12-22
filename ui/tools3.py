@@ -470,12 +470,12 @@ class IperfTab(QWidget):
         from core.platforms import WINDOWS
         self.where.setText(
             f"Using iperf3: {self.exe}" if self.exe else
-            "iperf3 was not found. Toner runs the free iperf3 program (it is not bundled): download iperf3 for Windows "
-            "from iperf.fr, then choose iperf3.exe below, or put it in a folder on your PATH." if WINDOWS else
+            "iperf3 was not found. Choose Install... and Toner gets it for you (it is free, and not part of Toner), or choose "
+            "iperf3.exe below if you already have it." if WINDOWS else
             "iperf3 was not found. Install iperf3 (for example: sudo apt install iperf3), or choose the iperf3 program below.")
         if hasattr(self, "install_iperf"):
             from ui import installdlg
-            self.install_iperf.setVisible(not self.exe and installdlg.offered("iperf3"))
+            installdlg.refresh(self.install_iperf, "iperf3", self.exe)
 
     def _iperf_installed(self):
         self.exe = iperf.find_iperf3(db.get_setting("iperf_path"))

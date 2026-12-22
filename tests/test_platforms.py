@@ -125,14 +125,14 @@ class FakeProc:
         sent["proc"] = self
 real_popen, real_which, real_linux = sessions.subprocess.Popen, sessions.shutil.which, platforms.LINUX
 sessions.subprocess.Popen = FakeProc
-sessions.shutil.which = lambda n: "/usr/bin/xfreerdp3" if n == "xfreerdp3" else None
+sessions.shutil.which = lambda n, path=None: "/usr/bin/xfreerdp3" if n == "xfreerdp3" else None
 platforms.LINUX, platforms.WINDOWS, platforms.MAC = True, False, False
 check("Linux asks for the password itself", sessions.asks_for_password())
 sessions.launch_rdp(s, "s3cret")
 check("FreeRDP is started with the password on standard input, not the command line",
       sent["argv"][0] == "/usr/bin/xfreerdp3" and "/from-stdin:force" in sent["argv"] and not any("s3cret" in a for a in sent["argv"])
       and sent["proc"].stdin.getvalue() == "s3cret\n")
-sessions.shutil.which = lambda n: None
+sessions.shutil.which = lambda n, path=None: None
 try:
     sessions.launch_rdp(s, "x"); check("no client: says how to get one", False)
 except OSError as e:
@@ -173,7 +173,7 @@ except ValueError:
     check("a VNC session needs a host", True)
 check("a VNC session saves", sessions.validate({"kind": "vnc", "name": "mac", "host": "10.0.0.20", "port": 5900}) == "mac")
 real_which = sessions.shutil.which
-sessions.shutil.which = lambda n: None
+sessions.shutil.which = lambda n, path=None: None
 platforms.WINDOWS, platforms.MAC, platforms.LINUX = False, False, True
 try:
     sessions.launch_vnc(v); check("no viewer on Linux: the agreed words", False)
@@ -217,7 +217,7 @@ check("only the installers this computer has are offered", [x.kind for x in inst
 check("without pkexec, Toner can't ask for the password", not installer.can_elevate())
 check("a pkexec with no password window is spotted", installer.needs_terminal("Error executing command as another user: No authentication agent found."))
 installer.WINDOWS = True
-check("nothing is offered on Windows", installer.methods("iperf3") == [])
+check("Windows has its own ways (test_owntools), and none for a Linux-only tool", installer.methods("nmcli") == [] and [x.kind for x in installer.methods("iperf3")] == ["download"])
 installer.shutil.which, installer.WINDOWS = real_which, real_win
 from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])

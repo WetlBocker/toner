@@ -3,6 +3,7 @@
 Toner was written for Windows; on Linux and macOS the same code runs, and the few things that really differ (program names,
 hidden console windows, where data lives, locking a file) are asked here instead of being decided in each module."""
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,32 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 def exe(name):
     """A program's file name here: 'nmap' -> 'nmap.exe' on Windows, 'nmap' elsewhere."""
     return name if not WINDOWS or name.lower().endswith(".exe") else name + ".exe"
+
+
+def saved_path():
+    """PATH as Windows has it saved now (system, then user), not the copy Toner was started with: a folder added to PATH while
+    Toner runs (bw.exe, op.exe) is found without restarting it."""
+    try:
+        import winreg
+    except ImportError:
+        return os.environ.get("PATH", "")
+    parts = []
+    for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                      (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                parts.append(os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]))
+        except OSError:
+            pass
+    return os.pathsep.join(parts)
+
+
+def which(name):
+    """A program on PATH, or None. On Windows also on PATH as it is saved now, so one installed while Toner runs is found."""
+    found = shutil.which(name)
+    if found or not WINDOWS:
+        return found
+    return shutil.which(name, path=saved_path())
 
 
 def user_data_root():

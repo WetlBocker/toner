@@ -450,6 +450,8 @@ class CommandTab(_Base):
         self.exe = openssl.find_openssl(db.get_setting("openssl_path"))
         self.where = _muted("")
         self.choose = QPushButton("Choose openssl.exe...")
+        from ui import installdlg
+        self.install = installdlg.button("openssl", self, done=self._installed)
         self.preset = QComboBox()
         self.preset.addItem("(examples)", "")
         for label, args in openssl.PRESETS:
@@ -471,7 +473,7 @@ class CommandTab(_Base):
         lay.addWidget(_muted("The other tabs need nothing installed. For anything else OpenSSL can do, run the real openssl.exe here: "
                              "it is not part of Toner, and Git for Windows and the OpenSSL installers both include one."))
         lay.addWidget(self.where)
-        lay.addLayout(_row(self.choose, self.preset))
+        lay.addLayout(_row(self.choose, self.install, self.preset))
         lay.addLayout(_row("openssl", self.args, "In folder", self.folder))
         lay.addLayout(_row(self.stdin, self.go, self.stop))
         lay.addWidget(self.out, 1)
@@ -483,9 +485,17 @@ class CommandTab(_Base):
         self._show_exe()
 
     def _show_exe(self):
-        self.where.setText(f"Using {self.exe}" if self.exe else "No openssl.exe was found on this computer. Install Git for Windows or OpenSSL, "
-                                                                   "or choose one.")
+        from ui import installdlg
+        self.where.setText(f"Using {self.exe}" if self.exe else
+                           "No openssl.exe was found on this computer. Choose Install... to get OpenSSL, or choose one you have."
+                           if installdlg.offered("openssl") else
+                           "No openssl.exe was found on this computer. Install Git for Windows or OpenSSL, or choose one.")
+        installdlg.refresh(self.install, "openssl", self.exe)
         self.go.setEnabled(bool(self.exe))
+
+    def _installed(self):
+        self.exe = openssl.find_openssl(db.get_setting("openssl_path"))
+        self._show_exe()
 
     def pick(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose openssl.exe", "", "openssl.exe (openssl.exe);;Programs (*.exe)")

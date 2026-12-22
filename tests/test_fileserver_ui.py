@@ -127,7 +127,7 @@ print("== iperf3 page")
 ip = T3.IperfTab(); ip.resize(1100, 700); ip.show()
 ip.exe = None; ip._where()
 check("without iperf3 it says what to do, and Start explains instead of failing", "not found" in ip.where.text()
-      and ("iperf.fr" if os.name == "nt" else "sudo apt install iperf3") in ip.where.text(), ip.where.text())
+      and ("Install..." if os.name == "nt" else "sudo apt install iperf3") in ip.where.text(), ip.where.text())
 ip.start(); check("...nothing starts", not ip.runner.running() and "not found" in ip.out.toPlainText())
 if os.name == "nt":
     fake = os.path.join(SP, "iperf3-fake.bat")

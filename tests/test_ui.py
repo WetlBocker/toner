@@ -209,7 +209,7 @@ sec.mode.setCurrentText("Trust on first use"); S.save()
 
 print("== scan confirmation")
 check("address counts", [nettools.count_addresses(t) for t in ("10.0.0.5", "10.0.0.0/24", "10.0.0.0/16", "10.0.0.1-50", "host.lan")] == [1, 256, 65536, 50, 1])
-sc = w.tools.scan; sc.nmap = None; db.set_setting("scan_confirm_over", 100); sc.target.setText("10.0.0.0/24"); sc.ports.setText("1")
+sc = w.tools.scan; sc.nmap = None; sc._show_engine(); db.set_setting("scan_confirm_over", 100); sc.target.setText("10.0.0.0/24"); sc.ports.setText("1")
 answer["q"] = QMessageBox.StandardButton.No; msgs.clear(); sc.start()
 check("large scan asks and honours 'No'", any(m[0] == "ask" and "256" in m[1] for m in msgs) and sc.scan is None)
 db.set_setting("scan_confirm_over", 0); msgs.clear(); sc.target.setText("127.0.0.1"); sc.ports.setText("1"); sc.start(); wait(lambda: sc.go.isEnabled(), 10)
