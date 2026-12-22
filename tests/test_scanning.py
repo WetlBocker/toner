@@ -196,7 +196,9 @@ check("Server 2025 and Windows 11 share 26100; the name tells", A.windows_cpe("M
       and A.windows_cpe("Microsoft Windows 11 Pro (build 26100.2000)")[0] == "microsoft:windows_11_24h2")
 check("no patch level: None", A.windows_cpe("Microsoft Windows Server 2022 Standard (build 20348)") is None)
 check("a build not in the table: None", A.windows_cpe("Microsoft Windows 10 Pro (build 19041.1000)") is None)
-check("the table is the 13 names tried live", len(A.WINDOWS_NVD) == 13)
+check("Windows 11 26H1 and 26H2", A.windows_cpe("Microsoft Windows 11 Pro (build 28000.1575)") == ("microsoft:windows_11_26h1", "10.0.28000.1575")
+      and A.windows_cpe("Microsoft Windows 11 Pro (build 26300.9711)") == ("microsoft:windows_11_26h2", "10.0.26300.9711"))
+check("the table is the 15 names tried live", len(A.WINDOWS_NVD) == 15)
 def wrows(name, text):
     d = dev(name, "windows", text); rows = {r.check: r for r in A.scan(db.find_device(name))}; db.delete_device(d["id"]); return rows
 by = wrows("ws-old", S)
