@@ -37,7 +37,8 @@ OS_NAMES = {"fortinet": "FortiOS", "juniper": "Junos", "paloalto": "PAN-OS", "mi
 WINDOWS_NVD = {**{(True, b): n for b, n in {"14393": "windows_server_2016", "17763": "windows_server_2019", "20348": "windows_server_2022",
                                             "25398": "windows_server_2022_23h2", "26100": "windows_server_2025"}.items()},
                **{(False, b): n for b, n in {"14393": "windows_10_1607", "17763": "windows_10_1809", "19044": "windows_10_21h2", "19045": "windows_10_22h2",
-                                             "22621": "windows_11_22h2", "22631": "windows_11_23h2", "26100": "windows_11_24h2", "26200": "windows_11_25h2"}.items()}}
+                                             "22621": "windows_11_22h2", "22631": "windows_11_23h2", "26100": "windows_11_24h2", "26200": "windows_11_25h2",
+                                             "26300": "windows_11_26h2", "28000": "windows_11_26h1"}.items()}}
 WINDOWS_BUILD = re.compile(r"\(build (\d+)(?:\.(\d+))?\)")
 PAN_CSAF = "https://security.paloaltonetworks.com/csaf/{cve}"          # Palo Alto's advisory per CVE, with its title (NIST has none)
 CISCO_ADVISORY = "https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/{id}"
