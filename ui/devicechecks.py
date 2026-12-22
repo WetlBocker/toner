@@ -1,16 +1,28 @@
 """Edit device > Checks: this device's own list of checks and its own thresholds. Anything left alone follows Settings > Checks and
 Settings > Thresholds, so a device with nothing set here behaves exactly as before. A monitoring profile's dialog uses the same list
 and table for the profile's checks and limits (for_profile)."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMessageBox, QStyledItemDelegate
 from core import checks, db, ifaces
 from ui.interfacepicker import InterfacePicker
 from ui.settings_base import TrimSpin, note
 
 KEY = Qt.ItemDataRole.UserRole
+
+
+class _WrappedName(QStyledItemDelegate):
+    """A name in a narrow column, on as many lines as it needs: Qt works a row's height out for a slightly wider text than it then draws,
+    so a name that just wraps lost its last line."""
+    ROOM = 16                                              # the cell's padding and the text's own margins, both sides
+
+    def sizeHint(self, option, index):
+        s = super().sizeHint(option, index)
+        width = max(40, self.parent().columnWidth(index.column()) - self.ROOM)
+        text = option.fontMetrics.boundingRect(QRect(0, 0, width, 10000), Qt.TextFlag.TextWordWrap, str(index.data()))
+        return QSize(s.width(), max(s.height(), text.height() + 8))
 
 
 class DeviceChecks(QWidget):
@@ -74,6 +86,7 @@ class DeviceChecks(QWidget):
                 self.limits.setItem(r, col, w)
             self.limits.setCellWidget(r, 2, warn)
             self.limits.setCellWidget(r, 3, fail)
+        self.limits.setItemDelegateForColumn(1, _WrappedName(self.limits))
         self.limits.itemChanged.connect(self._tick)
         reset = QPushButton("Use Global Settings")
         reset.setAutoDefault(False)

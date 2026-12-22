@@ -265,6 +265,7 @@ class ThresholdsPage(Page):
         ov.setWordWrap(True)
         self.lay.insertWidget(2, ov)
         self.table = QTableWidget(0, 4)
+        self.table.setProperty("cellWidgets", True)
         self.table.setHorizontalHeaderLabels(["Applies to", "Check", "WARN", "FAIL"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)

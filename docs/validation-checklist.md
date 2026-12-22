@@ -70,6 +70,13 @@ Do each way you plan to use.
 - An HPE switch, one with AOS-CX and one with AOS-S: the rows are for the software the switch runs, and "Fixed in" is a release newer than its own.
 - With a Cisco API account saved, a Cisco device's rows are Cisco's own advisories (`cisco-sa-...`); without one they are CVEs.
 
+## Look (on Windows itself; the tests draw without a screen)
+
+- Settings > Appearance > Theme on System, then switch Windows between light and dark while Toner is open: Toner follows. Choose Dark, then System again: still Windows' own.
+- Pick another accent colour in Windows: Toner's buttons take it within a minute.
+- Windows 11: the title bar of the main window and of a dialog has the page's colour, in light and dark.
+- Press Tab through a page: every button shows a ring; click one with the mouse: none stays.
+
 ## Notifications, updates, installer
 
 - Settings > Notifications: send a test to each channel you use.

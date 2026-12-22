@@ -34,53 +34,55 @@ def bg_now():
 
 print("== the plain copy")
 check("it sits beside netcheck.keys", theme.plain_path().parent == datakey.path().parent)
-theme.write_plain("Nebula")
-check("writing it gives the name and nothing else", json.loads(P.read_text(encoding="utf-8")) == {"theme": "Nebula"})
+theme.write_plain("Dark")
+check("writing it gives the name and nothing else", json.loads(P.read_text(encoding="utf-8")) == {"theme": "Dark"})
 check("no temp file left", not P.with_name(P.name + ".tmp").exists())
 
 print("== a new sign-in window uses it")
-check("Nebula", bg_now() == shown("Nebula"))
-theme.write_plain("Linen")
-check("Linen", bg_now() == shown("Linen") and bg_now() != shown("Nebula"))
+check("Dark", bg_now() == shown("Dark"))
+theme.write_plain("Light")
+check("Light", bg_now() == shown("Light") and bg_now() != shown("Dark"))
+P.write_text('{"theme": "Nebula"}', encoding="utf-8")
+check("a theme an older Toner wrote there: Dark, as it was", bg_now() == shown("Dark"))
 
 print("== missing, damaged or unknown: the default")
 default_bg = shown(themes.DEFAULT_THEME)
 P.unlink()
 check("missing", bg_now() == default_bg)
 for label, text in (("damaged", "{not json"), ("not an object", "[1]"), ("unknown name", '{"theme": "Nope"}'), ("not a name", '{"theme": 5}'),
-                    ("Your colour (needs the database)", '{"theme": "Your colour"}')):
+                    ("empty", "")):
     P.write_text(text, encoding="utf-8"); check(label, bg_now() == default_bg)
 
 print("== a crafted file")
 P.write_text("[" * 200000 + "]" * 200000, encoding="utf-8"); check("200,000 deep", bg_now() == default_bg)
-P.write_text('{"theme": "Linen", "pad": "' + "x" * 2_000_000 + '"}', encoding="utf-8"); check("2 MB", bg_now() == default_bg)
+P.write_text('{"theme": "Dark", "pad": "' + "x" * 2_000_000 + '"}', encoding="utf-8"); check("2 MB", bg_now() == default_bg)
 _r = os.replace
 os.replace = lambda a, b: (_ for _ in ()).throw(OSError("no"))
-P.unlink(); theme.write_plain("Nebula"); os.replace = _r
+P.unlink(); theme.write_plain("Dark"); os.replace = _r
 check("failed write leaves no temp", not P.with_name(P.name + ".tmp").exists() and not P.exists())
 
 print("== only the name is taken from it")
-P.write_text(json.dumps({"theme": "Linen", "look": "Terminal", "panel_opacity": 50, "custom_accent": "#ff0000"}), encoding="utf-8")
+P.write_text(json.dumps({"theme": "Light", "motion": "Lively", "contrast": "Most", "accent": "#ff0000"}), encoding="utf-8")
 l = theme.plain_look()
-check("the rest stays default", l == dict(themes.DEFAULT_LOOK, theme="Linen"))
+check("the rest stays default", l == dict(themes.DEFAULT_LOOK, theme="Light"))
 
 print("== the Appearance page writes it; lockdown leaves it plain")
 from ui.settings_pages.appearance import AppearancePage
 P.unlink()
 db.init()
-pg = AppearancePage(); pg.grid.set_current("Tide")
-check("grid has Tide", pg.grid.current() == "Tide")
+pg = AppearancePage(); pg.grid.set_current("Dark")
+check("the page has Dark", pg.grid.current() == "Dark")
 pg.save()
-check("save wrote it", json.loads(P.read_text(encoding="utf-8")) == {"theme": "Tide"})
+check("save wrote it", json.loads(P.read_text(encoding="utf-8")) == {"theme": "Dark"})
 before = P.read_bytes()
 check("not pending for lockdown", P not in lockdown.pending())
 
 print("== signing in again after signing out gets the saved look back")
-db.set_setting("look", "Sharp")
-check("the first sign-in applies the saved look", A.apply_look(app) and theme.current()["look"] == "Sharp", theme.current()["look"])
+db.set_setting("contrast", "Most")
+check("the first sign-in applies the saved look", A.apply_look(app) and theme.current()["contrast"] == "Most", theme.current()["contrast"])
 A.plain_look(app)
-check("signed out: the sign-in page is plain again", theme.current()["look"] == "Standard", theme.current()["look"])
+check("signed out: the sign-in page is plain again", theme.current()["contrast"] == "Normal", theme.current()["contrast"])
 A.apply_look(app)
-check("signing in again applies the saved look", theme.current()["look"] == "Sharp", theme.current()["look"])
+check("signing in again applies the saved look", theme.current()["contrast"] == "Most", theme.current()["contrast"])
 print(f"\n{ok} passed, {bad} failed")
 sys_exit = _sys.exit(1 if bad else 0)

@@ -34,9 +34,9 @@ class ResultDelegate(StatusDelegate):
         status = index.data(Qt.ItemDataRole.DisplayRole)
         font = QFont(option.font)
         font.setBold(True)
-        font.setPointSizeF(max(7.0, font.pointSizeF() - (1.5 if theme.is_terminal() else 1)))
+        font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
         from PySide6.QtGui import QFontMetrics
-        pad, gap = (6, 4) if theme.is_terminal() else (9, 5)
+        pad, gap = 9, 5
         return QFontMetrics(font).horizontalAdvance(status) + pad * 2 + self.GLYPH + gap
 
     def sizeHint(self, option, index):

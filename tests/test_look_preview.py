@@ -1,7 +1,6 @@
 # Run directly (python tests/test_x.py) or all together (python tests/run_all.py). Each test builds its own
 # throw-away database and uses a fake credential store, so nothing on this computer is touched.
-# Settings > Appearance shows a theme at once and puts the saved one back when the edit is dropped; the Classic themes keep the
-# accents Toner had; drop-down menus open upward when there is no room below; the import step shows the whole of each name.
+# Settings > Appearance shows a theme at once and puts the saved one back when the edit is dropped; drop-down menus open upward when there is no room below; the import step shows the whole of each name.
 import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
@@ -27,17 +26,13 @@ import app as A
 A.apply_look(app)
 from ui import theme, themes
 
-print("== the Classic themes keep the accents Toner had")
-check("Midnight and Daylight have the accents of before", theme.tokens(dict(theme="Daylight"))["accent"] == "#0e7490"
-      and theme.tokens(dict(theme="Midnight"))["accent"] == "#22d3ee")
-check("the old way of asking still works (a dark flag, a theme name)", theme.tokens(True)["accent"] == "#22d3ee" and theme.tokens("Light")["accent"] == "#0e7490")
-check("the Terminal look keeps the theme's accent", theme.tokens(dict(theme="Midnight", look="Terminal"))["accent"] == "#22d3ee")
-check("icons are brighter than muted text in the dark theme", QColor(theme.tokens(True)["icon"]).lightness() > QColor(theme.tokens(True)["muted"]).lightness())
-check("no accent is stored, except Your colour's own", "accent" not in db.DEFAULT_SETTINGS and "custom_accent" in db.DEFAULT_SETTINGS)
-check("an older settings export still imports: its accent left out, its theme and style mapped",
-      db.import_settings({"accent": "#8e44ad", "theme": "Dark", "ui_style": "Ops console"}) == (["theme", "look"], ["accent"])
-      and db.get_setting("theme") == "Midnight" and db.get_setting("look") == "Terminal")
-db.set_setting("theme", "System"); db.set_setting("look", "Standard")
+print("== asking for a look")
+check("a theme's name alone is enough", theme.tokens("Light")["accent"] == themes.FIXED["Light"]["accent"] and theme.tokens("Dark")["dark"] and theme.tokens()["name"] == "System")
+check("icons are brighter than muted text in the dark theme", QColor(theme.tokens("Dark")["icon"]).lightness() > QColor(theme.tokens("Dark")["muted"]).lightness())
+check("no accent is stored: it is Windows'", not [k for k in db.DEFAULT_SETTINGS if "accent" in k])
+check("an older settings export still imports: its accent and style left out, its theme mapped",
+      db.import_settings({"accent": "#8e44ad", "theme": "Dark", "ui_style": "Ops console"}) == (["theme"], ["accent", "ui_style"]) and db.get_setting("theme") == "Dark")
+db.set_setting("theme", "System")
 
 print("== Settings > Appearance")
 import ui.settings as ST
@@ -46,11 +41,8 @@ page = next(p for p in S.pages if p.title == "Appearance")
 shown, reset = [], []
 S.look_preview.connect(lambda look: shown.append(look))
 S.look_reset.connect(lambda: reset.append(1))
-labels = [x.text() for x in (widget_at(page.form, i, page.form.ItemRole.LabelRole) for i in range(page.form.rowCount())) if x]
-check("the page has Theme, Look, Motion, Panels and Contrast, and no accent row of its own", all(x in labels for x in ("Theme", "Look", "Motion", "Panels", "Contrast")) and "Accent colour" not in labels, labels)
-check("every theme has a card", set(page.grid.cards) == set(themes.NAMES) and len(themes.NAMES) == 30, len(page.grid.cards))
 check("the saved theme's card is the chosen one", page.grid.current() == "System")
-other = "Ember"
+other = "Dark"
 page.grid.set_current(other, emit=True); app.processEvents(); time.sleep(0.2); app.processEvents()
 check("choosing a theme shows it at once", shown and shown[-1]["theme"] == other, shown[-1:])
 S.check_dirty()
@@ -59,21 +51,18 @@ S.cancel(); app.processEvents()
 check("Cancel puts the saved look back", reset and page.grid.current() == db.get_setting("theme"))
 n = len(shown); S.reload(); app.processEvents(); time.sleep(0.2); app.processEvents()
 check("loading the saved values does not count as a preview", len(shown) == n)
-page.grid.set_current("Midnight", emit=True)
+page.grid.set_current("Dark", emit=True)
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
 page.save()
-check("Save stores the theme", db.get_setting("theme") == "Midnight")
+check("Save stores the theme", db.get_setting("theme") == "Dark")
 S.reload(); page = next(p for p in S.pages if p.title == "Appearance")
-check("and it comes back after a reload", page.grid.current() == "Midnight")
+check("and it comes back after a reload", page.grid.current() == "Dark")
 A.apply_look(app)
-check("the dark Toner theme is in use", theme.current()["dark"] and theme.current()["accent"] == "#22d3ee")
-check("Your colour's own row shows only for Your colour", not page.custom_row.isVisibleTo(page))
-page.grid.set_current("Your colour", emit=True); app.processEvents()
-check("...and does when it is chosen", page.custom_row.isVisibleTo(page) and page.describe_extra()[1][0] == "Accent")
-page.look.setCurrentText("Soft"); app.processEvents(); time.sleep(0.2); app.processEvents()
-check("a knob previews too", shown[-1]["look"] == "Soft" and theme.tokens(shown[-1])["r_btn"] == 12)
+check("the dark Toner theme is in use", theme.current()["dark"] and theme.current()["name"] == "Dark")
+page.contrast.setCurrentText("Most"); app.processEvents(); time.sleep(0.2); app.processEvents()
+check("a knob previews too", shown[-1]["contrast"] == "Most")
 S.cancel(); app.processEvents()
-check("Cancel drops that as well", page.look.currentText() == "Standard" and page.grid.current() == "Midnight")
+check("Cancel drops that as well", page.contrast.currentText() == "Normal" and page.grid.current() == "Dark")
 
 print("== drop-down menus near the bottom")
 from ui.widgets import MenuPlacer, place_menu

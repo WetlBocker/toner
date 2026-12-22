@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea
 app = QApplication([])
 from ui.widgets import layout_at, widget_at       # not lay.itemAt(i).widget(): see ui/widgets.py _let_go
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
-for k, v in dict(theme="Aurora", look="Soft", panels="Raised").items():
+for k, v in dict(theme="Dark").items():
     db.set_setting(k, v)
 import app as A
 from ui import dashboard as D, status as st, theme
@@ -39,11 +39,10 @@ db.save_run([Result("core-sw1", "cpu", "WARN", "86%"), Result("edge-fw", "wan li
 w = A.Main(); w.resize(1440, 900); w.show(); app.processEvents(); w.go("Overview"); app.processEvents()
 d = w.dashboard
 
-print("== the wash shows through")
+print("== the page's colour shows through")
 areas = [a for a in w.tabs.findChildren(QScrollArea)]
-check("every section's scroll area lets the backdrop paint (no opaque viewport, no opaque page)", areas
+check("every section's scroll area lets the page's colour show (no opaque viewport, no opaque page)", areas
       and all(not a.viewport().autoFillBackground() and (a.widget() is None or not a.widget().autoFillBackground()) for a in areas), len(areas))
-check("the backdrop is behind the sections and paints Aurora's wash", w.tabs.backdrop.isVisibleTo(w) and theme.current().get("aurora"))
 
 print("== the tiles")
 check("Devices and Config changes say what a click does; the status tiles say what they count", [c.sub.text() for c in d.cards.values()]
@@ -59,6 +58,8 @@ t = d.attention
 check("the status chip comes first, then the device in bold, and there is no heading row", t.item(0, 0).text() == "ERROR" and t.item(0, 1).text() == "dist-sw2" and t.item(0, 1).font().bold()
       and not t.horizontalHeader().isVisible() and t.itemDelegateForColumn(0) is not None, (t.item(0, 0).text(), t.item(0, 1).text()))
 check("the title counts the devices", d.attention_panel.count.text() == "3 devices", d.attention_panel.count.text())
+check("a row's buttons are drawn in full, not squeezed by the row's padding", all(b.height() == 28 for r in range(t.rowCount()) for b in t.cellWidget(r, 4).buttons.values() if b and b.isVisible()),
+      [b.height() for r in range(t.rowCount()) for b in t.cellWidget(r, 4).buttons.values() if b])
 check("the list is as tall as its rows, so the panel ends under the last device", t.height() == 3 * D.ATTENTION_ROW + 2 * t.frameWidth() + 2 and t.height() < 160, t.height())
 b = d.row_actions(2)
 check("the row buttons are bordered, with a ... for acknowledge and snooze", b["open"].property("outline") and b["run"].property("outline") and b["connect"].text() == "SSH"

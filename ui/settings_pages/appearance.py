@@ -5,7 +5,7 @@ import threading
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QCheckBox, QColorDialog, QComboBox, QFileDialog, QFontComboBox, QLabel, QLineEdit, QPushButton, QSlider
+from PySide6.QtWidgets import QCheckBox, QColorDialog, QComboBox, QFileDialog, QFontComboBox, QLabel, QLineEdit, QPushButton
 from core import db, reports, scanreports, trends
 from ui import terminal, theme
 from ui.settings_base import Page, compact_row, note, row_of, spin
@@ -15,7 +15,7 @@ from ui.settings_base import Page, compact_row, note, row_of, spin
 class AppearancePage(Page):
     title = "Appearance"
     STATUSES = ["OK", "WARN", "FAIL", "ERROR"]
-    preview = Signal(object)                # the look to show at once, before Save (a dict: theme, look, panels...); Settings puts it back if not saved
+    preview = Signal(object)                # the look to show at once, before Save (a dict: theme, motion, contrast); Settings puts it back if not saved
 
     def __init__(self):
         super().__init__()
@@ -23,35 +23,11 @@ class AppearancePage(Page):
         from ui import themes
         from ui.themecards import ThemeGrid
         self.grid = ThemeGrid()
-        self.grid.picked.connect(self._picked)
-        # Your colour's own controls: shown only while that theme is chosen
-        self.accent_btn = QPushButton("Accent\u2026")
-        self.accent_btn.clicked.connect(self.pick_accent)
-        self.accent_btn.setProperty("notSetting", True)
-        self.custom_accent = themes.DEFAULT_LOOK["custom_accent"]
-        self.base = QComboBox()
-        self.base.addItems(themes.BASES)
-        self.base.setToolTip("Dark or light surfaces behind your accent")
-        self.tint = QCheckBox("Tinted base")
-        self.tint.setToolTip("Tints the background and panels faintly toward the accent")
-        self.custom_row = compact_row(self.accent_btn, self.base, self.tint)
-        self.look = QComboBox()
-        self.look.addItems(themes.LOOKS)
+        self.grid.picked.connect(lambda _name: self._preview())
         self.motion = QComboBox()
         self.motion.addItems(themes.MOTIONS)
-        self.panels = QComboBox()
-        self.panels.addItems(themes.PANELS)
         self.contrast = QComboBox()
         self.contrast.addItems(themes.CONTRASTS)
-        self.opacity = spin(*themes.OPACITY_RANGE, " %")
-        self.opacity.setSingleStep(5)
-        self.opacity.setToolTip("100 is solid. Lower it to let the background show through the panels, lists and boxes.")
-        self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
-        self.opacity_slider.setRange(*themes.OPACITY_RANGE)
-        self.opacity_slider.setProperty("notSetting", True)
-        self.opacity_slider.setFixedWidth(180)
-        self.opacity_slider.valueChanged.connect(self.opacity.setValue)
-        self.opacity.valueChanged.connect(self.opacity_slider.setValue)
         self.font = spin(0, 24, " pt")
         self.font.setSpecialValueText("default")
         self.icons_folder = QLineEdit()
@@ -67,25 +43,18 @@ class AppearancePage(Page):
             b.clicked.connect(lambda _=False, s=s: self.pick(s))
             self.swatch[s] = b
         self.form.addRow("Theme", self.grid)
-        self.form.addRow("", self.custom_row)
-        self.form.addRow("Look", self.look)
         self.form.addRow("Motion", self.motion)
-        self.form.addRow("Panels", self.panels)
         self.form.addRow("Contrast", self.contrast)
-        self.form.addRow("Panel opacity", compact_row(self.opacity_slider, self.opacity))
         self.form.addRow("Text size", self.font)
         self.form.addRow("Vendor icons folder", row_of(self.icons_folder, self.icons_browse))
         self.form.addRow("Status colours", self.preset)
         self.form.addRow("", compact_row(*self.swatch.values()))
-        self.lay.insertWidget(1, note("Look: Standard is what Toner has had so far; Soft rounds every corner; Sharp squares them; Terminal is monospace "
-                                      "with no rounding and tighter rows, for people who live in a console."))
-        self.lay.insertWidget(2, note("Motion: Subtle fades and grows things as they change; Lively adds the Constellation wash, a drifting backdrop and a "
-                                      "heartbeat on the logo. Everything is still when Windows' animation effects are turned off."))
-        self.lay.insertWidget(3, note("Panels: Raised panels cast a soft shadow; Flat panels have no border."))
-        self.lay.insertWidget(4, note("Panel opacity: lower it to let the background show through the panels, lists and boxes."))
-        self.lay.insertWidget(5, note("Vendor icons: PNG files named after the vendor (CISCO.png, PALO ALTO.png) are shown beside a device's name in its window "
+        self.lay.insertWidget(1, note("The accent colour is the one picked in Windows (Settings > Personalization > Colors)."))
+        self.lay.insertWidget(2, note("Motion: Subtle fades and grows things as they change; Lively also lifts the Overview's cards and gives the logo a "
+                                      "heartbeat. Everything is still when Windows' animation effects are turned off."))
+        self.lay.insertWidget(3, note("Vendor icons: PNG files named after the vendor (CISCO.png, PALO ALTO.png) are shown beside a device's name in its window "
                                       "and in the details pane. A vendor without a file gets the mark Toner has built in."))
-        self.lay.insertWidget(6, note("Click a status to choose its colour. Text on top of each colour is "
+        self.lay.insertWidget(4, note("Click a status to choose its colour. Text on top of each colour is "
                                       "switched between dark and white automatically so it stays readable. "
                                       "The status word is always shown, so colour is never the only signal."))
         self.preset.currentTextChanged.connect(self.use_preset)
@@ -93,32 +62,17 @@ class AppearancePage(Page):
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(120)
         self._debounce.timeout.connect(lambda: self.preview.emit(self.look_dict()))
-        for box in (self.look, self.motion, self.panels, self.contrast, self.base):
+        for box in (self.motion, self.contrast):
             box.currentTextChanged.connect(lambda _t: self._preview())
-        self.tint.toggled.connect(lambda _on: self._preview())
-        self.opacity.valueChanged.connect(lambda _v: self._preview())
         self._loading = False
-        self._show_custom()
 
     # ---- the look as one dict
     def look_dict(self):
-        return dict(theme=self.grid.current(), look=self.look.currentText(), motion=self.motion.currentText(), panels=self.panels.currentText(),
-                    contrast=self.contrast.currentText(), custom_accent=self.custom_accent, custom_base=self.base.currentText(),
-                    custom_tint=self.tint.isChecked(), panel_opacity=self.opacity.value())
-
-    def _picked(self, _name):
-        self._show_custom()
-        self._preview()
+        return dict(theme=self.grid.current(), motion=self.motion.currentText(), contrast=self.contrast.currentText())
 
     def _preview(self):
         if not self._loading:
-            self.grid.set_custom(self.custom_accent, self.base.currentText(), self.tint.isChecked())
             self._debounce.start()
-
-    def _show_custom(self):
-        on = self.grid.current() == "Your colour"
-        self.custom_row.setVisible(on)
-        self.form.setRowVisible(self.custom_row, on)
 
     def browse_icons(self):
         d = QFileDialog.getExistingDirectory(self, "Vendor icons folder", self.icons_folder.text() or os.path.expanduser("~"))
@@ -129,39 +83,23 @@ class AppearancePage(Page):
         f = self.icons_folder.text().strip()
         return [f"Appearance: the vendor icons folder '{f}' does not exist."] if f and not os.path.isdir(f) else []
 
-    def pick_accent(self):
-        c = QColorDialog.getColor(QColor(self.custom_accent), self, "Accent colour")
-        if c.isValid():
-            self.custom_accent = c.name()
-            self.paint_accent()
-            self._preview()
-
-    def paint_accent(self):
-        from ui import themes
-        self.accent_btn.setStyleSheet(f"background:{self.custom_accent}; color:{themes.text_on(self.custom_accent)}; padding:6px 14px; "
-                                      "border:1px solid #888; border-radius:3px;")
-
     def describe_extra(self):
-        """The theme and the accent are not boxes, so Settings is told about them here (the unsaved dot, the Save list)."""
-        out = [("Theme", self.grid.current())]
-        if self.grid.current() == "Your colour":
-            out.append(("Accent", self.custom_accent))
-        return out
+        """The theme is not a box, so Settings is told about it here (the unsaved dot, the Save list)."""
+        return [("Theme", self.grid.current())]
 
     def restyle(self):
         self.grid.restyle()
         self.paint()
-        self.paint_accent()
 
     def use_preset(self, name):
         self.colors = dict(reports.COLOR_PRESETS.get(name, reports.DEFAULT_COLORS))
         self.paint()
 
     def paint(self):
+        edge = (theme.current() or {}).get("edge", "#868686")
         for s, b in self.swatch.items():
             bg = self.colors[s]
-            b.setStyleSheet(f"background:{bg}; color:{reports.fg_for(bg)}; padding:6px 14px; "
-                            "border:1px solid #888; border-radius:3px;")
+            b.setStyleSheet(f"background:{bg}; color:{reports.fg_for(bg)}; border:1px solid {edge};")
 
     def pick(self, status):
         c = QColorDialog.getColor(QColor(self.colors[status]), self, f"Colour for {status}")
@@ -172,26 +110,12 @@ class AppearancePage(Page):
     def load(self):
         from ui import themes
         self._loading = True
-        for box, key in ((self.look, "look"), (self.motion, "motion"), (self.panels, "panels"), (self.contrast, "contrast"), (self.base, "custom_base")):
+        for box, key in ((self.motion, "motion"), (self.contrast, "contrast")):
             box.blockSignals(True)
             box.setCurrentText(str(db.get_setting(key)))
             box.blockSignals(False)
-        self.tint.blockSignals(True)
-        self.tint.setChecked(bool(db.get_setting("custom_tint")))
-        self.tint.blockSignals(False)
-        self.opacity.blockSignals(True)
-        try:
-            self.opacity.setValue(int(db.get_setting("panel_opacity") or 100))
-        except (TypeError, ValueError):
-            self.opacity.setValue(100)
-        self.opacity_slider.setValue(self.opacity.value())
-        self.opacity.blockSignals(False)
-        self.custom_accent = str(db.get_setting("custom_accent") or themes.DEFAULT_LOOK["custom_accent"])
-        self.grid.set_custom(self.custom_accent, self.base.currentText(), self.tint.isChecked())
-        self.grid.set_current(themes.legacy_name(str(db.get_setting("theme"))))
+        self.grid.set_current(themes.legacy_name(db.get_setting("theme")))
         self._loading = False
-        self._show_custom()
-        self.paint_accent()
         self.font.setValue(int(db.get_setting("font_size")))
         self.icons_folder.setText(str(db.get_setting("vendor_icons_folder") or ""))
         self.preset.blockSignals(True)

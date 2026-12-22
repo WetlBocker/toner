@@ -1,18 +1,18 @@
-"""Settings > Appearance > Theme: every theme as a small card, a picture of what the window would look like in it, grouped
-Dark / Light / Interactive / Classic. Clicking one previews it at once; Save keeps it."""
+"""Settings > Appearance > Theme: System, Light and Dark, each a small picture of the window in it. Clicking one previews it at once;
+Save keeps it."""
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QLabel, QVBoxLayout, QWidget
-from ui import theme, themes
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QWidget
+from ui import theme, themes, winlook
 from ui.widgets import FlowLayout
 
-CARD_W, CARD_H = 168, 118
-PREVIEW_H = 84
+CARD_W, CARD_H = 168, 124
+PICTURE = QRect(8, 8, CARD_W - 16, 80)
 
 
 class ThemeCard(QAbstractButton):
-    """One theme: a mini window (sidebar strip, a panel, OK / WARN / FAIL chips, a primary button) in its own colours, its name
-    and its kind. Checked = the chosen theme (an accent ring)."""
+    """One theme: a mini window (sidebar, a card, a list, a main button) in its colours over its name. System is half light, half dark.
+    Checked = the chosen theme (a 2 px accent edge and a filled radio mark)."""
 
     def __init__(self, name):
         super().__init__()
@@ -21,98 +21,73 @@ class ThemeCard(QAbstractButton):
         self.setProperty("notSetting", True)                 # the page tells Settings about the choice itself (describe_extra)
         self.setFixedSize(CARD_W, CARD_H)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setToolTip(themes.note(name))
         self.setAccessibleName(f"{name} theme")
-        self.custom = {}                                     # Your colour: the accent and base chosen on the page
-
-    def tokens(self):
-        look = dict(themes.DEFAULT_LOOK, theme=self.name, **self.custom)
-        ctx = dict(system_dark=bool((theme.current() or {}).get("dark")), worst="OK", org_colour="#f0883e")
-        return themes.resolve(look, ctx)
 
     def sizeHint(self):
         return QSize(CARD_W, CARD_H)
 
+    def _picture(self, p, t):
+        """The mini window, in one theme's colours."""
+        x, y = PICTURE.left(), PICTURE.top()
+        p.setPen(Qt.PenStyle.NoPen)
+
+        def bar(left, top, width, height, colour, radius=2):
+            p.setBrush(QColor(colour))
+            p.drawRoundedRect(QRectF(x + left, y + top, width, height), radius, radius)
+        p.fillRect(PICTURE, QColor(t["bg"]))
+        bar(6, 12, 26, 8, t["nav_on"])
+        bar(6, 13, 2, 6, t["accent"], 1)
+        for top in (14, 26, 36):
+            bar(11, top, 16, 4, t["muted"])
+        p.fillRect(QRect(x + 38, y, 1, PICTURE.height()), QColor(t["border"]))
+        bar(46, 9, 40, 6, t["text"])
+        bar(118, 7, 26, 10, t["accent"])
+        p.setPen(QPen(QColor(t["border"]), 1))
+        bar(46.5, 24.5, 97, 48, t["surface"], 4)
+        p.setPen(Qt.PenStyle.NoPen)
+        for top, status in ((32, "ok"), (45, "warn"), (58, "fail")):
+            bar(53, top, 6, 6, t[status], 3)
+            bar(64, top + 1, 50, 4, t["muted"])
+
     def paintEvent(self, _e):
-        t = self.tokens()
-        dark = t["dark"]
-        sc = themes.STATUS[dark]
+        cur = theme.current() or theme.tokens()
+        accent = winlook.accent()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        cur = theme.current() or {}
-        ring = QColor(cur.get("accent", t["accent"])) if self.isChecked() else QColor(cur.get("border", t["border"]))
-        pen = QPen(ring)
-        pen.setWidth(2 if self.isChecked() else 1)
-        p.setPen(pen)
-        p.setBrush(QColor(t["bg"]))
-        p.drawRoundedRect(QRectF(1, 1, CARD_W - 2, CARD_H - 2), 9, 9)
-        p.setClipRect(QRect(2, 2, CARD_W - 4, PREVIEW_H))
-        # the sidebar strip
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(t["surface"]))
-        p.drawRect(QRect(2, 2, 40, PREVIEW_H))
-        p.setBrush(QColor(t["accent"]))
-        p.drawRoundedRect(QRectF(9, 12, 26, 6), 3, 3)
-        p.setBrush(QColor(t["surface2"]))
-        for y in (24, 36, 48):
-            p.drawRoundedRect(QRectF(9, y, 26, 6), 3, 3)
-        # a heading line, three chips, a panel, a button
-        x0 = 50
-        p.setBrush(QColor(t["text"]))
-        p.setOpacity(0.85)
-        p.drawRoundedRect(QRectF(x0, 11, 58, 6), 3, 3)
-        p.setOpacity(1.0)
-        f = QFont(self.font())
-        f.setPointSizeF(6.5)
-        f.setBold(True)
-        p.setFont(f)
-        cx = x0
-        for s in ("OK", "WARN", "FAIL"):
-            col = QColor(sc[s])
-            soft = QColor(col)
-            soft.setAlphaF(0.18 if dark else 0.12)
-            w = p.fontMetrics().horizontalAdvance(s) + 10
-            p.setBrush(soft)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(QRectF(cx, 23, w, 12), 6, 6)
-            p.setPen(col)
-            p.drawText(QRect(cx, 23, w, 12), Qt.AlignmentFlag.AlignCenter, s)
-            cx += w + 4
-        p.setPen(QPen(QColor(t["border"]), 1))
-        p.setBrush(QColor(t["surface"]))
-        p.drawRoundedRect(QRectF(x0, 41, CARD_W - x0 - 10, 24), 4, 4)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(t["muted"]))
-        p.drawRoundedRect(QRectF(x0 + 6, 47, 44, 4), 2, 2)
-        p.setBrush(QColor(t["border"]))
-        p.drawRoundedRect(QRectF(x0 + 6, 55, 70, 4), 2, 2)
-        p.setBrush(QColor(t["accent"]))
-        p.drawRoundedRect(QRectF(x0, 70, 54, 11), 3, 3)
-        p.setPen(QColor(t["accent_text"]))
-        p.drawText(QRect(x0, 70, 54, 11), Qt.AlignmentFlag.AlignCenter, "Run checks")
-        p.setClipping(False)
-        # the name strip, in the window's own colours
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(cur.get("surface", t["surface"])))
-        p.drawRect(QRect(2, PREVIEW_H + 2, CARD_W - 4, CARD_H - PREVIEW_H - 4))
-        p.setPen(QPen(ring, 2 if self.isChecked() else 1))
+        on, focus = self.isChecked(), bool(self.property("kbfocus"))
+        width = 2 if on or focus else 1
+        p.setPen(QPen(QColor(cur["ring"] if focus else cur["accent"] if on else cur["border"]), width))
+        p.setBrush(QColor(cur["hover"] if self.underMouse() else cur["surface"]))
+        edge = width / 2
+        p.drawRoundedRect(QRectF(edge, edge, CARD_W - width, CARD_H - width), 8, 8)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(PICTURE), 4, 4)
+        halves = [(themes.LIGHT, 0, 0.5), (themes.DARK, 0.5, 1)] if self.name == themes.SYSTEM else [(self.name, 0, 1)]
+        for name, start, end in halves:
+            part = QPainterPath()
+            part.addRect(QRectF(PICTURE.left() + PICTURE.width() * start, PICTURE.top(), PICTURE.width() * (end - start), PICTURE.height()))
+            p.save()
+            p.setClipPath(clip.intersected(part))
+            self._picture(p, theme.tokens(name, dict(accent=accent)))
+            p.restore()
+        p.setPen(QPen(QColor(cur["border"]), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(QRectF(1, 1, CARD_W - 2, CARD_H - 2), 9, 9)
-        f = QFont(self.font())
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor(cur.get("text", t["text"])))
-        p.drawText(QRect(10, PREVIEW_H + 4, CARD_W - 20, 16), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                   p.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideRight, CARD_W - 20))
-        f.setBold(False)
-        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
-        p.setFont(f)
-        p.setPen(QColor(cur.get("muted", t["muted"])))
-        p.drawText(QRect(10, PREVIEW_H + 18, CARD_W - 20, 14), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, themes.kind(self.name))
+        p.drawPath(clip)
+        # the choice: a radio mark and the name
+        mid = (PICTURE.bottom() + CARD_H) / 2 + 1
+        p.setPen(QPen(QColor(cur["accent"] if on else cur["edge"]), 5 if on else 1))
+        p.setBrush(QColor(cur["input"]))
+        r = 5 if on else 7
+        p.drawEllipse(QRectF(17 - r, mid - r, 2 * r, 2 * r))
+        p.setPen(QColor(cur["text"]))
+        p.drawText(QRectF(32, mid - 12, CARD_W - 40, 24), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.name)
 
 
 class ThemeGrid(QWidget):
-    """The cards, grouped. picked(name) when a card is clicked."""
+    """The three cards. picked(name) when one is chosen, by a click or an arrow key."""
     picked = Signal(str)
 
     def __init__(self):
@@ -120,50 +95,24 @@ class ThemeGrid(QWidget):
         self.cards = {}
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
-        self._add_group(None, [themes.SYSTEM], lay)
-        for title, names in themes.GROUPS:
-            self._add_group(title, names, lay)
-        self.group.buttonClicked.connect(lambda b: self.picked.emit(b.name))
-
-    def _add_group(self, title, names, lay):
-        if title:
-            head = QLabel(title)
-            head.setProperty("muted", True)
-            hf = head.font()
-            hf.setPointSizeF(max(8.5, hf.pointSizeF() - 1))
-            hf.setBold(True)
-            head.setFont(hf)
-            head.setContentsMargins(0, 8, 0, 0)
-            lay.addWidget(head)
-        row = QWidget()
         flow = FlowLayout(8, 8)
-        row.setLayout(flow)
-        for name in names:
-            card = ThemeCard(name)
-            self.cards[name] = card
+        self.setLayout(flow)
+        for name in themes.NAMES:
+            card = self.cards[name] = ThemeCard(name)
             self.group.addButton(card)
             flow.addWidget(card)
-        lay.addWidget(row)
+        self.group.buttonClicked.connect(lambda b: self.picked.emit(b.name))
 
     def set_current(self, name, emit=False):
         card = self.cards.get(name) or self.cards[themes.SYSTEM]
         card.setChecked(True)
-        self.update()
+        self.restyle()
         if emit:
             self.picked.emit(card.name)
 
     def current(self):
         b = self.group.checkedButton()
         return b.name if b else themes.SYSTEM
-
-    def set_custom(self, accent, base, tint):
-        """Your colour: repaint its card with what the page's controls say."""
-        card = self.cards["Your colour"]
-        card.custom = dict(custom_accent=accent, custom_base=base, custom_tint=bool(tint))
-        card.update()
 
     def restyle(self):
         for c in self.cards.values():

@@ -704,6 +704,7 @@ class ImagesStep(QWidget):
         self.intro = _muted("Choose the image for each device and type or paste its MD5 from Cisco's download page. Toner checks the hash on "
                             "the device after the copy and stops that device if it differs.")
         self.table = _table(self.COLS)
+        self.table.setProperty("cellWidgets", True)
         self.same = QPushButton("Use for all devices")
         self.problems = QLabel()
         self.problems.setWordWrap(True)
@@ -866,6 +867,7 @@ class TransferStep(QWidget):
         self.job, self.rows, self.bars, self.work = None, {}, {}, []
         self.src, self.extra, self.retries = {}, {}, {}           # extra: outcomes of the reruns after Verify
         self.table = _table(self.COLS)
+        self.table.setProperty("cellWidgets", True)
         self.stop = QPushButton("Stop")
         self.copy = QPushButton("Copy summary")
         self.copy.setEnabled(False)

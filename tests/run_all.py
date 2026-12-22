@@ -23,7 +23,7 @@ if sys.platform != "win32":                       # never the desktop's own keyr
 env.pop("SP", None)                               # each file makes its own throw-away folder
 env["PYTHONFAULTHANDLER"] = "1"                   # a file that crashes says where (Python's stack at the crash, on stderr)
 env["PYTHONPATH"] = os.pathsep.join(filter(None, [os.path.join(here, "stack_on_timeout"), env.get("PYTHONPATH")]))  # one that hangs too
-LIMITS = {"test_render_themes.py": 900}           # draws every theme: on a slow build machine it takes twice its usual 3 to 4 minutes
+LIMITS = {}                                       # a file that needs more than the usual 420 seconds: its name and its limit
 
 args = sys.argv[1:]
 jobs = max(1, min(4, (os.cpu_count() or 2) // 2))     # each file starts a Qt app of its own: a few at a time is plenty

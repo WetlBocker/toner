@@ -35,7 +35,7 @@ db.save_run([Result("core-sw1", "cpu", "OK", "12%", numeric=12.0), Result("core-
              Result("core-sw1", "bgp", "N/A", "not configured", "BGP is not configured"), Result("core-sw1", "ospf", "N/A", "not configured", "OSPF is not configured"),
              Result("core-sw1", "eigrp", "N/A", "not configured", "EIGRP is not configured"), Result("edge-fw", "wan links", "OK", "2/2"),
              Result("dist-sw2", "connection", "ERROR", "", "timeout"), Result("WITSDC01", "patches", "WARN", "48 days")])
-for k, v in dict(theme="Aurora", look="Soft", panels="Raised").items():
+for k, v in dict(theme="Dark").items():
     db.set_setting(k, v)
 import app as A
 A.apply_look(app)
@@ -163,18 +163,6 @@ check("halfway through, the top row has landed, a middle row is on its way and t
 motion.stop(eff._anim); eff._done()
 tbl.close()
 
-print("== the constellation's dots drift across the page")
-from ui.backdrop import Backdrop
-from ui import backdrop as BD
-bd = Backdrop(seed=1); bd.resize(1200, 800)
-motion.force("Subtle")
-c, s = bd.constellation_centre()
-check("under Subtle it stays at the top right", c.x() == 880 and c.y() == 250 and s == 1.0, (c, s))
-motion.force("Lively")
-a = bd.dot_positions(); bd._on_phase(0.2); b2 = bd.dot_positions()
-check("each tick of the wash moves every dot on, each its own way, and there are more of them than the mockup's eleven",
-      len(BD._DOTS) >= 16 and all(a[i] != b2[i] for i in range(len(a))) and len({round(b2[i][0] - a[i][0], 6) for i in range(len(a))}) == len(a)
-      and all(max(i, j) < len(BD._DOTS) for i, j in BD._LINKS), (len(BD._DOTS), len(BD._LINKS)))
 motion.force(None)
 
 print("== the Assistant button and panel")

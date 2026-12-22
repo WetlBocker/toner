@@ -11,9 +11,9 @@ from ui import icons, theme
 from ui import status as st
 
 
-NAV_HEADING = 36            # a group name in the sidebar or a page list (less above the first): the room is above it, so it sits close to its own rows
+NAV_HEADING = 40            # a group name in the sidebar or a page list (less above the first): the room is above it, so it sits close to its own rows
 NAV_BREAK = 18              # folded to icons, a group name becomes a short rule between the groups
-NAV_ITEM = 34               # a row in the sidebar or a page list
+NAV_ITEM = 36               # a row in the sidebar or a page list
 NAV_ITEM_FOLDED = 32        # and folded to its icon
 SIDE_WIDTH = 236            # the sidebar with names
 SIDE_FOLDED = 68            # and folded to icons
@@ -28,7 +28,7 @@ FOLD = 28                   # the fold button: inside the sidebar's top row with
 
 
 def see_through(widget):
-    """A section's scroll areas let the page behind them show (the theme's wash or glow): a scroll area paints itself opaque otherwise."""
+    """A section's scroll areas let the page's own colour show: a scroll area paints itself in the lists' colour otherwise."""
     areas = [widget] if isinstance(widget, QScrollArea) else []
     areas += widget.findChildren(QScrollArea)
     for area in areas:
@@ -186,7 +186,6 @@ class NavStack(QWidget):
         self._counts = {}                          # section index -> a number shown after its name (0 shows nothing)
         self._tones, self._words = {}, {}          # section index -> that number's colour ("FAIL" or "WARN"), and what it counts in words
         self._slide = None                         # the sidebar's width on its way between folded and open
-        from ui.backdrop import Backdrop
         self.side = QWidget()                      # the sidebar
         self.side.setObjectName("sidebar")
         self.mark = Beat(LOGO)                     # the logo; it beats slowly under Motion: Lively
@@ -251,8 +250,8 @@ class NavStack(QWidget):
         col.addWidget(self.list, 1)
         self.stack = QStackedWidget()
         self.stack.setMaximumWidth(CONTENT_WIDTH)
-        self.backdrop = Backdrop()                 # the page colour, and a theme's glow or wash, behind the sections
-        body = QHBoxLayout(self.backdrop)          # the section in the middle, as wide as it may be; the rest of the width is margin
+        self.page = QWidget()                      # behind the sections, in the page colour
+        body = QHBoxLayout(self.page)              # the section in the middle, as wide as it may be; the rest of the width is margin
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         body.addStretch(1)
@@ -262,7 +261,7 @@ class NavStack(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self.side)
-        lay.addWidget(self.backdrop, 1)
+        lay.addWidget(self.page, 1)
         self.list.currentRowChanged.connect(self._row_changed)
         self.list.viewport().installEventFilter(self)       # the spacer follows the list's own height
         self.org.setVisible(False)
@@ -615,7 +614,6 @@ class NavStack(QWidget):
         self.quick.setIcon(icons.icon("search", t.get("icon", t["muted"]), t["text"]))
         self.user.setIcon(icons.icon("user", t.get("icon", t["muted"]), t["text"]))
         self.mark.restyle()
-        self.backdrop.restyle()
         self._place_spacer()
 
     def count(self):

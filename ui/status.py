@@ -9,7 +9,7 @@ Overview always agree, and follow a change of colours or theme at once."""
 from PySide6.QtGui import QColor
 
 from core import reports
-from ui import theme
+from ui import theme, themes
 
 GREY = "#9e9e9e"
 
@@ -51,6 +51,9 @@ def ink(status, grounds=None):
     if not base:
         return GREY
     grounds = grounds or _grounds()
+    t = theme.current() or {}
+    if status.lower() in t and base == reports.DEFAULT_COLORS.get(status):      # the theme's own, unless other colours were picked in Settings
+        return themes.reach(t[status.lower()], t["text"], [g.name() for g in grounds], 4.5)
     h, s, _l, _a = QColor(base).getHslF()
     s = min(1.0, max(s, 0.62 if dark() else 0.70)) if h >= 0 else 0.0      # a grey chosen by hand stays grey
     h = max(h, 0.0)
@@ -101,9 +104,8 @@ def chip(status, solid=None):
 
 
 def radius():
-    """A chip's corner radius in the current Look (square in Terminal, a pill elsewhere)."""
-    t = theme.current() or {}
-    return int(t.get("r_chip", 11))
+    """A status chip's corner radius."""
+    return int((theme.current() or {}).get("r_chip", 11))
 
 
 def chip_css(status):

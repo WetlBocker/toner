@@ -84,6 +84,7 @@ class DiscoveryTab(QWidget):
         self.bar.setFixedHeight(6)
         self.status = _muted("")
         self.table = _table(["Add", "Address", "Name", "Vendor", "Platform", "What it looks like", "Open ports"])
+        self.table.setProperty("cellWidgets", True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.resizeColumnsToContents()                               # each heading fits before the first scan ("What it looks like" was cut short)
