@@ -130,11 +130,12 @@ cvedb.now = real_now
 
 print("== what it says about a version")
 for p in list(cvedb.folder().iterdir()): p.unlink()
-S = "fortinet:fortios"
+S, SW, CX = "fortinet:fortios", "hpe:arubaos-switch", "hpe:arubaos-cx"
 F.install(F.database([FORTI,
+    {"cve": "CVE-2026-23813", "product": CX, "start": "10.13.0000", "end": "10.13.1161"}, {"cve": "CVE-2023-39266", "product": SW, "start": "16.10.0000", "end": "16.11.0013", "condition": "KB/WC"},
     {"cve": "CVE-2025-0001", "product": S, "start": "7.0.0", "end": "7.2.0", "cvss": 5.0, "summary": "A thing. More.", "condition": "cisco:catalyst_9200, SRX Series"},
     {"cve": "CVE-2025-0002", "product": S, "precise": False, "cvss": 9.8, "kev": "2025-02-02"}, {"cve": "CVE-2025-0003", "product": S, "data": "none", "status": "Received"},
-    {"cve": "CVE-2025-0004"}, {"cve": "CVE-2025-0005", "status": "Received"}, {"cve": "CVE-2025-0006", "status": "Rejected"}]), 700)
+    {"cve": "CVE-2025-0004"}, {"cve": "CVE-2025-0005", "status": "Received"}, {"cve": "CVE-2025-0006", "status": "Rejected"}], schemes={"mikrotik:routeros": "newer"}), 700)
 a = cvedb.lookup(S, "v7.0.10")
 check("the CVEs that affect it, newest first, with score, title, fix, conditions and CISA's date", a.state == "affected" and [(h["cve"], h["cvss"], h["title"], h["summary"], h["fixed"], h["conditions"], h["kev"]) for h in a.hits]
       == [("CVE-2025-0001", 5.0, "", "A thing. More.", [], ["cisco:catalyst_9200, SRX Series"], False), ("CVE-2024-55591", 9.6, FORTI["title"], "", ["7.0.17"], [], True)], a)
@@ -143,6 +144,9 @@ check("a version with no match in a network product is not called clean", cvedb.
 check("a version it can't compare says so", cvedb.lookup(S, "FL.10.13").readable is False and a.readable is True)
 check("Windows with no match is clean", cvedb.lookup("microsoft:windows_server_2022", "10.0.20348.9999").state == "clean")
 check("a product it doesn't hold: None", cvedb.lookup("some:thing", "1.0") is None)
+check("HPE's switch versions are compared without the letters in front of them", [[h["cve"] for h in cvedb.lookup(p, v).hits] for p, v in ((CX, "FL.10.13.1160"), (CX, "10.13.1160"), (CX, "FL.10.13.1161"))] == [["CVE-2026-23813"]] * 2 + [[]])
+check("...but a CVE for some hardware lines is left out for the others", [[h["cve"] for h in cvedb.lookup(SW, v).hits] for v in ("KB.16.10.0024", "WB.16.10.0024")] == [["CVE-2023-39266"], []])
+check("a product whose versions this Toner can't compare is not covered, and the others still are", (cvedb.lookup("mikrotik:routeros", "7.12"), cvedb.lookup(S, "v7.0.10").state) == (None, "affected"))
 rec = lambda c, p=S: cvedb.record(c, p)
 check("one CVE: known and naming the product, known and not, not analysed, withdrawn, unknown", (rec("CVE-2024-55591"), rec("CVE-2025-0004"), rec("CVE-2025-0005"), rec("CVE-2025-0006"), rec("CVE-2099-1"))
       == ("listed", "not listed", "not analysed", "rejected", ""))

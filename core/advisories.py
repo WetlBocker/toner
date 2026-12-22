@@ -19,6 +19,7 @@ import keyring
 import requests
 
 from core import cvedb, db, fortifeed, proxy, quiet
+from core.tonercve.versions import line as hpe_line
 from drivers.base import ERROR, FAIL, NA, OK, WARN, Driver, Result
 
 log = logging.getLogger("toner")
@@ -35,8 +36,11 @@ CISCO_OS = {"cisco_ios": "ios", "cisco_xe": "iosxe", "cisco_nxos": "nxos", "cisc
 CISCO_NVD = {"ios": "cisco:ios", "iosxe": "cisco:ios_xe", "nxos": "cisco:nx-os"}
 CISCO_NAMES = {"ios": "IOS", "iosxe": "IOS XE", "nxos": "NX-OS", "asa": "ASA"}
 NVD_CPE = {"fortinet": "fortinet:fortios", "juniper": "juniper:junos", "paloalto": "paloaltonetworks:pan-os",
-           "mikrotik": "mikrotik:routeros", "arista": "arista:eos", "hpe": "arubanetworks:arubaos"}
-OS_NAMES = {"fortinet": "FortiOS", "juniper": "Junos", "paloalto": "PAN-OS", "mikrotik": "RouterOS", "arista": "EOS", "hpe": "ArubaOS"}
+           "mikrotik": "mikrotik:routeros", "arista": "arista:eos"}
+OS_NAMES = {"fortinet": "FortiOS", "juniper": "Junos", "paloalto": "PAN-OS", "mikrotik": "RouterOS", "arista": "EOS"}
+# HPE's switches run two kinds of software, told apart by the device's platform: NVD's name and ours. Only the CVE database is asked about
+# them: NVD's own search doesn't compare these versions (it answers the same 35 CVEs for 10.13.1000 and for a 10.99 that doesn't exist).
+HPE_SOFTWARE = {"aruba_aoscx": ("hpe:arubaos-cx", "AOS-CX"), "aruba_osswitch": ("hpe:arubaos-switch", "AOS-S")}
 # (is a server, build number) -> NVD's name under microsoft:, each tried live
 WINDOWS_NVD = {**{(True, b): n for b, n in {"14393": "windows_server_2016", "17763": "windows_server_2019", "20348": "windows_server_2022",
                                             "25398": "windows_server_2022_23h2", "26100": "windows_server_2025"}.items()},
@@ -51,6 +55,7 @@ FORTI_RSS = "https://www.fortiguard.com/rss/ir.xml"
 FEED_HOST, FEED_SCHEMES, FEED_MAX = "filestore.fortinet.com", ("https",), 2_000_000      # where CSAF files may come from (tests point these at a fake server), and their size cap
 FEED_DELAY = 1                                                           # seconds between Fortinet's CSAF files; tests set 0
 NVD_PAGE = "https://nvd.nist.gov/vuln/detail/{cve}"
+LIMIT_MAX = 60                                                           # a model or setup a CVE is limited to, cut to this
 TITLE_MAX = 120                                                          # a NIST description's first sentence, cut to this
 
 
@@ -106,6 +111,7 @@ NONE_FOUND = "No known advisories for this version"
 COULD_NOT_CONFIRM = "NVD has no data for this version, so Toner could not confirm it is clean."
 NOT_CONFIRMED = "Nothing in the CVE database settles this version, so Toner could not confirm it is clean."
 NOT_COMPARED = "The CVE database can't compare this version, so Toner could not confirm it is clean."
+NOT_COVERED = "The CVE database on this computer doesn't cover this software, so Toner could not confirm it is clean."
 NO_PATCH = "The full Windows build is not known yet. Run the health checks; an older agent needs updating."
 FROM_NVD = "from NVD (Cisco PSIRT was not available)"
 NO_PSIRT = "(Cisco PSIRT was not available)"
@@ -514,6 +520,10 @@ def in_database(dev):
         product, v = windows_cpe(version)
         name = product.split(":")[1].replace("_", " ").title()
         return product, v, name, f"{name} {v}"
+    if vendor == "hpe":
+        product, name = HPE_SOFTWARE.get(dev.get("platform") or "", HPE_SOFTWARE["aruba_aoscx"])        # (blank: AOS-CX, as drivers/hpe.py takes it)
+        v = version.split()[0]
+        return product, v, name, f"{name} {v}"
     ver, upd = cpe_version(vendor, version)
     return NVD_CPE[vendor], version.split()[0], OS_NAMES[vendor], f"{OS_NAMES[vendor]} {ver}" + (f" {upd}" if upd != "*" else "")
 
@@ -527,16 +537,38 @@ def _asked_here(question, *args):
         return None
 
 
+def _hpe_limits(conditions, version):
+    """An HPE switch CVE's conditions without the hardware lines they start with ('KB/WC', 'RA: 2620 Series'): the database already left out
+    those for other lines, so they are only worth saying when `version` doesn't tell which line the switch is."""
+    out = []
+    for c in conditions:
+        lines, _, rest = c.partition(": ")
+        if not re.fullmatch(r"[A-Z]{1,2}(/[A-Z]{1,2})*", lines):
+            out.append(c)
+        elif rest:
+            out.append(rest)
+        elif hpe_line("hpe", version):
+            return []                                    # all of this switch's line
+        else:
+            out.append(f"{lines} releases")
+    return out
+
+
 def _only_on(conditions):
-    """' Only on SRX Series, vSRX Series.' for a CVE that is limited to some models or setups, else ''."""
-    names = list(dict.fromkeys(re.sub(r"^\w+:", "", x).replace("_", " ").strip() for c in conditions for x in c.split(", ")))
+    """' Only on SRX Series, vSRX Series.' for a CVE that is limited to some models or setups, else ''. At most three, each cut to LIMIT_MAX:
+    some CVEs name hundreds of models."""
+    names = list(dict.fromkeys(" ".join(re.sub(r"^\w+:", "", x).replace("_", " ").split()) for c in conditions for x in c.split(", ")))
+    shown = [x if len(x) <= LIMIT_MAX else x[:LIMIT_MAX - 1].rstrip() + "…" for x in names[:3]]
     more = f" and {len(names) - 3} more" if len(names) > 3 else ""
-    return f" Only on {', '.join(names[:3])}{more}." if names else ""
+    return f" Only on {', '.join(shown)}{more}." if names else ""
 
 
-def _here_entry(h, build=False):
-    """One advisory dict (see nvd()) from a CVE of the database."""
-    title, limits = h["title"].strip() or first_sentence(h["summary"]), _only_on(h["conditions"])
+def _here_entry(h, dev):
+    """One advisory dict (see nvd()) from a CVE of the database, for a prepared device."""
+    build, conditions = dev.get("vendor") == "windows", h["conditions"]
+    if dev.get("vendor") == "hpe":
+        conditions = _hpe_limits(conditions, db.software_of(dev)["version"])
+    title, limits = h["title"].strip() or first_sentence(h["summary"]), _only_on(conditions)
     return {"id": h["cve"], "title": (title.rstrip(".") + "." + limits if limits else title), "summary": "", "cves": [h["cve"]], "cvss": h["cvss"], "sir": "",
             "fixed": [f"build {x}" for x in h["fixed"]] if build else h["fixed"], "url": NVD_PAGE.format(cve=h["cve"])}
 
@@ -564,7 +596,7 @@ def _lookup_here(dev):
     note = DATABASE.format(date=cvedb.date()) + (f", {OUT_OF_DATE}" if cvedb.stale() else "")
     if dev.get("vendor") == "cisco" and cisco_os(dev)[1]:
         what += " (platform assumed from the version)"
-    return Answer(what, [_here_entry(h, dev.get("vendor") == "windows") for h in got.hits], got.state != "unconfirmed",
+    return Answer(what, [_here_entry(h, dev) for h in got.hits], got.state != "unconfirmed",
                   _unsettled(got, name) if got.readable else "", {h["cve"]: "" for h in got.hits if h["kev"]}, note, NOT_CONFIRMED if got.readable else NOT_COMPARED)
 
 
@@ -589,6 +621,8 @@ def lookup(dev, creds=None):
             except LookupError_:
                 feed = []
             return here._replace(what=f"{here.what} {FROM_FEED}", found=feed, confirmed=True, exploited=None, note="") if feed else here
+        if dev.get("vendor") == "hpe":
+            return Answer(in_database(dev)[3], [], False, why=NOT_COVERED)
     return _lookup_online(dev, creds)
 
 
@@ -685,7 +719,7 @@ def _prepared(dev):
     vendor = dev.get("vendor") or ""
     if not enabled():
         return dev, version, source, OFF
-    if vendor != "cisco" and vendor != "windows" and vendor not in NVD_CPE:
+    if vendor not in ("cisco", "windows", "hpe") and vendor not in NVD_CPE:
         return dev, version, source, NO_SOURCE
     if not version:
         return dev, "", source, NO_VERSION
@@ -840,14 +874,14 @@ def _check_here(dev, cve):
     got = _asked_here(cvedb.lookup, product, version)
     if known is None or got is None:
         return None
-    if known in ("listed", "not listed") and not got.readable:        # an HPE switch: AOS-CX and AOS-S have no name of their own in the database, so 'not listed' would prove nothing
+    if known in ("listed", "not listed") and not got.readable:
         return NA, NOT_COMPARED, page
     if known != "listed":
         return {"": (NA, NOT_KNOWN.format(cve=cve), page), "rejected": (NA, WITHDRAWN.format(cve=cve), page), "not analysed": (NA, NOT_ANALYSED.format(cve=cve), page),
                 "not listed": (OK, NOT_LISTED.format(cve=cve, product=name), page)}[known]
     hit = next((h for h in got.hits if h["cve"] == cve), None)
     if hit:
-        return _affected(what, _here_entry(hit, dev.get("vendor") == "windows"), {cve: ""} if hit["kev"] else {})
+        return _affected(what, _here_entry(hit, dev), {cve: ""} if hit["kev"] else {})
     if cve in got.unread or any(h["cve"] == cve for h in got.maybe):
         return NA, NOT_SETTLED.format(cve=cve, what=what), page
     return OK, OUTSIDE.format(what=what), page
@@ -871,6 +905,8 @@ def check_cve(dev, version, cve, record, exploited):
         here = _check_here(dev, cve)
         if here:
             return here if here[0] != NA or vendor != "fortinet" else _check_feed(dev, version, cve, exploited) or here
+        if vendor == "hpe":
+            return NA, NOT_COVERED, page
     if vendor == "cisco":
         os_, _guessed = cisco_os(dev)
         v = cisco_version(version)

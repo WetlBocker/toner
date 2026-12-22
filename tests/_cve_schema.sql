@@ -22,7 +22,7 @@ CREATE TABLE products (
     id             INTEGER PRIMARY KEY,
     name           TEXT NOT NULL UNIQUE CHECK (name GLOB '?*:?*'),           -- NVD's vendor:product, such as cisco:ios_xe
     label          TEXT NOT NULL,
-    scheme         TEXT NOT NULL CHECK (scheme IN ('ios', 'iosxe', 'nxos', 'asa', 'junos', 'panos', 'eos', 'numeric')),
+    scheme         TEXT NOT NULL CHECK (scheme IN ('ios', 'iosxe', 'nxos', 'asa', 'junos', 'panos', 'eos', 'numeric', 'hpe')),
     no_match_means TEXT NOT NULL CHECK (no_match_means IN ('clean', 'unconfirmed'))
 ) STRICT;
 

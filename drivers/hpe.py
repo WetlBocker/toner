@@ -82,10 +82,10 @@ class HpeDriver(CliRows, SshDriver):
         return self.ntp_row(clichecks.ntp_state(self.cmd(c, "show ntp status"))) if self.cx else []
 
     def software(self, c):
-        """AOS-CX: 'ArubaOS-CX Version : FL.10.08.1021' on `show system` (the uptime's screen); AOS-S: 'Software revision : WC.16.10.0012'
+        """AOS-CX: 'ArubaOS-CX Version : FL.10.08.1021' on `show system` (the uptime's screen), 'AOS-CX Version' in newer releases; AOS-S: 'Software revision : WC.16.10.0012'
         on `show system information`."""
         if self.cx:
-            m = re.search(r"(?im)^\s*(?:ArubaOS-CX|Software) Version\s*:\s*(\S+)", self.cmd(c, "show system"))
+            m = re.search(r"(?im)^\s*(?:ArubaOS-CX|AOS-CX|Software) Version\s*:\s*(\S+)", self.cmd(c, "show system"))
         else:
             m = re.search(r"(?im)^\s*Software revision\s*:\s*(\S+)", self._info(c))
         if m:

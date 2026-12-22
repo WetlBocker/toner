@@ -67,6 +67,7 @@ Do each way you plan to use.
 
 - Scanning > **Scan** on a computer that has never scanned: Settings > Scanning then shows the day the CVE database was built. (The tests use a small stand-in.)
 - Pick one CVE from a device's list and open its page: the device's version should be among the affected ones, and the "Fixed in" release among the fixed ones.
+- An HPE switch, one with AOS-CX and one with AOS-S: the rows are for the software the switch runs, and "Fixed in" is a release newer than its own.
 - With a Cisco API account saved, a Cisco device's rows are Cisco's own advisories (`cisco-sa-...`); without one they are CVEs.
 
 ## Notifications, updates, installer

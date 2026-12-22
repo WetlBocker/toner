@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from core import db, updates
 from core.sqldb import sqlite3
 from core.tonercve import lookup as reader
-from core.tonercve.versions import parse
+from core.tonercve.versions import SCHEMES, parse
 
 log = logging.getLogger("toner")
 MANIFEST_URL = "https://github.com/WetlBocker/toner-cve-data/releases/latest/download/manifest.json"
@@ -302,7 +302,8 @@ def _ask(question):
 
 def lookup(product, version):
     """Found for NVD's product name ('fortinet:fortios') at a version as the device writes it. None without a copy here, or when it doesn't
-    hold the product. Raises Unreadable. The last few answers are kept: many devices run the same version, and Check CVEs asks per CVE."""
+    hold the product or this Toner can't compare its versions. Raises Unreadable. The last few answers are kept: many devices run the same
+    version, and Check CVEs asks per CVE."""
     n = installed()
     return None if n is None else _lookup(n, product, version)
 
@@ -311,7 +312,7 @@ def lookup(product, version):
 def _lookup(_number, product, version):
     def question(c):
         row = c.execute("SELECT scheme FROM products WHERE name = ?", (product,)).fetchone()
-        if not row:
+        if not row or row[0] not in SCHEMES:                       # (a product added later, with versions this Toner can't compare)
             return None
         a = reader.lookup(c, product, version)
         about = {}

@@ -109,7 +109,26 @@ def _nxos(v):
     return got and got._replace(trains=tuple(dict.fromkeys((got.branch, re.match(r"\d+\.\d+", got.branch)[0]))))
 
 
-SCHEMES = {"ios": _ios, "nxos": _nxos, "iosxe": _iosxe, "asa": _asa, "junos": _junos, "panos": _panos, "eos": _eos, "numeric": _numeric}
+def _hpe(v):
+    """AOS-CX and AOS-S: FL.10.13.1000, WC.16.11.0013. The letters name the hardware a build is for (line()), and the sources mostly leave
+    them out, so they are not part of the order. Before 15.x each AOS-S line had two numbers of its own, such as H.10.80. A bare 16.11 or 15
+    is where that train starts, and 16.11:* or 15:* sorts after all of it."""
+    m = re.fullmatch(r"(?:([a-z]{1,2})\.?)?(\d+)(?:\.(\d+)(?:\.(\d+))?)?(\*)?", v)
+    if not m or m[5] and m[4]:
+        return None
+    a, b, c = (int(x or 0) for x in m.group(2, 3, 4))
+    if m[5]:
+        b, c = b if m[3] else 999999, 999999
+    return _same(_key(a, b, c), f"{a}" if m[3] is None or m[1] and m[4] is None else f"{a}.{b:02d}")
+
+
+def line(scheme, raw):
+    """The hardware letters of an HPE switch version: 'WC' for WC.16.11.0013. None when it has none, and for every other scheme."""
+    m = scheme == "hpe" and re.match(r"([a-z]{1,2})\.\d", raw.strip(), re.I)
+    return m[1].upper() if m else None
+
+
+SCHEMES = {"ios": _ios, "nxos": _nxos, "iosxe": _iosxe, "asa": _asa, "junos": _junos, "panos": _panos, "eos": _eos, "numeric": _numeric, "hpe": _hpe}
 
 
 def parse(scheme, raw):

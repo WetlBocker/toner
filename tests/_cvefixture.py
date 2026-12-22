@@ -16,7 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PRODUCTS = {"fortinet:fortios": ("Fortinet FortiOS", "numeric", "unconfirmed"), "cisco:ios_xe": ("Cisco IOS XE", "iosxe", "unconfirmed"), "cisco:ios": ("Cisco IOS", "ios", "unconfirmed"),
             "cisco:adaptive_security_appliance_software": ("Cisco ASA", "asa", "unconfirmed"), "paloaltonetworks:pan-os": ("Palo Alto PAN-OS", "panos", "unconfirmed"),
             "juniper:junos": ("Juniper Junos", "junos", "unconfirmed"), "mikrotik:routeros": ("MikroTik RouterOS", "numeric", "unconfirmed"),
-            "arubanetworks:arubaos": ("HPE Aruba ArubaOS", "numeric", "unconfirmed"), "microsoft:windows_server_2022": ("Windows Server 2022", "numeric", "clean")}
+            "arubanetworks:arubaos": ("HPE Aruba ArubaOS", "numeric", "unconfirmed"), "hpe:arubaos-cx": ("HPE Aruba AOS-CX", "hpe", "unconfirmed"),
+            "hpe:arubaos-switch": ("HPE Aruba AOS-S (ProCurve)", "hpe", "unconfirmed"), "microsoft:windows_server_2022": ("Windows Server 2022", "numeric", "clean")}
 
 
 def key():
@@ -31,9 +32,10 @@ def key_id(k):
     return hashlib.sha256(base64.b64decode(public(k))).hexdigest()[:16]
 
 
-def database(cves, built_at="2026-12-22T10:00:00Z", read_at=None, user_version=1):
+def database(cves, built_at="2026-12-22T10:00:00Z", read_at=None, user_version=1, without=(), schemes=None):
     """The file's bytes. cves: [{cve, product, start, end (excluded), exact, fixed, condition, precise, data, status, cvss, kev, title, summary}];
-    without a product the CVE is only in the list of every CVE."""
+    without a product the CVE is only in the list of every CVE. `without` leaves these products out; `schemes` {product: name} gives one a
+    version scheme this Toner may not know."""
     path = os.path.join(tempfile.mkdtemp(prefix="cvefix_"), "x.db")
     c = sqlite3.connect(path)
     with open(os.path.join(HERE, "_cve_schema.sql"), encoding="utf-8") as f:
@@ -42,7 +44,7 @@ def database(cves, built_at="2026-12-22T10:00:00Z", read_at=None, user_version=1
     c.execute("INSERT INTO meta VALUES ('built_at', ?)", (built_at,))
     for name, notice in (("nvd", "This product uses the NVD API but is not endorsed or certified by the NVD."), ("cve", "Copyright © The MITRE Corporation."), ("kev", "CISA, public domain.")):
         c.execute("INSERT INTO sources VALUES (?, ?, 1, 0, ?)", (name, read_at or built_at, notice))
-    for name, rest in PRODUCTS.items():
+    for name, rest in ((n, r) for n, r in PRODUCTS.items() if n not in without):
         c.execute("INSERT INTO products (name, label, scheme, no_match_means) VALUES (?, ?, ?, ?)", (name, *rest))
 
     def version(scheme, raw):
@@ -73,6 +75,9 @@ def database(cves, built_at="2026-12-22T10:00:00Z", read_at=None, user_version=1
                   (cid, pid, kind, int(x.get("precise", True)), exact, start, 1 if start else None, end, 0 if end else None, cond))
         for raw in x.get("fixed", []):
             c.execute("INSERT INTO fixed VALUES (?, ?, ?, 'nvd', 'range_end')", (cid, pid, version(scheme, raw)))
+    c.execute("PRAGMA ignore_check_constraints = ON")
+    for name, scheme in (schemes or {}).items():
+        c.execute("UPDATE products SET scheme = ? WHERE name = ?", (scheme, name))
     c.commit()
     c.close()
     with open(path, "rb") as f:
