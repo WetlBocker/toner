@@ -110,11 +110,14 @@ class ScanningTab(ResultsTab):
         if unsure:                                          # "could not confirm" and "could not read" stay in view, not folded under "do not apply"
             parent.addChild(self._check_row(unsure))
             rows = [r for r in rows if r is not unsure]
+        for r in [r for r in rows if r.check == advisories.UNSETTLED]:          # nor "may be affected": it does apply
+            parent.addChild(self._check_row(r))
+            rows = [x for x in rows if x is not r]
         if self._vendors.get(key) != "windows":
             return super()._add_checks(parent, rows, key)
-        fixed, groups, rest = {advisories.SOFTWARE, advisories.ADVISORIES, advisories.KEV}, {}, []
+        groups, rest = {}, []
         for r in rows:
-            if r.check not in fixed and (advisories.cvss_of(r.value) is not None or advisories.is_unscored(r.value)):
+            if r.check not in advisories.FIXED_ROWS and (advisories.cvss_of(r.value) is not None or advisories.is_unscored(r.value)):
                 m = FIXED_BUILD.search(r.message)
                 groups.setdefault(m.group(1) if m else None, []).append(r)
             else:
@@ -168,10 +171,9 @@ class ScanningTab(ResultsTab):
 
     def _advisory_rows(self):
         """The advisory rows among what is shown: a check that is neither a fixed row nor a hardening rule, with a CVSS score (or "CVSS not given") in its value."""
-        fixed = {advisories.SOFTWARE, advisories.ADVISORIES, advisories.KEV}
         out = []
         for r in self.shown_rows():
-            if r.check in fixed:
+            if r.check in advisories.FIXED_ROWS:
                 continue
             score = advisories.cvss_of(r.value)
             if score is not None or advisories.is_unscored(r.value):

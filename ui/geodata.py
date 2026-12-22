@@ -15,8 +15,10 @@ _running = set()                                             # downloads outlive
 class Download(QThread):
     progress = Signal(int, int)
 
-    def __init__(self):
+    def __init__(self, fetch):
+        """fetch(progress, cancel) is run off the window's thread: geodb.download here, cvedb.update for the CVE database (ui/cvedata.py)."""
         super().__init__()
+        self.fetch = fetch
         self.error, self.cancel = "", threading.Event()
 
     def stop(self):
@@ -26,7 +28,7 @@ class Download(QThread):
 
     def run(self):
         try:
-            geodb.download(progress=self.progress.emit, cancel=self.cancel)
+            self.fetch(progress=self.progress.emit, cancel=self.cancel)
         except updates.UpdateError as e:
             self.error = str(e)
         except Exception as e:                               # said beside the button, never a download that ends in silence
@@ -62,7 +64,7 @@ class GetData(QWidget):
         self.button.setEnabled(False)
         self.bar.setRange(0, 0)
         self.bar.show()
-        self.worker = w = Download()
+        self.worker = w = Download(geodb.download)
         _running.add(w)
         w.progress.connect(self._progress)
         w.finished.connect(self._finished)

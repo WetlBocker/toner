@@ -423,8 +423,9 @@ TOOLS = [
          _schema(device=DEVICE_ARG, check={"type": "string", "description": "A check name to narrow to, e.g. 'cpu' or 'uptime' (optional)."},
                  runs={"type": "integer", "description": "How many runs to go back (default 30, at most 200)."}),
          device_history, lambda a: f"Reading {a.get('device', '')}'s history"),
-    Tool("vulnerabilities", "The Scanning section's latest results: known vulnerabilities (Cisco PSIRT and NIST NVD advisories, with CVSS, "
-         "EPSS and whether CISA lists the CVE as exploited) for each device's software version, as rows with a status. One device, "
+    Tool("vulnerabilities", "The Scanning section's latest results: known vulnerabilities (from Toner's CVE database, Cisco PSIRT or Fortinet, with CVSS, "
+         "EPSS and whether CISA lists the CVE as exploited) for each device's software version, as rows with a status. "
+         "A 'May be affected' row names CVEs that could not be settled for the version: they are not confirmed. One device, "
          "or every device in the organization.",
          _schema(device={"type": "string", "description": "A device's name as the Inventory shows it (optional: every device)."}),
          vulnerabilities, lambda a: f"Reading {a.get('device') or 'the organization'}'s vulnerability scan"),

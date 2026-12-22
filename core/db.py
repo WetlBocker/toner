@@ -135,7 +135,7 @@ DEFAULT_SETTINGS = {
     "ssh_tunnel": {"enabled": False, "host": "", "port": 22, "username": "", "key_file": "", "otp": "", "local_port": 1080,
                    "autostart": False},
     # Windows agents (see core/agents.py): Toner listens for their reports while this is on
-    "agent_cert_warned": "", "trend_schedule": "", "trend_per_org": False, "trend_last": "", "scan_schedule": "", "scan_groups": [], "scan_last": "", "trend_email": "", "vuln_report_schedule": "", "vuln_report_email": "", "vuln_report_last": "", "hardening_report_schedule": "", "hardening_report_email": "", "hardening_report_last": "", "monitoring_profiles": [], "tls_sweep": False, "tls_sweep_ports": "443", "agent_enabled": False, "agent_enroll": False, "agent_token_days": 0, "agent_port": 8750, "agent_minutes": 5, "agent_push_minutes": False, "agent_bind": "0.0.0.0", "agent_address": "",
+    "agent_cert_warned": "", "trend_schedule": "", "trend_per_org": False, "trend_last": "", "scan_schedule": "", "scan_groups": [], "scan_last": "", "cve_update": "daily", "cve_checked": "", "cve_sequence": 0, "cve_error": "", "trend_email": "", "vuln_report_schedule": "", "vuln_report_email": "", "vuln_report_last": "", "hardening_report_schedule": "", "hardening_report_email": "", "hardening_report_last": "", "monitoring_profiles": [], "tls_sweep": False, "tls_sweep_ports": "443", "agent_enabled": False, "agent_enroll": False, "agent_token_days": 0, "agent_port": 8750, "agent_minutes": 5, "agent_push_minutes": False, "agent_bind": "0.0.0.0", "agent_address": "",
     "vault_provider": "toner", "vault_config": {}, "vault_collections_migrated": {}, "vault_direct": False, "update_direct": False, "vault_keep_copies": True,   # (the last two: ignore the proxy)             # where passwords are kept: Toner's vault, or a password manager (core/extstore.py)
     # Demarc (see core/demarc.py): this install's permanent ID, and the Demarc it sends to (its token is in the vault)
     "install_uid": "", "demarc": {"address": "", "pin": "", "trusted": False, "enabled": False, "history": "all"},
@@ -1259,7 +1259,7 @@ def ensure_folder_path(path):
 # These are about this computer or the whole program, so they are always read from and written to the Global file:
 GLOBAL_ONLY = {"credential_manager_carried", "rules_key", "rules_signed", "window_geometry", "splitters", "sidebar_collapsed", "inventory_details_hidden", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "onboarding_done", "org_current",
                "theme", "look", "motion", "panels", "contrast", "custom_accent", "custom_base", "custom_tint", "panel_opacity", "vendor_icons_folder", "font_size", "color_preset", "status_colors",
-               "term_font", "rdp_embedded", "term_font_size", "term_scrollback", "term_scheme", "term_syntax", "scan_enabled", "hardening_off", "scan_schedule", "scan_groups", "scan_last", "paging_cmd",
+               "term_font", "rdp_embedded", "term_font_size", "term_scrollback", "term_scheme", "term_syntax", "scan_enabled", "hardening_off", "scan_schedule", "scan_groups", "scan_last", "cve_update", "cve_checked", "cve_sequence", "cve_error", "paging_cmd",
                "hostkey_mode", "ssh_legacy_algorithms", "run_in_background", "iplookup_url", "metrics_port", "proxy", "ssh_tunnel",
                "update_check", "update_auto_install", "update_last_check", "update_skip", "update_pending",
                "ansible_backend", "ansible_distro", "ansible_command", "ansible_playbooks", "ansible_server_device", "ansible_server",

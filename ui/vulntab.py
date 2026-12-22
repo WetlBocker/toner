@@ -54,6 +54,10 @@ class VulnTab(QWidget):
         self.empty = QLabel()
         self.empty.setProperty("muted", True)
         self.empty.setWordWrap(True)
+        self.unsettled = QLabel()                         # the CVEs that may affect the version but could not be settled
+        self.unsettled.setProperty("muted", True)
+        self.unsettled.setWordWrap(True)
+        self.unsettled.hide()
         self.chart = ChartView(min_height=240)
         self.chart.setAccessibleName("Vulnerabilities")
         self.chart.clicked.connect(self._slice)
@@ -66,6 +70,7 @@ class VulnTab(QWidget):
         lay.addWidget(self.empty)
         lay.addWidget(self.chart, 1)
         lay.addWidget(self.detail, 1)
+        lay.addWidget(self.unsettled)
 
     def show_device(self, dev):
         """The device's rows in the latest scan: its advisories (rows with a CVSS score) by severity, or why there are none."""
@@ -75,7 +80,7 @@ class VulnTab(QWidget):
         software = next((r for r in mine if r["check_name"] == advisories.SOFTWARE), None)
         self.rows = []
         for r in mine:
-            advisory = r["check_name"] not in (advisories.SOFTWARE, advisories.ADVISORIES, advisories.KEV)
+            advisory = r["check_name"] not in advisories.FIXED_ROWS
             score = advisories.cvss_of(r["value"]) if advisory else None
             if score is not None or (advisory and advisories.is_unscored(r["value"])):
                 title, fixed = advisories.split_fixed(r["message"])
@@ -85,6 +90,9 @@ class VulnTab(QWidget):
         looked = software is None or software["status"] not in ("N/A", "ERROR")
         self.empty.setText(NO_SCAN if not mine else NONE if looked else software["message"] or "")
         self.empty.setVisible(not self.rows)
+        unsettled = next((r["message"] for r in mine if r["check_name"] == advisories.UNSETTLED), "") or ""
+        self.unsettled.setText(unsettled)
+        self.unsettled.setVisible(bool(unsettled))
         self.chart.setVisible(bool(self.rows))
         self.detail.hide()
         if self.rows:
