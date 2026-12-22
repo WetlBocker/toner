@@ -443,7 +443,7 @@ class DeviceDialog(QDialog):
         self.access.setRowVisible(self.get_key, vendor in KEYS)
         if vendor in KEYS:
             self.get_key.setText(KEYS[vendor]["button"])
-        gate_push(self.get_key, True, vendor == "proxmox")          # Proxmox: the token and its ACL are made on the host
+        gate_push(self.get_key, True, KEYS.get(vendor, {}).get("changes", False))   # Proxmox, FortiGate: the token is made on the device
         self.access.setRowVisible(self.ha, info["ha"])
         self.access.setRowVisible(self.verify, info["kind"] == "api")
         self.access.setRowVisible(self.jump, info["kind"] == "ssh")
@@ -634,12 +634,12 @@ class DeviceDialog(QDialog):
             field.setText(winmon.names_text(dlg.selected()))
 
     def _get_key(self):
-        """Palo Alto and Proxmox: ask the device for an API key with an administrator's sign-in, and put it in the key box."""
+        """Palo Alto, Proxmox and FortiGate: ask the device for an API key with an administrator's sign-in, and put it in the key box."""
         from ui.keydialog import KeyDialog, KEYS
         kind = self._vendor()
         if kind not in KEYS:
             return
-        if kind == "proxmox" and not perms.allowed("push"):
+        if KEYS[kind].get("changes") and not perms.allowed("push"):
             QMessageBox.warning(self, "API key", perms.REASON)
             return
         dev = self.values()

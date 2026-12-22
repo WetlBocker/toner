@@ -1,8 +1,8 @@
-"""Get an API key or token from the device itself with an administrator's sign-in, instead of making it in a browser (Palo Alto, Proxmox)."""
+"""Get an API key or token from the device itself with an administrator's sign-in, instead of making it in a browser (Palo Alto, Proxmox, FortiGate)."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QVBoxLayout)
 
-from core import panos, perms, pvekey
+from core import fortikey, panos, perms, pvekey
 from ui import status as st
 
 
@@ -10,6 +10,7 @@ def _palo(dev, user, password):
     return panos.keygen(dev, user, password), ""
 
 
+# changes: making the key adds something to the device, so the role needs "push"
 KEYS = {
     "paloalto": dict(button="Get API key from the firewall...", title="Get an API key from the firewall", what="the firewall", secret="API key", user_hint="admin",
                      intro="The user name and password are sent once, over HTTPS, and are not kept: only the key is, in the API key box, and it is saved "
@@ -19,7 +20,14 @@ KEYS = {
                     intro="The user name (with its realm) and password are sent once, over HTTPS, and are not kept. Toner makes a token called 'toner' and "
                           "gives it the read-only PVEAuditor role, so it can read what Toner checks and change nothing. The token goes in the API token "
                           "box and is saved with the device. An account with two-factor sign-in cannot be used.",
-                    fetch=pvekey.create_token),
+                    changes=True, fetch=pvekey.create_token),
+    "fortinet": dict(button="Create API token on the firewall...", title="Create an API token on the firewall", what="the firewall", secret="API token", user_hint="admin",
+                     intro="The user name and password are sent once, over SSH, and are not kept. The administrator needs the super_admin profile."
+                           "<br><br>Toner adds a REST API administrator called 'toner' to the firewall, with Fortinet's read-only profile "
+                           "(super_admin_readonly), so its token can read what Toner checks and change nothing. The token goes in the API token box and is "
+                           "saved with the device.<br><br>The token works from any address that reaches the firewall's management interface. To limit it, "
+                           "set Trusted Hosts for 'toner' in System > Administrators.", ok="Create token",
+                     changes=True, fetch=fortikey.create_token),
 }
 
 
@@ -32,6 +40,8 @@ class KeyDialog(QDialog):
         self.setMinimumWidth(480)
         self.user, self.password = QLineEdit(), QLineEdit()
         self.user.setPlaceholderText(self.spec["user_hint"])
+        if kind == "fortinet":
+            self.user.setText(dev.get("username") or "")         # its SSH login, when one is entered
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.status = QLabel("")
         self.status.setWordWrap(True)
@@ -42,7 +52,7 @@ class KeyDialog(QDialog):
         form.addRow("User name", self.user)
         form.addRow("Password", self.password)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Get key")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText(self.spec.get("ok", "Get key"))
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay = QVBoxLayout(self)

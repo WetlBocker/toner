@@ -326,7 +326,15 @@ the choice they were saved with; imports, discovery and agents signing up follow
 For **Palo Alto** and **Proxmox**, the **Get API key / token** button on the device's Access tab signs in once with an
 administrator's user name and password, asks the device for a key and fills it in. The password is sent over HTTPS in the request
 body and never kept; only the key is saved. Proxmox gets a read-only token called `toner` (PVEAuditor on `/`), and an account with
-two-factor sign-in cannot be used. For other products paste a key made in their own interface.
+two-factor sign-in cannot be used.
+
+For **FortiGate**, the **Create API token on the firewall** button does the same over SSH (the SSH port in Settings), since FortiOS gives
+out keys only on its command line and web interface. Sign in with an administrator that has the `super_admin` profile and no two-factor
+sign-in; the password is not kept. Toner adds a REST API administrator called `toner` with Fortinet's read-only profile
+(`super_admin_readonly`) and fills in its key. One already called `toner` is left as it is and the new one gets a longer name. The token
+works from any address that reaches the management interface, so set **Trusted Hosts** for it in System > Administrators to limit it to this
+computer. FortiOS may refuse a full configuration backup to a read-only token; store an SSH login on the device for those. The role needs
+permission to change devices, for this and for Proxmox. For other products paste a key made in their own interface.
 
 **Command line on firewalls.** Fortinet and Palo Alto are checked through their API, so for the Command Runner their device dialog also has an
 **SSH user name** and **SSH password** (Access tab; separate from the API key, kept in the vault). Without them the firewall is listed greyed.
