@@ -9,7 +9,7 @@ from PySide6.QtCore import QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget)
-from core import audit, db, display, platforms, updates
+from core import audit, db, display, geodb, platforms, updates
 from core.version import APP_NAME, LICENSE, TAGLINE, URL, VERSION
 from ui import logo
 
@@ -217,6 +217,10 @@ class AboutTab(QWidget):
         cl.addWidget(t)
         self.parts = QFormLayout()
         cl.addLayout(self.parts)
+        data = QLabel(geodb.LICENCE)                               # (its licence asks for this)
+        data.setWordWrap(True)
+        data.setOpenExternalLinks(True)
+        cl.addWidget(data)
 
         tools = QHBoxLayout()
         self.copy_btn, self.data_btn, self.log_btn, self.web_btn = (QPushButton(x) for x in (

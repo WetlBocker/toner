@@ -1,7 +1,8 @@
 """Where a public address is: any provider's JSON API, given as an API URL with {ip} and {key} in it and an API key kept in the vault.
 The Subnet Calculator and WHOIS Lookup show the answer as a list of fields. ipstack (api.ipstack.com) is the default and the only
 provider with extras: a free ipstack key allows plain http only, so Toner tries https first and falls back to http only when ipstack
-says the plan does not allow https, and tries the APILayer gateways when ipstack.com refuses the key. Any other URL is called exactly as given."""
+says the plan does not allow https, and tries the APILayer gateways when ipstack.com refuses the key. Any other URL is called exactly as given.
+Without a key, `where` answers from DB-IP's file on this computer (core/geodb.py)."""
 import json
 import logging
 import re
@@ -10,6 +11,8 @@ import urllib.parse
 import urllib.request
 
 import keyring
+
+from core import geodb
 
 log = logging.getLogger("toner")
 SECRET = "ipstack"                  # the key's name in the vault (kept from when ipstack was the only provider)
@@ -171,6 +174,21 @@ def _said(body):
     except ValueError:
         pass
     return " ".join(str(body).split())[:160]
+
+
+def source():
+    """Who answers a look-up now: 'provider' (an API key is saved), 'data' (DB-IP's file is on this computer) or '' (neither yet)."""
+    return "provider" if has_key() else "data" if geodb.installed() else ""
+
+
+def where(ip):
+    """(rows, credit) for an address, from whoever `source` says: the provider's fields and '', or the file's rows and the credit its
+    licence asks for beside them. Raises LookupError_, ValueError or OSError."""
+    if has_key():
+        return fields(lookup(ip)), ""
+    rows = geodb.lookup(ip)
+    geodb.refresh()
+    return rows or [("Location", f"{ip} is not in the location data")], geodb.CREDIT
 
 
 def lookup(ip, key=None, timeout=10, opener=None, template=None):

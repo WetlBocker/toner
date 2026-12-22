@@ -493,16 +493,21 @@ class SubnetTab(QWidget):
         self.facts.setWordWrap(True)
         self.facts.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.facts.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        # a public address: where it is, by the provider set under Settings > Connections
+        # a public address: where it is, by the provider set under Settings > Connections, else from DB-IP's data on this computer
         self.lookup_btn = QPushButton("Look up")
-        self.lookup_btn.setToolTip("Ask where this public address is (your API key is under Settings > Connections)")
-        self.lookup_note = QLabel("Public address: looked up with the key under Settings > Connections.")
+        self.lookup_btn.setToolTip("Show where this public address is (from the location data on this computer, or your provider under Settings > Connections)")
+        self.lookup_note = QLabel("Public address: Toner can show where it is.")
         self.lookup_note.setProperty("muted", True)
         self.lookup_note.setWordWrap(True)
         self.lookup_out = QLabel("")
         self.lookup_out.setTextFormat(Qt.TextFormat.RichText)
         self.lookup_out.setWordWrap(True)
-        self.lookup_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lookup_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.lookup_out.setOpenExternalLinks(True)                     # DB-IP's credit
+        from ui.geodata import GetData
+        self.get = GetData()
+        self.get.hide()
+        self.get.done.connect(self.lookup)
         self.lookup_box = QWidget()
         lb = QVBoxLayout(self.lookup_box)
         lb.setContentsMargins(0, 0, 0, 0)
@@ -511,6 +516,7 @@ class SubnetTab(QWidget):
         lrow.addWidget(self.lookup_note, 1)
         lb.addLayout(lrow)
         lb.addWidget(self.lookup_out)
+        lb.addWidget(self.get)
         self.lookup_box.hide()
         # the Split tree
         self.split_title = QLabel("<b>Split</b>")
@@ -562,6 +568,7 @@ class SubnetTab(QWidget):
 
     def calc(self, text):
         self.lookup_out.setText("")
+        self.get.hide()
         if not text.strip():
             self.iface = None
             self.facts.setText("")
@@ -608,22 +615,23 @@ class SubnetTab(QWidget):
     def lookup(self):
         if not self.iface or (self.worker and self.worker.isRunning()):
             return
-        if not self.iplookup.has_key():
-            self.lookup_out.setText(theme.muted("Add your API key under Settings > Connections first."))
+        source = self.iplookup.source()
+        self.get.setVisible(not source)
+        if not source:
+            self.lookup_out.setText("")
             return
+        from ui.whois import place
         ip = self.iface.ip
         self.lookup_btn.setEnabled(False)
-        self.lookup_out.setText(theme.muted(f"Asking {self._esc(self.iplookup.host())}..."))
-        self.worker = Call(lambda: self.iplookup.lookup(ip))
+        self.lookup_out.setText(theme.muted(f"Asking {self._esc(self.iplookup.host())}...") if source == "provider" else "")
+        self.worker = Call(lambda: place(ip))
         self.worker.done.connect(self._looked_up)
         self.worker.start()
 
     def _looked_up(self, res):
         self.lookup_btn.setEnabled(True)
-        if isinstance(res, Exception):
-            self.lookup_out.setText(theme.muted(f"{self._esc(self.iplookup.host())}: {self._esc(res)}"))
-            return
-        self.lookup_out.setText(self._table(self.iplookup.fields(res)))
+        from ui.whois import place_html
+        self.lookup_out.setText(place_html(res if not isinstance(res, Exception) else str(res)))
 
     # ---- the Split tree
     def _make_item(self, net):

@@ -181,7 +181,7 @@ check("nonsense says so and empties the tree", "Not a valid address" in S.facts.
 S.inp.setText("8.8.8.8/24"); S.reset.click(); app.processEvents()
 check("Reset clears the address, facts and tree", S.inp.text() == "" and S.facts.text() == "" and S.tree.topLevelItemCount() == 0)
 S.inp.setText("8.8.8.8"); S.lookup(); app.processEvents()
-check("Look up without a key points at Settings > Connections", "Settings > Connections" in S.lookup_out.text())
+check("Look up without a key or location data offers the data", not S.get.isHidden() and "without an API key" in S.get.status.text())
 
 print("== Find Devices")
 D = T.discovery
