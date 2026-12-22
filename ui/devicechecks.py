@@ -1,7 +1,7 @@
 """Edit device > Checks: this device's own list of checks and its own thresholds. Anything left alone follows Settings > Checks and
 Settings > Thresholds, so a device with nothing set here behaves exactly as before. A monitoring profile's dialog uses the same list
 and table for the profile's checks and limits (for_profile)."""
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -90,6 +90,10 @@ class DeviceChecks(QWidget):
             self.limits.setCellWidget(r, 3, fail)
         self.limits.setItemDelegateForColumn(1, _WrappedName(self.limits))
         self.limits.itemChanged.connect(self._tick)
+        self.refit = QTimer(self)                                         # Check got another width: its names may need more lines, or fewer
+        self.refit.setSingleShot(True)
+        self.refit.timeout.connect(self.limits.resizeRowsToContents)
+        self.limits.horizontalHeader().sectionResized.connect(lambda col, *_: self.refit.start(0) if col == 1 else None)
         reset = QPushButton("Use Global Settings")
         reset.setAutoDefault(False)
         reset.clicked.connect(self.reset)

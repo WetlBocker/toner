@@ -133,7 +133,7 @@ class Collapsible(QWidget):
         self.toggle.setProperty("notSetting", True)                    # opening a section is not a change to the settings
         self.toggle.setChecked(opened)
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.toggle.setStyleSheet("QToolButton { border: none; font-weight: 600; padding: 4px 2px; }")
+        self.toggle.setProperty("expander", True)
         self.toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.content = content
         lay = QVBoxLayout(self)

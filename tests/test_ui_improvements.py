@@ -130,7 +130,7 @@ check("a new one replaces the old (one at a time)", t2 is t and t.text() == "Ano
 long = T.toast(S, "word " * 80)
 check("long text wraps inside the window", long.width() <= 560 and long.height() > 40)
 T.toast(S, "x", problem=True)
-check("a problem is red", "#b3261e" in t.styleSheet())
+check("a problem says so by its icon, and stays longer", t.problem and t.timer.interval() == T.PROBLEM_MS > T.SHOWN_MS)
 t.timer.stop(); t._start_fade(); t.fade.setCurrentTime(t.fade.duration()); app.processEvents()
 check("it fades away by itself", not t.isVisible())
 check("with no window to show in, it does nothing", T.toast(None, "x") is None)
