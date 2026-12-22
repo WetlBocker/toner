@@ -106,7 +106,7 @@ seen = []
 p = geodb.download(progress=lambda got, total: seen.append((got, total)))
 check("this month's file, unpacked into Toner's data folder", p == geodb.installed() == db.base_path().parent / "ipdata" / "dbip-city-lite-2026-12.mmdb" and geodb.month_name() == "December 2026", p)
 check("progress up to the whole size", seen[-1] == (len(served["/2026-12.gz"]),) * 2)
-check("where an address is, in plain rows", geodb.lookup("81.2.69.142") == [("City", "London"), ("Region", "England"), ("Country", "United Kingdom (GB)"), ("Continent", "Europe"), ("Coordinates", "51.5143, -0.0912")], geodb.lookup("81.2.69.142"))
+check("where an address is, in plain rows", geodb.lookup("81.2.69.142") == [("City", "London"), ("Region", "England"), ("Country", "United Kingdom (GB)"), ("Continent", "Europe"), ("Coordinates", "51.5143, -0.0912")])
 check("only what is known is a row", geodb.lookup("2001:4860::1") == [("Country", "Canada (CA)")])
 check("an address it doesn't have", geodb.lookup("9.9.9.9") == [])
 
