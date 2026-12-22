@@ -10,7 +10,6 @@ import ipaddress
 import os
 import re
 import secrets
-import shutil
 import socket
 import ssl
 from datetime import datetime, timedelta, timezone
@@ -20,6 +19,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+from core import platforms
 
 KEY_TYPES = [("rsa2048", "RSA 2048"), ("rsa3072", "RSA 3072"), ("rsa4096", "RSA 4096"), ("p256", "ECDSA P-256"),
              ("p384", "ECDSA P-384"), ("ed25519", "Ed25519")]
@@ -444,7 +445,7 @@ def find_openssl(configured=""):
     """Path to openssl.exe: the one chosen in the tool, else PATH, else the usual install folders. '' if none."""
     if configured and os.path.isfile(configured):
         return configured
-    return shutil.which("openssl") or next((p for p in CANDIDATES if os.path.isfile(p)), "")
+    return platforms.which("openssl") or next((p for p in CANDIDATES if os.path.isfile(p)), "")
 
 
 PRESETS = [("Version and build details", "version -a"),

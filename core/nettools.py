@@ -1,9 +1,13 @@
 """Logic behind the Tools tab: input validation, nmap profiles, SSH session, fallback scanner."""
+import errno
 import ipaddress
+import itertools
+import math
 import os
 import re
-import shutil
+import selectors
 import socket
+import ssl
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import paramiko
 from PySide6.QtCore import QThread, Signal
 from core import legacyssh  # noqa: F401  (ssh-rsa and SHA-1 key exchange for older devices; see Settings > Security)
-from core import quiet, sealedfile
+from core import pinger, platforms, quiet, sealedfile
 
 # ---------- input validation ----------
 # Targets must start with a letter or digit so they can never be read as a command-line option
@@ -87,7 +91,7 @@ NMAP_PROFILES = {
 
 
 def find_nmap():
-    path = shutil.which("nmap")
+    path = platforms.which("nmap")
     if path:
         return path
     for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
@@ -106,20 +110,75 @@ def nmap_args(profile, target, ports=""):
 # ---------- built-in TCP connect scanner (used when nmap is not installed) ----------
 COMMON_PORTS = [21, 22, 23, 25, 53, 80, 110, 123, 135, 139, 143, 161, 389, 443, 445, 465, 514, 587,
                 636, 993, 995, 1433, 1521, 3306, 3389, 5060, 5432, 5900, 8080, 8443]
-MAX_CONNECTIONS = 20000
+# name: (the ports tried when none are typed, whether each open port is asked what it is)
+BUILTIN_PROFILES = {
+    "Quick scan (30 common ports)": (COMMON_PORTS, False),
+    "Well-known ports (1 to 1024)": (range(1, 1025), False),
+    "Service and version detection": (COMMON_PORTS, True),
+    "Ping sweep (find live hosts)": ((), False),
+    "All TCP ports": (range(1, 65536), False),
+    "Custom ports": (None, False),
+}
+MAX_HOSTS = 65536                       # a /16
+MAX_DIRECT = 20000                      # up to this many connections every address is tried; above it only those that answer
+MAX_CONNECTIONS = 2000000               # about an hour and a half when nothing answers
+WAIT = 1.0                              # seconds one connection gets
+LIVE_PORTS = (443, 80, 22, 445, 3389)   # tried on an address that does not answer a ping
+TLS_PORTS = {443, 465, 636, 993, 995, 4443, 8443, 9443}
+WEB_PORTS = {80, 443, 4443, 8000, 8008, 8080, 8081, 8443, 8888, 9443}
+_OCTETS = re.compile(r"\d{1,3}(?:-\d{1,3})?(?:\.\d{1,3}(?:-\d{1,3})?){3}")
+_FROM_TO = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3})-(\d{1,3}(?:\.\d{1,3}){3})")
+
+
+def builtin_ports(profile, text=""):
+    """The ports a built-in scan tries: those typed, else the profile's own. [] for a ping sweep. Raises ValueError."""
+    ports, _banners = BUILTIN_PROFILES[profile]
+    if ports is not None and not ports:
+        return []
+    return parse_ports(text) if (text or "").strip() or ports is None else ports
+
+
+def _ranges(t):
+    """What an address range covers: (first, last) as two addresses, or the four numbers' own ranges. None when `t` is not a
+    range. Raises ValueError for one that is backwards or goes over 255."""
+    if "-" not in t or not re.fullmatch(r"[\d.\-]+", t):
+        return None
+    m = _FROM_TO.fullmatch(t)
+    if m:
+        first, last = ipaddress.IPv4Address(m.group(1)), ipaddress.IPv4Address(m.group(2))
+        if last < first:
+            raise ValueError(f"The range {t} runs backwards.")
+        return first, last
+    if not _OCTETS.fullmatch(t):
+        raise ValueError("A range looks like 10.0.0.1-50, 10.0.1-4.1-254 or 10.0.0.1-10.0.0.50.")
+    out = []
+    for part in t.split("."):
+        lo, _, hi = part.partition("-")
+        lo, hi = int(lo), int(hi or lo)
+        if hi > 255:
+            raise ValueError(f"The range {t} has a number over 255.")
+        if hi < lo:
+            raise ValueError(f"The range {t} runs backwards.")
+        out.append(range(lo, hi + 1))
+    return out
+
+
+def _range_size(ranges):
+    return int(ranges[1]) - int(ranges[0]) + 1 if isinstance(ranges, tuple) else math.prod(len(r) for r in ranges)
 
 
 def expand_hosts(target):
+    """Every address a target covers. Raises ValueError for more than MAX_HOSTS (before listing them)."""
     t = check_target(target)
-    if "/" in t:
-        net = ipaddress.ip_network(t, strict=False)
-        if net.num_addresses > 256:
-            raise ValueError("The built-in scanner handles up to a /24. Install nmap for larger scans.")
-        hosts = list(net.hosts()) or [net.network_address]
-        return [str(h) for h in hosts]
-    if re.search(r"\d-\d", t) and re.fullmatch(r"[\d.\-]+", t):
-        raise ValueError("Ranges need nmap. Use a single host or a CIDR such as 10.0.0.0/24.")
-    return [t]
+    net = ipaddress.ip_network(t, strict=False) if "/" in t else None
+    ranges = None if net else _ranges(t)
+    if (net.num_addresses if net else _range_size(ranges) if ranges else 1) > MAX_HOSTS:
+        raise ValueError(f"The built-in scanner handles up to {MAX_HOSTS:,} addresses (a /16). Scan a smaller part at a time, or install nmap.")
+    if net:
+        return [str(h) for h in net.hosts()] or [str(net.network_address)]
+    if isinstance(ranges, tuple):
+        return [str(ipaddress.IPv4Address(n)) for n in range(int(ranges[0]), int(ranges[1]) + 1)]
+    return [".".join(map(str, p)) for p in itertools.product(*ranges)] if ranges else [t]
 
 
 def count_addresses(target):
@@ -128,12 +187,10 @@ def count_addresses(target):
     try:
         if "/" in t:
             return ipaddress.ip_network(t, strict=False).num_addresses
-        m = re.fullmatch(r"(\d+\.\d+\.\d+\.)(\d+)-(\d+)", t)
-        if m:
-            return max(1, int(m.group(3)) - int(m.group(2)) + 1)
+        ranges = _ranges(t)
+        return _range_size(ranges) if ranges else 1
     except ValueError:
-        pass
-    return 1
+        return 1
 
 
 def service_name(port):
@@ -143,44 +200,133 @@ def service_name(port):
         return ""
 
 
+def alive(host):
+    """True when a host answers a ping, or answers on one of LIVE_PORTS (refusing the connection counts: something is there)."""
+    if pinger.ping_once(host, int(WAIT * 1000)) is not None:
+        return True
+    answered = (0, errno.ECONNREFUSED)
+    socks = []
+    try:
+        family, _type, _proto, _name, addr = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)[0]
+        with selectors.DefaultSelector() as sel:
+            for port in LIVE_PORTS:
+                s = socket.socket(family, socket.SOCK_STREAM)
+                socks.append(s)
+                s.setblocking(False)
+                code = s.connect_ex((addr[0], port) + tuple(addr[2:]))
+                if code in answered:
+                    return True
+                if code in (errno.EINPROGRESS, errno.EWOULDBLOCK):
+                    sel.register(s, selectors.EVENT_WRITE)
+            until = time.monotonic() + WAIT
+            while sel.get_map() and time.monotonic() < until:
+                for key, _events in sel.select(max(0.0, until - time.monotonic())):
+                    if key.fileobj.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) in answered:
+                        return True
+                    sel.unregister(key.fileobj)
+    except OSError:
+        pass
+    finally:
+        for s in socks:
+            s.close()
+    return False
+
+
+def banner(sock, host, port):
+    """What the service on an open connection says it is: its first words, or a web server's Server header. '' when it says nothing.
+    Only web ports are sent anything (a printer prints whatever arrives on its port)."""
+    try:
+        sock.settimeout(1.5)
+        if port in TLS_PORTS:
+            ctx = ssl.create_default_context()                     # (only its name is read, nothing is trusted or sent in confidence)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            sock = ctx.wrap_socket(sock, server_hostname=host)
+        if port in WEB_PORTS:
+            sock.sendall(f"HEAD / HTTP/1.0\r\nHost: {host}\r\n\r\n".encode("ascii", "ignore"))
+        data = sock.recv(2048)
+    except (OSError, ValueError):
+        return ""
+    server = re.search(rb"^server:[ \t]*([\x20-\x7e]+)", data, re.I | re.M)
+    words = server.group(1) if server else next(iter(re.findall(rb"[\x20-\x7e]{3,}", data)), b"")
+    return words.decode("ascii").strip()[:100]
+
+
 class TcpScan(QThread):
+    """A TCP connect scan: `ports` on every address of `target`, or with no ports a sweep for live hosts. A scan of more than
+    MAX_DIRECT connections looks for live hosts first and scans those."""
     line = Signal(str)
 
-    def __init__(self, target, ports):
+    def __init__(self, target, ports, banners=False):
         super().__init__()
-        self.target, self.ports = target, ports
+        self.target, self.ports, self.banners = target, ports, banners
         self._stop = False
 
     def stop(self):
         self._stop = True
 
     def _probe(self, host, port):
+        """(host, port, what it says) for an open port, else None."""
         if self._stop:
             return None
         try:
-            with socket.create_connection((host, port), timeout=1.0):
-                return host, port
+            with socket.create_connection((host, port), timeout=WAIT) as s:
+                return host, port, banner(s, host, port) if self.banners else ""
         except OSError:
             return None
+
+    def _alive(self, host):
+        return host if not self._stop and alive(host) else None
+
+    def _each(self, fn, items, total, workers):
+        """fn's results that are not None, in order, a batch at a time (a scan can be a million items). Says how far it is."""
+        items, done, told = iter(items), 0, time.monotonic()
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            while not self._stop:
+                batch = list(itertools.islice(items, workers * 10))
+                if not batch:
+                    return
+                for got in pool.map(fn, batch):
+                    if got is not None:
+                        yield got
+                done += len(batch)
+                if time.monotonic() - told > 15 and done < total:
+                    told = time.monotonic()
+                    self.line.emit(f"... {done * 100 // total}% done")
 
     def run(self):
         try:
             hosts = expand_hosts(self.target)
-            if len(hosts) * len(self.ports) > MAX_CONNECTIONS:
-                raise ValueError(f"Too many connections ({len(hosts) * len(self.ports)}). "
-                                 "Narrow the targets or ports, or install nmap.")
         except ValueError as e:
             self.line.emit(f"Error: {e}")
             return
-        self.line.emit(f"Built-in TCP connect scan: {len(hosts)} host(s), {len(self.ports)} port(s) each")
+        if not self.ports:
+            self.line.emit(f"Looking for live hosts: {len(hosts):,} address(es)")
+            up = 0
+            for host in self._each(self._alive, hosts, len(hosts), 100):
+                up += 1
+                self.line.emit(f"{host}  up")
+            self.line.emit("Stopped." if self._stop else f"Done. {up:,} of {len(hosts):,} host(s) answered.")
+            return
+        if len(hosts) > 1 and len(hosts) * len(self.ports) > MAX_DIRECT:
+            self.line.emit(f"Looking for live hosts first: {len(hosts):,} addresses. One that answers neither a ping nor a common port is skipped.")
+            every = len(hosts)
+            hosts = list(self._each(self._alive, hosts, every, 100))
+            if not self._stop:
+                self.line.emit(f"{len(hosts):,} of {every:,} answered.")
+        total = len(hosts) * len(self.ports)
+        if total > MAX_CONNECTIONS:
+            self.line.emit(f"Error: that is {total:,} connections, too many for the built-in scanner. Narrow the targets or ports, or install nmap.")
+            return
+        workers = 150 if total <= MAX_DIRECT else 400
+        self.line.emit(f"Built-in TCP connect scan: {len(hosts):,} host(s), {len(self.ports):,} port(s) each")
+        if total * WAIT / workers > 90:
+            self.line.emit(f"This can take up to about {math.ceil(total * WAIT / workers / 60)} minutes.")
         found = 0
-        with ThreadPoolExecutor(max_workers=150) as pool:
-            for hit in pool.map(lambda hp: self._probe(*hp), ((h, p) for h in hosts for p in self.ports)):
-                if hit:
-                    found += 1
-                    svc = service_name(hit[1])
-                    self.line.emit(f"{hit[0]}:{hit[1]}/tcp  open  {svc}")
-        self.line.emit("Stopped." if self._stop else f"Done. {found} open port(s) found.")
+        for host, port, says in self._each(lambda hp: self._probe(*hp), ((h, p) for h in hosts for p in self.ports), total, workers):
+            found += 1
+            self.line.emit(f"{host}:{port}/tcp  open  {service_name(port)}" + (f"  {says}" if says else ""))
+        self.line.emit("Stopped." if self._stop else f"Done. {found:,} open port(s) found.")
 
 
 # ---------- subnet calculator ----------

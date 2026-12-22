@@ -584,9 +584,9 @@ check("one found on PATH is named inside the empty box", bwf.boxes["cli"].placeh
       bwf.boxes["cli"].placeholderText())
 _sh.which = lambda name, path=None: None
 bwf.boxes["cli"].setText(""); bwf.show_where()            # (the box was already empty: look again, as opening the page does)
-check("...or, when there is none, the line under it says how to get one", not bwf.where.isHidden() and bwf.boxes["cli"].placeholderText() == f"{platforms.exe('bw')} (found automatically when it is on the PATH)" and bwf.where.text().replace(".exe", "") == "bw was not found. Download the Bitwarden CLI, then choose bw with Browse..., or put it in a folder on your PATH.", bwf.where.text())
+check("...or, when there is none, the line under it says how to get one", not bwf.where.isHidden() and bwf.boxes["cli"].placeholderText() == f"{platforms.exe('bw')} (found automatically when it is on the PATH)" and bwf.where.text().replace(".exe", "") == ("bw was not found. Choose Install... and Toner gets the Bitwarden CLI for you, or choose bw with Browse..." if os.name == "nt" else "bw was not found. Download the Bitwarden CLI, then choose bw with Browse..., or put it in a folder on your PATH."), bwf.where.text())
 opf = v.fields["onepassword"]; opf.show_where()
-check("the same for op.exe", opf.where.text().replace(".exe", "").startswith("op was not found. Download the 1Password CLI, then choose op"), opf.where.text())
+check("the same for op.exe", opf.where.text().replace(".exe", "").startswith("op was not found. Choose Install... and Toner gets the 1Password CLI for you" if os.name == "nt" else "op was not found. Download the 1Password CLI, then choose op"), opf.where.text())
 _sh.which = real_which
 check("Keeper has no CLI line", not hasattr(v.fields["keeper"], "where"))
 import types

@@ -180,13 +180,13 @@ def check(current=VERSION, repo=REPO, timeout=10):
 
 
 # ---------------------------------------------------------------- downloading
-def _check_url(url):
+def _check_url(url, hosts=None):
     p = urlparse(url)
     host = (p.hostname or "").lower()
     if p.scheme != "https" and not (ALLOW_HTTP and p.scheme == "http"):
         raise UpdateError("The download address is not HTTPS, so it was not used.")
-    if not any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS):
-        raise UpdateError(f"The download comes from {host}, which is not GitHub. It was not used.")
+    if not any(host == h or host.endswith("." + h) for h in hosts or ALLOWED_HOSTS):
+        raise UpdateError(f"The download comes from {host}, which is not {hosts[0] if hosts else 'GitHub'}. It was not used.")
 
 
 def expected_hash(rel, timeout=15):
@@ -216,13 +216,22 @@ def download(rel, dest_dir=None, progress=None, cancel=None, timeout=30):
     dest_dir = str(dest_dir or updates_dir())
     os.makedirs(dest_dir, exist_ok=True)
     final = os.path.join(dest_dir, re.sub(r"[^\w.\-]", "_", rel.asset_name))
+    fetch(rel.asset_url, final, want, rel.asset_size, progress=progress, cancel=cancel, timeout=timeout,
+          hint=" Or download the installer from the release page.")
+    _remember(dest_dir, rel.version, final, want)
+    return final, want
+
+
+def fetch(url, final, want, size=0, hosts=None, progress=None, cancel=None, timeout=30, hint=""):
+    """Download `url` to the file `final`, only over HTTPS from `hosts` (GitHub unless said otherwise), and only when its size and
+    SHA-256 (`want`) are the ones expected. Raises UpdateError, leaving nothing behind."""
+    _check_url(url, hosts)
     part, h, got = final + ".part", hashlib.sha256(), 0
     try:
-        with requests.get(rel.asset_url, stream=True, timeout=timeout, headers={"User-Agent": "Toner"},
-                          **_proxies(rel.asset_url)) as r:
+        with requests.get(url, stream=True, timeout=timeout, headers={"User-Agent": "Toner"}, **_proxies(url)) as r:
             r.raise_for_status()
-            _check_url(r.url)                                   # after redirects, still GitHub
-            total = int(r.headers.get("Content-Length") or rel.asset_size or 0)
+            _check_url(r.url, hosts)                            # after redirects, still there
+            total = int(r.headers.get("Content-Length") or size or 0)
             with open(part, "wb") as out:
                 for block in r.iter_content(CHUNK):
                     if cancel is not None and cancel.is_set():
@@ -230,18 +239,20 @@ def download(rel, dest_dir=None, progress=None, cancel=None, timeout=30):
                     out.write(block)
                     h.update(block)
                     got += len(block)
+                    if size and got > size:
+                        break                                   # already more than it should be: no need for the rest
                     if progress:
                         progress(got, total)
-        if rel.asset_size and got != rel.asset_size:
-            raise UpdateError(f"The download is {got} bytes but the release says {rel.asset_size}. It was discarded.")
+        if size and got > size:
+            raise UpdateError(f"The download is more than the {size} bytes the release says. It was discarded.")
+        if size and got != size:
+            raise UpdateError(f"The download is {got} bytes but the release says {size}. It was discarded.")
         if h.hexdigest() != want:
             raise UpdateError("The download does not match its published checksum. It was discarded and not installed.")
         os.replace(part, final)
-        _remember(dest_dir, rel.version, final, want)
     except requests.exceptions.SSLError as e:
-        host = urlparse(getattr(getattr(e, "request", None), "url", "") or rel.asset_url).hostname or "GitHub"
-        raise UpdateError(f"The download from {host} failed its security check: {_ssl_reason(e)}. {trust.SSL_HINT} "
-                          f"Or download the installer from the release page.") from None
+        host = urlparse(getattr(getattr(e, "request", None), "url", "") or url).hostname or "GitHub"
+        raise UpdateError(f"The download from {host} failed its security check: {_ssl_reason(e)}. {trust.SSL_HINT}{hint}") from None
     except requests.RequestException as e:
         raise UpdateError(f"The download failed: {type(e).__name__}: {str(e)[:100]}") from None
     finally:
@@ -250,7 +261,6 @@ def download(rel, dest_dir=None, progress=None, cancel=None, timeout=30):
                 os.remove(part)
             except OSError:
                 pass
-    return final, want
 
 
 def file_hash(path):
