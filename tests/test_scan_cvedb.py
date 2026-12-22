@@ -27,7 +27,7 @@ def check(name, cond, extra=""):
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
 
-FG, XE, PA, JN, WIN, RO, HP = "fortinet:fortios", "cisco:ios_xe", "paloaltonetworks:pan-os", "juniper:junos", "microsoft:windows_server_2022", "mikrotik:routeros", "arubanetworks:arubaos"
+FG, XE, PA, JN, WIN, RO, CX, SW = "fortinet:fortios", "cisco:ios_xe", "paloaltonetworks:pan-os", "juniper:junos", "microsoft:windows_server_2022", "mikrotik:routeros", "hpe:arubaos-cx", "hpe:arubaos-switch"
 LONG = "An out-of-bounds write in " + "a very long description of the thing " * 6 + "ends here. More."
 CVES = [
     {"cve": "CVE-2024-55591", "product": FG, "start": "7.0.0", "end": "7.0.17", "fixed": ["7.0.17"], "cvss": 9.6, "kev": "2025-01-14", "title": "Authentication bypass in Node.js websocket module"},
@@ -40,6 +40,13 @@ CVES = [
     {"cve": "CVE-2025-0011", "product": PA, "start": "11.1.0", "end": "11.1.4", "cvss": 9.3, "title": "PAN-OS: Something"},
     {"cve": "CVE-2025-9999", "product": WIN, "start": "10.0.20348.0", "end": "10.0.20348.5761", "fixed": ["10.0.20348.5761"], "cvss": 7.8, "title": "Windows Kernel Elevation of Privilege Vulnerability"},
     {"cve": "CVE-2025-0020", "product": RO, "start": "7.1", "end": "7.13", "fixed": ["7.13"], "title": "RouterOS: unscored"},
+    {"cve": "CVE-2026-23813", "product": CX, "start": "10.13.0000", "end": "10.13.1161", "fixed": ["10.13.1161"], "cvss": 9.8, "title": "AOS-CX: Authentication bypass"},
+    {"cve": "CVE-2025-0040", "product": CX, "start": "10.13.0000", "end": "10.13.1161", "cvss": 5.0, "title": "AOS-CX: limited",
+     "condition": ", ".join(f"arubanetworks:cx_{i}" for i in range(8000, 8300))},
+    {"cve": "CVE-2025-0041", "product": CX, "start": "10.13.0000", "end": "10.13.1161", "cvss": 5.0, "title": "AOS-CX: one long name", "condition": "HPE Aruba\n Networking switches " + "with a very long description " * 180},
+    {"cve": "CVE-2023-39266", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "fixed": ["16.11.0013"], "cvss": 8.3, "title": "AOS-S: Stored XSS", "condition": "KB/WC"},
+    {"cve": "CVE-2025-0042", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "cvss": 5.0, "title": "AOS-S: a model", "condition": "WC: 2930F Switch Series"},
+    {"cve": "CVE-2025-0043", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "cvss": 5.0, "title": "AOS-S: another line", "condition": "RA: 2620 Series Network Switches"},
     {"cve": "CVE-2025-0030"}, {"cve": "CVE-2025-0031", "status": "Received"}, {"cve": "CVE-2025-0032", "status": "Rejected"}]
 F.install(F.database(CVES))
 cvedb.now = lambda: datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
@@ -110,7 +117,27 @@ check("AOS-CX and AOS-S are looked up as what they are, by the platform (blank i
       [A.in_database(d) for d in (cx, oss, blank)] == [("hpe:arubaos-cx", "FL.10.13.1000", "AOS-CX", "AOS-CX FL.10.13.1000"), ("hpe:arubaos-switch", "WC.16.11.0012", "AOS-S", "AOS-S WC.16.11.0012"),
                                                  ("hpe:arubaos-cx", "ML.10.13.1000", "AOS-CX", "AOS-CX ML.10.13.1000")], [A.in_database(d) for d in (cx, oss, blank)])
 got, by = rows(cx)
+check("AOS-CX: what affects this release, with the fix, though the switch puts its hardware's letters in front", 
+      line(by["CVE-2026-23813"]) == ("FAIL", "CVSS 9.8", "AOS-CX: Authentication bypass Fixed in 10.13.1161."), [(r.check, *line(r)) for r in got])
+check("...from the database, not NVD", got[0].message.startswith("AOS-CX FL.10.13.1000, read 20") and got[0].message.endswith("CVE database of 2026-12-22") and set(asked) == {"api.first.org"}, (asked, got[0].message))
+check("a CVE for hundreds of models names three", by["CVE-2025-0040"].message == "AOS-CX: limited. Only on cx 8000, cx 8001, cx 8002 and 297 more.", by["CVE-2025-0040"].message)
+check("...and a limit that is one very long text is cut", by["CVE-2025-0041"].message.startswith("AOS-CX: one long name. Only on HPE Aruba Networking switches with") and by["CVE-2025-0041"].message.endswith("….")
+      and len(by["CVE-2025-0041"].message) < 150, by["CVE-2025-0041"].message)
+got, by = rows(oss)
+check("AOS-S: a CVE for this switch's own line is shown, without repeating the line; one for some models of the line names them; one for another line is left out",
+      by["CVE-2023-39266"].message == "AOS-S: Stored XSS Fixed in 16.11.0013." and by["CVE-2025-0042"].message == "AOS-S: a model. Only on 2930F Switch Series." and "CVE-2025-0043" not in by, [(r.check, *line(r)) for r in got])
+got, by = rows(dev("hpe", "16.11.0012", "aruba_osswitch"))
+check("...and when the version doesn't say which line the switch is, the line is named", by["CVE-2023-39266"].message == "AOS-S: Stored XSS. Only on KB/WC releases. Fixed in 16.11.0013."
+      and by["CVE-2025-0043"].message == "AOS-S: another line. Only on 2620 Series Network Switches.", [(r.check, *line(r)) for r in got])
+got, by = rows(dev("hpe", "FL.10.13.1161", "aruba_aoscx")); check("a patched switch: could not confirm, never clean", len(got) == 1 and line(got[0]) == ("N/A", "FL.10.13.1161", A.NOT_CONFIRMED) and asked == [], (asked, got))
+got, by = rows(dev("hpe", "XL.10.00.0002C-1-g1b84ef2", "aruba_aoscx")); check("a development build can't be compared", len(got) == 1 and got[0].message == A.NOT_COMPARED and asked == [], (asked, got))
+trusted = cvedb.KEYS
+F.install(F.database([], without=(CX, SW)), sequence=1766397601); got, by = rows(cx)
 check("a database without them: N/A saying so, and NVD is not asked, as its search doesn't compare these versions", len(got) == 1 and line(got[0]) == ("N/A", "FL.10.13.1000", A.NOT_COVERED) and asked == [], (asked, got))
+asked.clear(); r = A.check_all([oss], ["CVE-2023-39266"])[0]
+check("...in Check CVEs too", (r["status"], r["details"]) == ("N/A", A.NOT_COVERED) and asked == [], (asked, r))
+cvedb.KEYS = trusted
+for kind in ("db", "json"): os.remove(cvedb.folder() / f"toner-cve-1766397601.{kind}")
 
 print("== Cisco: the account is optional")
 xe = dev("cisco", "17.09.04", "cisco_xe"); got, by = rows(xe)
@@ -133,7 +160,9 @@ check("one that doesn't settle it: cannot tell", one(fg, "CVE-2025-0002") == ("N
 check("one that gives no version: cannot tell", one(fg, "CVE-2025-0003")[0] == "N/A")
 check("a device's version that can't be compared: cannot tell, never 'outside'", one(dev("fortinet", "weird"), "CVE-2024-55591")[0] == "N/A")
 check("...nor 'does not list'", one(dev("fortinet", "weird"), "CVE-2025-0011") == ("N/A", A.NOT_COMPARED))
-check("an HPE switch the database doesn't cover: cannot tell, and NVD is not asked", one(oss, "CVE-2025-0011") == ("N/A", A.NOT_COVERED) and asked == [], (one(oss, "CVE-2025-0011"), asked))
+check("an HPE switch: affected, for another line, fixed, not listed", [one(d, c) for d, c in ((oss, "CVE-2023-39266"), (oss, "CVE-2025-0043"), (dev("hpe", "WC.16.11.0013", "aruba_osswitch"), "CVE-2023-39266"), (oss, "CVE-2026-23813"))] ==
+      [("WARN", "Affected: AOS-S WC.16.11.0012. CVSS 8.3, fixed in 16.11.0013."), ("OK", "Not affected: AOS-S WC.16.11.0012 is outside the affected versions."), ("OK", "Not affected: AOS-S WC.16.11.0013 is outside the affected versions."),
+       ("OK", "Not affected: CVE-2026-23813 does not list AOS-S.")] and asked == [], ([one(oss, c) for c in ("CVE-2023-39266", "CVE-2025-0043", "CVE-2026-23813")], asked))
 check("one that names other products only", one(fg, "CVE-2025-0011") == ("OK", "Not affected: CVE-2025-0011 does not list FortiOS.") and one(fg, "CVE-2025-0030")[0] == "OK")
 check("not analysed, withdrawn, unknown", [one(fg, c) for c in ("CVE-2025-0031", "CVE-2025-0032", "CVE-2099-1234")] == [("N/A", "Cannot tell: NVD has not analysed CVE-2025-0031 yet."),
       ("N/A", "CVE-2025-0032 was withdrawn. It is not a vulnerability."), ("N/A", "The CVE database has no record of CVE-2099-1234.")], [one(fg, c) for c in ("CVE-2025-0031", "CVE-2025-0032", "CVE-2099-1234")])

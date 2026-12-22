@@ -491,7 +491,8 @@ Which software a device runs is compared on this computer and not sent anywhere.
 is sent the CVE IDs found), and Cisco PSIRT or Fortinet's feed as described above. If the database can't be downloaded and there is no
 copy yet, NIST's NVD is asked online instead, which is what the optional NVD API key is for.
 
-HPE Aruba switches show N/A: the database holds Aruba's wireless controllers (ArubaOS), not AOS-CX or AOS-S yet.
+HPE Aruba switches are covered when they run AOS-CX or AOS-S (ProCurve). Those with other software (Comware, OfficeConnect, Aruba Instant
+On) are not, nor is a development build. A switch on a fixed release shows "could not confirm" rather than OK, like the other network vendors.
 
 This product uses the NVD API but is not endorsed or certified by the NVD. CVE is a trademark of The MITRE Corporation; its
 [terms of use](https://www.cve.org/Legal/TermsOfUse) apply to the CVE List.

@@ -19,6 +19,7 @@ import keyring
 import requests
 
 from core import cvedb, db, fortifeed, proxy, quiet
+from core.tonercve.versions import line as hpe_line
 from drivers.base import ERROR, FAIL, NA, OK, WARN, Driver, Result
 
 log = logging.getLogger("toner")
@@ -54,6 +55,7 @@ FORTI_RSS = "https://www.fortiguard.com/rss/ir.xml"
 FEED_HOST, FEED_SCHEMES, FEED_MAX = "filestore.fortinet.com", ("https",), 2_000_000      # where CSAF files may come from (tests point these at a fake server), and their size cap
 FEED_DELAY = 1                                                           # seconds between Fortinet's CSAF files; tests set 0
 NVD_PAGE = "https://nvd.nist.gov/vuln/detail/{cve}"
+LIMIT_MAX = 60                                                           # a model or setup a CVE is limited to, cut to this
 TITLE_MAX = 120                                                          # a NIST description's first sentence, cut to this
 
 
@@ -535,16 +537,38 @@ def _asked_here(question, *args):
         return None
 
 
+def _hpe_limits(conditions, version):
+    """An HPE switch CVE's conditions without the hardware lines they start with ('KB/WC', 'RA: 2620 Series'): the database already left out
+    those for other lines, so they are only worth saying when `version` doesn't tell which line the switch is."""
+    out = []
+    for c in conditions:
+        lines, _, rest = c.partition(": ")
+        if not re.fullmatch(r"[A-Z]{1,2}(/[A-Z]{1,2})*", lines):
+            out.append(c)
+        elif rest:
+            out.append(rest)
+        elif hpe_line("hpe", version):
+            return []                                    # all of this switch's line
+        else:
+            out.append(f"{lines} releases")
+    return out
+
+
 def _only_on(conditions):
-    """' Only on SRX Series, vSRX Series.' for a CVE that is limited to some models or setups, else ''."""
-    names = list(dict.fromkeys(re.sub(r"^\w+:", "", x).replace("_", " ").strip() for c in conditions for x in c.split(", ")))
+    """' Only on SRX Series, vSRX Series.' for a CVE that is limited to some models or setups, else ''. At most three, each cut to LIMIT_MAX:
+    some CVEs name hundreds of models."""
+    names = list(dict.fromkeys(" ".join(re.sub(r"^\w+:", "", x).replace("_", " ").split()) for c in conditions for x in c.split(", ")))
+    shown = [x if len(x) <= LIMIT_MAX else x[:LIMIT_MAX - 1].rstrip() + "…" for x in names[:3]]
     more = f" and {len(names) - 3} more" if len(names) > 3 else ""
-    return f" Only on {', '.join(names[:3])}{more}." if names else ""
+    return f" Only on {', '.join(shown)}{more}." if names else ""
 
 
-def _here_entry(h, build=False):
-    """One advisory dict (see nvd()) from a CVE of the database."""
-    title, limits = h["title"].strip() or first_sentence(h["summary"]), _only_on(h["conditions"])
+def _here_entry(h, dev):
+    """One advisory dict (see nvd()) from a CVE of the database, for a prepared device."""
+    build, conditions = dev.get("vendor") == "windows", h["conditions"]
+    if dev.get("vendor") == "hpe":
+        conditions = _hpe_limits(conditions, db.software_of(dev)["version"])
+    title, limits = h["title"].strip() or first_sentence(h["summary"]), _only_on(conditions)
     return {"id": h["cve"], "title": (title.rstrip(".") + "." + limits if limits else title), "summary": "", "cves": [h["cve"]], "cvss": h["cvss"], "sir": "",
             "fixed": [f"build {x}" for x in h["fixed"]] if build else h["fixed"], "url": NVD_PAGE.format(cve=h["cve"])}
 
@@ -572,7 +596,7 @@ def _lookup_here(dev):
     note = DATABASE.format(date=cvedb.date()) + (f", {OUT_OF_DATE}" if cvedb.stale() else "")
     if dev.get("vendor") == "cisco" and cisco_os(dev)[1]:
         what += " (platform assumed from the version)"
-    return Answer(what, [_here_entry(h, dev.get("vendor") == "windows") for h in got.hits], got.state != "unconfirmed",
+    return Answer(what, [_here_entry(h, dev) for h in got.hits], got.state != "unconfirmed",
                   _unsettled(got, name) if got.readable else "", {h["cve"]: "" for h in got.hits if h["kev"]}, note, NOT_CONFIRMED if got.readable else NOT_COMPARED)
 
 
@@ -857,7 +881,7 @@ def _check_here(dev, cve):
                 "not listed": (OK, NOT_LISTED.format(cve=cve, product=name), page)}[known]
     hit = next((h for h in got.hits if h["cve"] == cve), None)
     if hit:
-        return _affected(what, _here_entry(hit, dev.get("vendor") == "windows"), {cve: ""} if hit["kev"] else {})
+        return _affected(what, _here_entry(hit, dev), {cve: ""} if hit["kev"] else {})
     if cve in got.unread or any(h["cve"] == cve for h in got.maybe):
         return NA, NOT_SETTLED.format(cve=cve, what=what), page
     return OK, OUTSIDE.format(what=what), page

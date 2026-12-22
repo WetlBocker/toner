@@ -1,9 +1,10 @@
 """The reference reader: what the database says about one product and version. The pre-publish checks use it, and Toner should give the
 same answers. Read only; needs nothing outside the standard library."""
+import re
 from collections import defaultdict
 from typing import NamedTuple
 
-from .versions import parse
+from .versions import line, parse
 
 FORMAT = 1
 
@@ -21,6 +22,9 @@ class Answer(NamedTuple):
     state: str              # 'affected', 'clean' or 'unconfirmed'
     hits: list
     uncheckable: list       # CVEs of this product that did not match, but whose version data neither source gives in full
+
+
+_LINES = re.compile(r"([A-Z]{1,2}(?:/[A-Z]{1,2})*)(?:: .*)?", re.S)      # HPE switches: a statement about some hardware lines only
 
 
 def check_format(db):
@@ -62,6 +66,8 @@ def lookup(db, product, version):
     rows = cur.execute(ROWS + "a.exact_id IN (SELECT id FROM versions WHERE scheme = :s AND sort_key IN (:k, :b))",
                        {"p": p["id"], "s": p["scheme"], "k": v.key, "b": v.base}).fetchall()
     rows += [r for r in cur.execute(ROWS + "a.exact_id IS NULL", {"p": p["id"]}) if _covers(r, v)]
+    mine = line(p["scheme"], version)
+    rows = [r for r in rows if not mine or not (m := _LINES.fullmatch(r["condition"] or "")) or mine in m[1].split("/")]
     yes, no = defaultdict(list), set()
     for r in rows:
         if r["status"] == "affected":
