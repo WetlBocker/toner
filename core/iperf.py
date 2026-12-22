@@ -1,18 +1,18 @@
 """iperf3 throughput tests. Toner runs the iperf3 program (it is not bundled) and reads what it prints."""
 import os
 import re
-import shutil
 import subprocess
 
-from core import nettools
+from core import nettools, owntools, platforms
 
 UNITS = {"": 1e-6, "K": 1e-3, "M": 1.0, "G": 1e3, "T": 1e6}          # to megabits per second
 
 
 def find_iperf3(configured=""):
+    """iperf3: the one chosen on its page, else Toner's own copy (core/owntools.py), else PATH, else the usual folders. None if none."""
     if configured and os.path.isfile(configured):
         return configured
-    path = shutil.which("iperf3")
+    path = owntools.find("iperf3") or platforms.which("iperf3")
     if path:
         return path
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -21,7 +21,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 
-from core import db
+from core import db, owntools, platforms
 
 TAG = "toner_id"
 CREATE_NO_WINDOW = 0x08000000
@@ -139,36 +139,19 @@ def _json_stream(text):
         out.extend(obj if isinstance(obj, list) else [obj])
 
 
-def saved_path():
-    """PATH as Windows has it saved now (system, then user), not the copy Toner was started with: a folder added to PATH while
-    Toner runs (bw.exe, op.exe) is found without restarting it."""
-    try:
-        import winreg
-    except ImportError:
-        return os.environ.get("PATH", "")
-    parts = []
-    for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
-                      (winreg.HKEY_CURRENT_USER, "Environment")):
-        try:
-            with winreg.OpenKey(root, key) as k:
-                parts.append(os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]))
-        except OSError:
-            pass
-    return os.pathsep.join(parts)
-
-
+saved_path = platforms.saved_path
 CLI_NAMES = {"bitwarden": "bw", "vaultwarden": "bw", "onepassword": "op"}
 CLI_LABELS = {"bitwarden": "Bitwarden CLI", "vaultwarden": "Bitwarden CLI", "onepassword": "1Password CLI"}
 
 
 def find_cli(kind, chosen=""):
-    """The bw.exe / op.exe Toner would run: the one chosen in Settings, else the first on PATH (as Windows has it saved now).
-    '' when there is none."""
+    """The bw.exe / op.exe Toner would run: the one chosen in Settings, else Toner's own copy (core/owntools.py), else the first on
+    PATH (as Windows has it saved now). '' when there is none."""
     chosen = (chosen or "").strip()
     if chosen:
         return chosen if os.path.isfile(chosen) else ""
     name = CLI_NAMES[kind]
-    return shutil.which(name) or shutil.which(name, path=saved_path()) or ""
+    return owntools.find(name) or shutil.which(name) or shutil.which(name, path=saved_path()) or ""
 
 
 class _Cli(Provider):

@@ -3,6 +3,8 @@ how it signs in to that manager, and which collection each organization's passwo
 
 Everything here acts through its own buttons (Test connection, Use this vault), not through Save changes, so its boxes are marked
 notSetting. Secret fields are never shown: they read 'saved in the vault - leave blank to keep it' when one is kept."""
+import os
+
 from PySide6.QtCore import QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
@@ -148,10 +150,9 @@ class _Fields(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.addWidget(box, 1)
         h.addWidget(browse)
-        if self.kind in ("bitwarden", "vaultwarden"):              # Linux: npm install -g @bitwarden/cli, from here
-            from ui import installdlg
-            self.install = installdlg.button("bw", self, done=self.show_where)
-            h.addWidget(self.install)
+        from ui import installdlg                                  # Windows: into Toner's own folder; Linux: npm install -g @bitwarden/cli
+        self.install = installdlg.button(extvault.CLI_NAMES[self.kind], self, done=self._installed)
+        h.addWidget(self.install)
         h.addWidget(get)
         self.boxes["cli"] = box
         self.form.addRow(label, row)
@@ -164,6 +165,8 @@ class _Fields(QWidget):
     def show_where(self, *_):
         if not hasattr(self, "where"):
             return
+        from core.platforms import WINDOWS
+        from ui import installdlg
         exe = extvault.CLI_NAMES[self.kind]
         file = platform_exe(exe)                                   # bw.exe on Windows, bw elsewhere
         box = self.boxes["cli"]
@@ -171,13 +174,21 @@ class _Fields(QWidget):
         # found on PATH: said inside the empty box; a chosen path shows itself; nothing found: the line below says how to get it
         box.setPlaceholderText(f"Using {exe}: {found}" if found and not box.text().strip() else
                                f"{file} (found automatically when it is on the PATH)")
+        label = extvault.CLI_LABELS[self.kind]
         self.where.setText("" if found else
-                           f"{file} was not found. Download the {extvault.CLI_LABELS[self.kind]}, then choose {file} with "
+                           f"{file} was not found. Choose Install... and Toner gets the {label} for you, or choose {file} with Browse..."
+                           if WINDOWS and installdlg.offered(exe) else
+                           f"{file} was not found. Download the {label}, then choose {file} with "
                            "Browse..., or put it in a folder on your PATH.")
         self.where.setVisible(not found)
         if getattr(self, "install", None) is not None:
-            from ui import installdlg
-            self.install.setVisible(not found and installdlg.offered("bw"))
+            installdlg.refresh(self.install, exe, found)
+
+    def _installed(self):
+        box = self.boxes["cli"]
+        if box.text().strip() and not os.path.isfile(box.text().strip()):
+            box.clear()                                            # a chosen file that is gone would keep hiding the new one
+        self.show_where()
 
     def _browse(self, box, exe):
         path, _ = QFileDialog.getOpenFileName(self, "Choose " + exe, "", f"{exe} ({exe});;Programs (*.exe)")

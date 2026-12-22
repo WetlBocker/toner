@@ -144,7 +144,7 @@ real = o.find_openssl()
 check("otherwise PATH and the usual folders are searched (Git for Windows has one)", real == "" or os.path.isfile(real), real)
 import shutil as _sh
 _which, _cand = _sh.which, o.CANDIDATES
-_sh.which = lambda n: None; o.CANDIDATES = ()
+_sh.which = lambda n, path=None: None; o.CANDIDATES = ()
 check("nothing found is an empty answer", o.find_openssl("") == "" and o.find_openssl(r"C:\nope\openssl.exe") == "")
 _sh.which, o.CANDIDATES = _which, _cand
 check("examples exist", len(o.PRESETS) >= 8 and all(a and b for a, b in o.PRESETS))

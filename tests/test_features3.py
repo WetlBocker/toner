@@ -276,8 +276,8 @@ check("the retransmits are reported", "2 retransmits" in r.message, r.message)
 fake_iperf(60.0); r = custom.run_network(srv, [saved])[0]; check("below WARN is a WARN", r.status == "WARN" and r.numeric == 60.0)
 fake_iperf(10.0); r = custom.run_network(srv, [saved])[0]; check("below FAIL is a FAIL", r.status == "FAIL")
 fake_iperf(0, fail=True); r = custom.run_network(srv, [saved])[0]; check("an unreachable server says why", r.status == "FAIL" and "Connection refused" in r.message and "unable to connect" in r.message, r)
-db.set_setting("iperf_path", os.path.join(SP, "nope.exe")); real = iperf.shutil.which; iperf.shutil.which = lambda n: None
-r = custom.run_network(srv, [saved])[0]; iperf.shutil.which = real
+db.set_setting("iperf_path", os.path.join(SP, "nope.exe")); real = iperf.platforms.shutil.which; iperf.platforms.shutil.which = lambda n, path=None: None
+r = custom.run_network(srv, [saved])[0]; iperf.platforms.shutil.which = real
 check("without iperf3 it is an ERROR with the way forward", r.status == "ERROR" and "iperf3 was not found" in r.message and "Tools" in r.message, r)
 db.set_setting("iperf_path", fake); fake_iperf(94.0)
 args_seen = []

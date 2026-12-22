@@ -15,7 +15,7 @@ from pathlib import Path
 
 import keyring
 
-from core import db, nettools
+from core import db, nettools, platforms
 from core.folders import FolderTree
 
 KINDS = [("ssh", "SSH", 22, "Encrypted command line to a switch, router, firewall or server."),
@@ -287,7 +287,7 @@ def find_freerdp():
     """FreeRDP's client: on PATH, or (Windows) where its installer puts it. None when it is not installed."""
     from core.platforms import WINDOWS
     names = WINDOWS_FREERDP if WINDOWS else FREERDP
-    found = next((p for p in (shutil.which(n) for n in names) if p), None)
+    found = next((p for p in (platforms.which(n) for n in names) if p), None)
     if found or not WINDOWS:
         return found
     for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
@@ -433,7 +433,7 @@ def find_vnc_viewer():
         return shutil.which("open")
     if not WINDOWS:
         return next((p for p in (shutil.which(n) for n in VNC_VIEWERS) if p), None)
-    found = shutil.which("vncviewer") or shutil.which("tvnviewer")
+    found = platforms.which("vncviewer") or platforms.which("tvnviewer")
     if found:
         return found
     for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):

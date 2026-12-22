@@ -47,9 +47,10 @@ def _offer_install(parent, title, text, tool):
 
 def start_vnc(parent, s):
     """Open a VNC session in the viewer (it asks for the password). True when it started."""
-    from core.platforms import LINUX
-    if LINUX and not sessions.find_vnc_viewer() and not _offer_install(
-            parent, "VNC", "No VNC viewer was found. Install TigerVNC (for example: sudo apt install tigervnc-viewer), then try again.", "vnc"):
+    from core.platforms import MAC, WINDOWS
+    text = ("No VNC viewer was found. Install TigerVNC, then try again." if WINDOWS else
+            "No VNC viewer was found. Install TigerVNC (for example: sudo apt install tigervnc-viewer), then try again.")
+    if not MAC and not sessions.find_vnc_viewer() and not _offer_install(parent, "VNC", text, "vnc"):
         return False
     try:
         sessions.launch_vnc(s)

@@ -147,7 +147,7 @@ launched = []
 real_popen, real_which, real_plat = sessions.subprocess.Popen, sessions.shutil.which, (_P.WINDOWS, _P.MAC, _P.LINUX)
 _P.WINDOWS, _P.MAC, _P.LINUX = True, False, False
 sessions.subprocess.Popen = lambda args, **kw: launched.append(args)
-sessions.shutil.which = lambda n: r"C:\Windows\System32\mstsc.exe"
+sessions.shutil.which = lambda n, path=None: r"C:\Windows\System32\mstsc.exe"
 timers, real_timer = [], sessions.threading.Timer
 class FakeTimer:
     def __init__(self, secs, fn, args=(), kwargs=None): self.daemon = False; timers.append((secs, fn, args, kwargs or {}, self))

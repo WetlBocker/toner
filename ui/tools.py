@@ -363,9 +363,8 @@ class ScanTab(QWidget):
         self.scan = None
         self.picker = DevicePicker()
         self.target = QLineEdit()
-        self.target.setPlaceholderText("host, 10.0.0.0/24, or 10.0.0.1-50 (ranges need nmap)")
+        self.target.setPlaceholderText("host, 10.0.0.0/24, or 10.0.0.1-50")
         self.profile = QComboBox()
-        self.profile.addItems(nettools.NMAP_PROFILES)
         self.ports = QLineEdit()
         self.ports.setPlaceholderText("e.g. 22,80,443 or 1-1024")
         self.go = QPushButton("Scan")
@@ -379,23 +378,17 @@ class ScanTab(QWidget):
         self.runner.finished.connect(lambda: self._busy(False))
         self.reset.clicked.connect(self.out.clear)
 
-        from core.platforms import WINDOWS
         from ui import installdlg
-        self.engine = QLabel(
-            f"Engine: nmap ({self.nmap})" if self.nmap else
-            "nmap is not installed, so the built-in TCP scanner is used (single host or up to a /24; "
-            "blank ports = 30 common ports). " + ("For full nmap scans run: winget install Insecure.Nmap" if WINDOWS else
-                                                  "For full nmap scans install nmap (for example: sudo apt install nmap)."))
+        self.engine = QLabel("")
         self.engine.setWordWrap(True)
         self.install_nmap = installdlg.button("nmap", self, done=self._nmap_installed)
-        self.install_nmap.setVisible(not self.nmap and installdlg.offered("nmap"))
         lay = QVBoxLayout(self)
         lay.addWidget(self.engine)
         lay.addWidget(self.install_nmap, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addLayout(_row("Device", self.picker, "Target", self.target))
         lay.addLayout(_row("Profile", self.profile, "Ports", self.ports, self.go, self.stop, self.reset))
         lay.addWidget(self.out, 1)
-        self.profile.setEnabled(bool(self.nmap))
+        self._show_engine()
         self.go.clicked.connect(self.start)
         self.stop.clicked.connect(self.halt)
         self.picker.currentIndexChanged.connect(
@@ -403,9 +396,20 @@ class ScanTab(QWidget):
 
     def _nmap_installed(self):
         self.nmap = nettools.find_nmap()
-        if self.nmap:
-            self.engine.setText(f"Engine: nmap ({self.nmap})")
-            self.install_nmap.hide()
+        self._show_engine()
+
+    def _show_engine(self):
+        """Which scanner is used, and its profiles."""
+        from core.platforms import WINDOWS
+        from ui import installdlg
+        self.engine.setText(
+            f"Engine: nmap ({self.nmap})" if self.nmap else
+            f"Engine: Toner's built-in TCP scanner (up to {nettools.MAX_HOSTS:,} addresses; ports typed below replace the profile's own). "
+            "nmap is optional: it is faster on large networks and recognises more services. " +
+            ("" if installdlg.offered("nmap") else "Get it from nmap.org." if WINDOWS else "Install it with your package manager (for example: sudo apt install nmap)."))
+        installdlg.refresh(self.install_nmap, "nmap", self.nmap)
+        self.profile.clear()
+        self.profile.addItems(nettools.NMAP_PROFILES if self.nmap else nettools.BUILTIN_PROFILES)
 
     def _busy(self, on):
         self.go.setEnabled(not on)
@@ -417,8 +421,8 @@ class ScanTab(QWidget):
             if self.nmap:
                 args = nettools.nmap_args(self.profile.currentText(), target, self.ports.text())
             else:
-                ports = nettools.parse_ports(self.ports.text()) if self.ports.text().strip() \
-                    else nettools.COMMON_PORTS
+                profile = self.profile.currentText()
+                ports, banners = nettools.builtin_ports(profile, self.ports.text()), nettools.BUILTIN_PROFILES[profile][1]
         except ValueError as e:
             self.out.line(f"Error: {e}")
             return
@@ -433,7 +437,7 @@ class ScanTab(QWidget):
         if self.nmap:
             self.runner.start(self.nmap, args)
         else:
-            self.scan = nettools.TcpScan(target, ports)
+            self.scan = nettools.TcpScan(target, ports, banners)
             self.scan.line.connect(self.out.line)
             self.scan.finished.connect(lambda: self._busy(False))
             self.scan.start()
