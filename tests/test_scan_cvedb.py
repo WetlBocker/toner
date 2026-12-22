@@ -96,13 +96,21 @@ check("a CVE for some models only says which", by["CVE-2025-0010"].message == "J
 check("...and the fix is still read back apart from the title", A.split_fixed(by["CVE-2025-0010"].message) == ("Junos: a thing. Only on SRX Series, vSRX Series.", "22.4R3-S4"))
 got, by = rows(dev("mikrotik", "7.12 (stable)"))
 check("RouterOS's '(stable)' is not part of the version; no score reads as unscored, WARN", line(by["CVE-2025-0020"]) == ("WARN", A.UNSCORED, "RouterOS: unscored Fixed in 7.13."), [(r.check, *line(r)) for r in got])
-got, by = rows(dev("hpe", "FL.10.13.1000"))
+got, by = rows(dev("fortinet", "weird")); got = [r for r in got if r.check == A.SOFTWARE]; asked.clear()
 check("a version the database can't compare is not clean", len(got) == 1 and got[0].status == "N/A" and got[0].message == A.NOT_COMPARED and asked == [], (asked, got))
 got, by = rows(dev("paloalto", "11.1.2-h3"))
 check("Palo Alto: the title comes from the database, not from a request for each CVE", by["CVE-2025-0011"].message == "PAN-OS: Something" and set(asked) == {"api.first.org"}, (asked, by))
 cvedb.now = lambda: datetime(2026, 12, 30, 12, tzinfo=timezone.utc); db.set_setting("cve_update", "daily"); got, _ = rows(fg)
 check("a database out of date says so on the version row", got[0].message.endswith("CVE database of 2026-12-22, which is out of date (Settings > Scanning)"), got[0].message)
 db.set_setting("cve_update", "manual"); cvedb.now = lambda: datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+
+print("== HPE switches: two kinds of software, answered by the database only")
+cx, oss, blank = dev("hpe", "FL.10.13.1000", "aruba_aoscx"), dev("hpe", "WC.16.11.0012", "aruba_osswitch"), dev("hpe", "ML.10.13.1000")
+check("AOS-CX and AOS-S are looked up as what they are, by the platform (blank is AOS-CX, as the checks take it), with the version as the switch writes it",
+      [A.in_database(d) for d in (cx, oss, blank)] == [("hpe:arubaos-cx", "FL.10.13.1000", "AOS-CX", "AOS-CX FL.10.13.1000"), ("hpe:arubaos-switch", "WC.16.11.0012", "AOS-S", "AOS-S WC.16.11.0012"),
+                                                 ("hpe:arubaos-cx", "ML.10.13.1000", "AOS-CX", "AOS-CX ML.10.13.1000")], [A.in_database(d) for d in (cx, oss, blank)])
+got, by = rows(cx)
+check("a database without them: N/A saying so, and NVD is not asked, as its search doesn't compare these versions", len(got) == 1 and line(got[0]) == ("N/A", "FL.10.13.1000", A.NOT_COVERED) and asked == [], (asked, got))
 
 print("== Cisco: the account is optional")
 xe = dev("cisco", "17.09.04", "cisco_xe"); got, by = rows(xe)
@@ -124,7 +132,8 @@ check("outside the affected versions", one(dev("fortinet", "v7.0.17"), "CVE-2024
 check("one that doesn't settle it: cannot tell", one(fg, "CVE-2025-0002") == ("N/A", "Cannot tell: what is published about CVE-2025-0002 does not settle it for FortiOS 7.0.10."))
 check("one that gives no version: cannot tell", one(fg, "CVE-2025-0003")[0] == "N/A")
 check("a device's version that can't be compared: cannot tell, never 'outside'", one(dev("fortinet", "weird"), "CVE-2024-55591")[0] == "N/A")
-check("...nor 'does not list': an HPE switch runs software the database has no name for", one(dev("hpe", "FL.10.13.1000"), "CVE-2025-0011") == ("N/A", A.NOT_COMPARED), one(db.find_device(f"hpe-{n}"), "CVE-2025-0011"))
+check("...nor 'does not list'", one(dev("fortinet", "weird"), "CVE-2025-0011") == ("N/A", A.NOT_COMPARED))
+check("an HPE switch the database doesn't cover: cannot tell, and NVD is not asked", one(oss, "CVE-2025-0011") == ("N/A", A.NOT_COVERED) and asked == [], (one(oss, "CVE-2025-0011"), asked))
 check("one that names other products only", one(fg, "CVE-2025-0011") == ("OK", "Not affected: CVE-2025-0011 does not list FortiOS.") and one(fg, "CVE-2025-0030")[0] == "OK")
 check("not analysed, withdrawn, unknown", [one(fg, c) for c in ("CVE-2025-0031", "CVE-2025-0032", "CVE-2099-1234")] == [("N/A", "Cannot tell: NVD has not analysed CVE-2025-0031 yet."),
       ("N/A", "CVE-2025-0032 was withdrawn. It is not a vulnerability."), ("N/A", "The CVE database has no record of CVE-2099-1234.")], [one(fg, c) for c in ("CVE-2025-0031", "CVE-2025-0032", "CVE-2099-1234")])
@@ -155,6 +164,7 @@ A._get = fake_get
 got, by = rows(dev("paloalto", "11.1.2"))
 check("a damaged copy: the online sources are asked, as before there was one", "services.nvd.nist.gov" in asked and got[0].message == A.COULD_NOT_CONFIRM, (asked, got))
 A.forget_cache(); got, by = rows(xe); check("no copy and no account: NVD, as before", "services.nvd.nist.gov" in asked, asked)
+got, by = rows(cx); check("an HPE switch still isn't asked about online", got[0].message == A.NOT_COVERED and asked == [], (asked, got))
 check("Check CVEs too", one(fg, "CVE-2024-55591") == ("N/A", "NVD has no record of CVE-2024-55591.") and "services.nvd.nist.gov" in asked, asked)
 
 print(f"\n{ok} passed, {bad} failed")

@@ -35,8 +35,11 @@ CISCO_OS = {"cisco_ios": "ios", "cisco_xe": "iosxe", "cisco_nxos": "nxos", "cisc
 CISCO_NVD = {"ios": "cisco:ios", "iosxe": "cisco:ios_xe", "nxos": "cisco:nx-os"}
 CISCO_NAMES = {"ios": "IOS", "iosxe": "IOS XE", "nxos": "NX-OS", "asa": "ASA"}
 NVD_CPE = {"fortinet": "fortinet:fortios", "juniper": "juniper:junos", "paloalto": "paloaltonetworks:pan-os",
-           "mikrotik": "mikrotik:routeros", "arista": "arista:eos", "hpe": "arubanetworks:arubaos"}
-OS_NAMES = {"fortinet": "FortiOS", "juniper": "Junos", "paloalto": "PAN-OS", "mikrotik": "RouterOS", "arista": "EOS", "hpe": "ArubaOS"}
+           "mikrotik": "mikrotik:routeros", "arista": "arista:eos"}
+OS_NAMES = {"fortinet": "FortiOS", "juniper": "Junos", "paloalto": "PAN-OS", "mikrotik": "RouterOS", "arista": "EOS"}
+# HPE's switches run two kinds of software, told apart by the device's platform: NVD's name and ours. Only the CVE database is asked about
+# them: NVD's own search doesn't compare these versions (it answers the same 35 CVEs for 10.13.1000 and for a 10.99 that doesn't exist).
+HPE_SOFTWARE = {"aruba_aoscx": ("hpe:arubaos-cx", "AOS-CX"), "aruba_osswitch": ("hpe:arubaos-switch", "AOS-S")}
 # (is a server, build number) -> NVD's name under microsoft:, each tried live
 WINDOWS_NVD = {**{(True, b): n for b, n in {"14393": "windows_server_2016", "17763": "windows_server_2019", "20348": "windows_server_2022",
                                             "25398": "windows_server_2022_23h2", "26100": "windows_server_2025"}.items()},
@@ -106,6 +109,7 @@ NONE_FOUND = "No known advisories for this version"
 COULD_NOT_CONFIRM = "NVD has no data for this version, so Toner could not confirm it is clean."
 NOT_CONFIRMED = "Nothing in the CVE database settles this version, so Toner could not confirm it is clean."
 NOT_COMPARED = "The CVE database can't compare this version, so Toner could not confirm it is clean."
+NOT_COVERED = "The CVE database on this computer doesn't cover this software, so Toner could not confirm it is clean."
 NO_PATCH = "The full Windows build is not known yet. Run the health checks; an older agent needs updating."
 FROM_NVD = "from NVD (Cisco PSIRT was not available)"
 NO_PSIRT = "(Cisco PSIRT was not available)"
@@ -514,6 +518,10 @@ def in_database(dev):
         product, v = windows_cpe(version)
         name = product.split(":")[1].replace("_", " ").title()
         return product, v, name, f"{name} {v}"
+    if vendor == "hpe":
+        product, name = HPE_SOFTWARE.get(dev.get("platform") or "", HPE_SOFTWARE["aruba_aoscx"])        # (blank: AOS-CX, as drivers/hpe.py takes it)
+        v = version.split()[0]
+        return product, v, name, f"{name} {v}"
     ver, upd = cpe_version(vendor, version)
     return NVD_CPE[vendor], version.split()[0], OS_NAMES[vendor], f"{OS_NAMES[vendor]} {ver}" + (f" {upd}" if upd != "*" else "")
 
@@ -589,6 +597,8 @@ def lookup(dev, creds=None):
             except LookupError_:
                 feed = []
             return here._replace(what=f"{here.what} {FROM_FEED}", found=feed, confirmed=True, exploited=None, note="") if feed else here
+        if dev.get("vendor") == "hpe":
+            return Answer(in_database(dev)[3], [], False, why=NOT_COVERED)
     return _lookup_online(dev, creds)
 
 
@@ -685,7 +695,7 @@ def _prepared(dev):
     vendor = dev.get("vendor") or ""
     if not enabled():
         return dev, version, source, OFF
-    if vendor != "cisco" and vendor != "windows" and vendor not in NVD_CPE:
+    if vendor not in ("cisco", "windows", "hpe") and vendor not in NVD_CPE:
         return dev, version, source, NO_SOURCE
     if not version:
         return dev, "", source, NO_VERSION
@@ -840,7 +850,7 @@ def _check_here(dev, cve):
     got = _asked_here(cvedb.lookup, product, version)
     if known is None or got is None:
         return None
-    if known in ("listed", "not listed") and not got.readable:        # an HPE switch: AOS-CX and AOS-S have no name of their own in the database, so 'not listed' would prove nothing
+    if known in ("listed", "not listed") and not got.readable:
         return NA, NOT_COMPARED, page
     if known != "listed":
         return {"": (NA, NOT_KNOWN.format(cve=cve), page), "rejected": (NA, WITHDRAWN.format(cve=cve), page), "not analysed": (NA, NOT_ANALYSED.format(cve=cve), page),
@@ -871,6 +881,8 @@ def check_cve(dev, version, cve, record, exploited):
         here = _check_here(dev, cve)
         if here:
             return here if here[0] != NA or vendor != "fortinet" else _check_feed(dev, version, cve, exploited) or here
+        if vendor == "hpe":
+            return NA, NOT_COVERED, page
     if vendor == "cisco":
         os_, _guessed = cisco_os(dev)
         v = cisco_version(version)

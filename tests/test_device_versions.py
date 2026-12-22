@@ -152,6 +152,8 @@ check("Arista EOS: from show version's JSON (sent once, the memory check shares 
 CX = "Hostname                   : core-cx\nSystem Description         : FL.10.08.1021\nVendor                     : Aruba\nArubaOS-CX Version         : FL.10.08.1021\nUp Time                    : 6 days, 23 hours, 35 minutes\n"
 drv, rows, conn = run("hpe", {"show system": CX}, platform="aruba_aoscx")
 check("HPE Aruba AOS-CX: 'ArubaOS-CX Version' on show system (the uptime's screen)", drv.facts.get("software", {}).get("version") == "FL.10.08.1021" and conn.sent.count("show system") == 1 and rows["uptime"].status == "OK", (drv.facts, conn.sent))
+drv, rows, conn = run("hpe", {"show system": CX.replace("ArubaOS-CX Version  ", "AOS-CX Version      ").replace("FL.10.08.1021", "FL.10.13.1000")}, platform="aruba_aoscx")
+check("...which newer releases call 'AOS-CX Version'", drv.facts.get("software", {}).get("version") == "FL.10.13.1000", drv.facts)
 AOSS = " Status and Counters - General System Information\n\n  System Name        : HP-2930F\n  Software revision  : WC.16.10.0012\n  ROM Version        : WC.16.01.0006\n  Up Time            : 112 days\n  CPU Util (%)       : 2\n  Memory   - Total   : 196,608,000\n             Free    : 100,000,000\n"
 drv, rows, conn = run("hpe", {"show system information": AOSS}, platform="aruba_osswitch")
 check("HPE Aruba AOS-S: 'Software revision' on show system information, sent once", drv.facts.get("software", {}).get("version") == "WC.16.10.0012" and conn.sent.count("show system information") == 1 and rows["cpu"].status == "OK", (drv.facts, conn.sent))
