@@ -550,6 +550,9 @@ class Main(QMainWindow):
                 h.add(RefreshButton(lambda p=page: (p.refresh(), self.update_headers())))
             page.layout().insertWidget(0, h)
             self.headers[attr] = h
+        for pages in (self.tools.tabs, self.automation.pages, self.settings.stack):      # their page is part of the title: "Tools > Subnet Calculator"
+            pages.currentChanged.connect(lambda _i: self.set_titles())
+        self.tabs.names_shown.connect(lambda _on: self.set_titles())
         self.update_headers()
 
     def update_headers(self, if_changed=False):
@@ -682,14 +685,17 @@ class Main(QMainWindow):
             self._redraw_lists()                           # in Global, a removed or archived organization's rows must go
 
     def set_titles(self):
-        """Each section's title starts with the organization: 'Global - Overview', 'Acme - Inventory'."""
+        """Each section's title says where you are ('Inventory', 'Tools > Subnet Calculator'). The organization is in the sidebar's switcher;
+        while the sidebar is folded to icons it is named over the title instead, as the switcher can't be read then."""
         from core import orgs
-        org = orgs.name(db.home())
+        self.tabs.show_org(db.home())
+        named = self.tabs.org.isHidden() or self.tabs.names_organization()       # (hidden: there is only Global)
         for attr, title in self.HEADERS:
-            self.headers[attr].title.setText(f"{org} - {title}")
-        self.dashboard.title.setText(f"{org} - Overview")
-        self.results.header.title.setText(f"{org} - Results")
-        self.scanning.header.title.setText(f"{org} - Scanning")
+            section = getattr(self, attr)
+            page = section.page_name() if hasattr(section, "page_name") else ""
+            self.headers[attr].title.setText(f"{title} > {page}" if page else title)
+        for h in (*self.headers.values(), self.dashboard.header, self.results.header, self.scanning.header):
+            h.set_org("" if named else orgs.name(db.home()))
 
     def set_org(self, org):
         """The switcher: every section shows that organization (Global: all of them). Unsaved settings belong to the one being left."""

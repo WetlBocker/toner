@@ -134,7 +134,7 @@ print("== the Scanning page")
 from ui import cvecheck
 from ui.scanning import ScanningTab
 tab = ScanningTab()
-check("Check CVEs sits right after Scan, with its tooltip", tab.bar.indexOf(tab.cve_btn) == tab.bar.indexOf(tab.run_btn) + 1 and tab.cve_btn.text() == "Check CVEs"
+check("Check CVEs sits right after Scan, with its tooltip", tab.bar.lay.indexOf(tab.cve_btn) == tab.bar.lay.indexOf(tab.run_btn) + 1 and tab.cve_btn.text() == "Check CVEs"
       and tab.cve_btn.toolTip() == "Checks whether the devices shown are affected by the CVEs you enter")
 tab.check_cves()
 dlg = tab.cve_dialog

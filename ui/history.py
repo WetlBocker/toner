@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import pyqtgraph as pg
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFrame, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                QSplitter, QTabWidget, QTableWidget, QTreeView, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 from core import backup, db, display, heatgrid, reports, scope, trends
 from core.chartkinds import across_kind, over_time_kind, shown_name, stored_names
@@ -19,6 +19,7 @@ from drivers.base import SEVERITY, Result, is_problem
 from ui import theme
 from ui.detaillist import DetailList
 from ui.toast import toast
+from ui.kit import CommandBar
 from ui.widgets import EmptyHint, FlowLayout, GroupPicker, StatusDelegate, flow, remember_sizes
 from ui.finder import FilterButton, SearchBox, device_sections, listed_devices, shown_devices, wants_archived
 from ui import chartspec
@@ -771,7 +772,6 @@ class HistoryTab(QWidget):
         self.capped.setWordWrap(True)
         self.capped.hide()
         lowl.addWidget(self.capped)
-        lowl.addLayout(flow(self.expand_btn, self.collapse_btn))
         lowl.addWidget(self.detail, 1)
         self.empty = EmptyHint(self.detail, "No runs yet", "Press Run checks (Results tab) to start the history", wrap=True)
         lowl.addLayout(bar)
@@ -832,13 +832,9 @@ class HistoryTab(QWidget):
         split.addWidget(right)
         split.setSizes([450, 450])
         remember_sizes(split, "history")
-        top = QHBoxLayout()
-        top.addWidget(self.range)
-        top.addStretch(1)
-        top.addWidget(self.find, 1)                 # on the right, as on Inventory
-        top.addWidget(self.funnel)
+        self.bar = CommandBar().add(self.range, self.expand_btn, self.collapse_btn).add_right(self.find, self.funnel)
         lay = QVBoxLayout(self)
-        lay.addLayout(top)
+        lay.addWidget(self.bar)
         lay.addWidget(split, 1)                 # the page takes all the height: without the stretch the header drifts down the window
         self.refresh()
 

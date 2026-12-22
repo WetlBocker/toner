@@ -502,8 +502,8 @@ class RefreshButton(QPushButton):
 
 
 class SectionHeader(QWidget):
-    """The top line of a section: its name, one line of context ("8 devices, 2 failing") and, on the right, its main actions.
-    Every section has one, so where to look and where to click is the same everywhere."""
+    """The top line of a section: its name, one line of context ("8 devices, 2 failing") and, on the right, Refresh and what counts the
+    rows. What acts on the page is in the command bar under it (ui.kit.CommandBar). Every section has one, so where to look is the same."""
 
     def __init__(self, title, context=""):
         super().__init__()
@@ -515,13 +515,22 @@ class SectionHeader(QWidget):
         self.context.setMinimumWidth(80)
         self.outer = QVBoxLayout(self)
         self.outer.setContentsMargins(0, 0, 0, 4)
-        self.outer.setSpacing(2)
+        self.outer.setSpacing(0)
+        self.org = QLabel()                                # the organization, over the title while the sidebar is too narrow to name it
+        self.org.setProperty("caption", True)
+        self.org.hide()
+        self.outer.addWidget(self.org)
         self.lay = QHBoxLayout()                           # the line: the title, the context, the actions
         self.lay.setSpacing(10)
         self.outer.addLayout(self.lay)
         self.lay.addWidget(self.title)
         self.lay.addWidget(self.context, 1)
         self._under = False
+
+    def set_org(self, name):
+        """Name the organization over the title, or "" for none."""
+        self.org.setText(name)
+        self.org.setVisible(bool(name))
 
     def set_context(self, text):
         self.context.setText(text)

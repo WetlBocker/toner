@@ -1044,6 +1044,10 @@ class ToolsTab(QWidget):
                       self.wol: "wol", self.subnet: "subnet"}
         self.apply_permissions()
 
+    def page_name(self):
+        """The tool in view, for the section's title."""
+        return self.tabs.page_name()
+
     def tool_allowed(self, widget):
         return perms.allowed("tool:" + self._keys[widget])
 

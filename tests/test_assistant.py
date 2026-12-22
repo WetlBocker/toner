@@ -325,7 +325,7 @@ names = [w.tabs.tabText(i) for i in range(w.tabs.count())]
 check("the top tab is Automation/AI, between Sessions and Settings", "Automation/AI" in names and names.index("Automation/AI") == names.index("Sessions") + 1 and "Automation" not in names)
 w.go("Automation"); settle()
 check("go('Automation') still opens it, and its list has the AI section with Assistant", w.tabs.currentWidget() is w.automation and [w.automation.pages.tabText(i) for i in range(w.automation.pages.count())] == ["Playbooks", "Run history", "Assistant"]
-      and w.headers["automation"].title.text().endswith("Automation/AI"))
+      and w.headers["automation"].title.text().startswith("Automation/AI"))
 check("before the check: no strip part, no button, the panel closed", not w.strip.ai.isVisible() and not w.ai_button.isVisible() and not w.assistant.isVisible())
 AI.set_state(True, "Connected: Claude Opus 5.5.", "Claude Opus 5.5"); settle()
 check("connected: the strip says so and the round button appears at the right edge, centred", w.strip.ai.isVisible() and w.strip.ai.text() == "Assistant: connected" and w.ai_button.isVisible()

@@ -461,6 +461,10 @@ class AutomationTab(QWidget):
         self.playbooks.settings_requested.connect(self.settings_requested.emit)
         self.playbooks.finished.connect(self.history.refresh)
 
+    def page_name(self):
+        """The page in view, for the section's title."""
+        return self.pages.page_name()
+
     def apply_permissions(self):
         """Ansible's pages follow tool:automation, the Assistant's page follows ai (safe to call again)."""
         for w in (self.playbooks, self.history):

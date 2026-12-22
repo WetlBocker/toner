@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 from core import audit, db, nettools, profiles, serialconn, sessionlog, sessions, vendors
 from core.telnet import TelnetSession
 from ui.terminal import TerminalView
-from ui.widgets import flow, remember_sizes
+from ui.kit import CommandBar
+from ui.widgets import remember_sizes
 
 KIND_TEXT = {k: label for k, label, _, _ in sessions.KINDS}
 ROLE = Qt.ItemDataRole.UserRole
@@ -825,16 +826,9 @@ class SessionsTab(QWidget):
         self.multi_banner.setWordWrap(True)
         self.multi_banner.setVisible(False)
         self.multi_banner.setStyleSheet("QLabel { background: #b8860b; color: #ffffff; padding: 4px 8px; border-radius: 4px; }")
-        bar = QHBoxLayout()
-        bar.setContentsMargins(0, 0, 0, 0)
-        bar.addWidget(self.list_btn)
-        bar.addStretch(1)
-        bar.addWidget(self.split_btn)
-        bar.addWidget(self.multi_btn)
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.addLayout(bar)
         rl.addWidget(self.multi_banner)
         rl.addWidget(self.stack, 1)
 
@@ -850,7 +844,8 @@ class SessionsTab(QWidget):
         self.more_menu = QMenu(self.more_btn)
         self.more_menu.aboutToShow.connect(self._fill_more)
         self.more_btn.setMenu(self.more_menu)
-        ll.addLayout(flow(self.new_btn, self.connect_btn, self.edit_btn, self.more_btn))      # Delete: the More menu, the Delete key or a right-click
+        # Delete: the More menu, the Delete key or a right-click
+        self.bar = CommandBar().add(self.new_btn, self.connect_btn, self.edit_btn, self.more_btn, main=True).add_right(self.list_btn, self.split_btn, self.multi_btn)
         ll.addWidget(self.note)
         split = QSplitter()
         split.addWidget(left)
@@ -861,6 +856,7 @@ class SessionsTab(QWidget):
         split.setChildrenCollapsible(False)
         left.setMinimumWidth(240)
         lay = QVBoxLayout(self)
+        lay.addWidget(self.bar)
         lay.addWidget(split, 1)
         self.list_btn.clicked.connect(lambda: self.show_list(not self.left.isVisibleTo(self)))
         self.split_btn.toggled.connect(self._split_toggled)
@@ -1692,6 +1688,8 @@ class SessionsTab(QWidget):
     # ---- the session list
     def show_list(self, on, remember=True):
         self.left.setVisible(on)
+        for b in (self.connect_btn, self.edit_btn, self.more_btn):          # these act on what is selected in the list
+            b.setVisible(on)
         self.list_btn.setToolTip("Hide the session list" if on else "Show the session list")
         from ui import icons, theme
         t = theme.current()

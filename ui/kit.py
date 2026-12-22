@@ -100,6 +100,9 @@ class CommandBar(QWidget):
             self.lay.addWidget(w)
         return self
 
+    def insert_after(self, there, widget):
+        self.lay.insertWidget(self.lay.indexOf(there) + 1, widget)
+
     def add_right(self, *widgets):
         for w in widgets:
             self.lay.addWidget(w)

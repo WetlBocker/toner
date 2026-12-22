@@ -78,7 +78,7 @@ def every_section(tag, org):
     got, want = shown(), expect(org)
     for section in want:
         check(f"{tag}: {section} shows {orgs.name(org)}'s rows", got[section] == want[section], (sorted(got[section]), sorted(want[section])))
-    check(f"{tag}: the headers name {orgs.name(org)}", w.headers["inventory"].title.text() == f"{orgs.name(org)} - Inventory"
+    check(f"{tag}: the switcher names {orgs.name(org)} and the headers count its devices", w.tabs.org.currentText() == orgs.name(org)
           and w.headers["inventory"].context.text().startswith(f"{len(want['inventory'])} device"), w.headers["inventory"].context.text())
 
 

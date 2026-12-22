@@ -382,7 +382,7 @@ check("switching re-applies no look", not applied, applied)
 check("the Overview refreshes once", counted["availability"] == 1, counted)
 check("the organization's own settings take effect (its check schedule)", w.results.schedule_note.text().startswith("Next scheduled run"),
       w.results.schedule_note.text())
-check("the sections show the organization", w.headers["inventory"].title.text().startswith("Acme"))
+check("the sections show the organization", w.tabs.org.currentText().startswith("Acme"))
 w.update_headers()
 check("showing a section refills the header line only when a data file changed since", w.update_headers(if_changed=True) is False)
 with db.connect() as c: c.execute("INSERT INTO audit(at, actor, action, detail) VALUES('x', 'test', 'stamp', '')")
