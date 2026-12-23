@@ -6,6 +6,8 @@ import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if _sys.platform == "win32":                            # off-screen text widths are wrong without the fonts
+    _os.environ.setdefault("QT_QPA_FONTDIR", _os.path.join(_os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 import os, time
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "kit%d.db" % int(time.time())); os.environ["APPDATA"] = os.path.join(SP, "roamingkit%d" % int(time.time()))
 from core import db
