@@ -161,6 +161,7 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QAbst
 }
 QLineEdit QToolButton { background: transparent; border: 0; padding: 0; margin: 0; min-height: 0; }     /* the clear "X": sized to its icon, so it centres */
 QPlainTextEdit, QTextEdit { padding: %(pad_text)s; }
+QLineEdit[asText="true"], QLineEdit[asText="true"]:hover, QLineEdit[asText="true"]:focus { background: transparent; border: 0; padding: 0; min-height: 0; }
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover { background: %(hover)s; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { background: %(input)s; border: 2px solid %(ring)s; padding: %(pad_input_ring)s; }
 QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid %(ring)s; padding: %(pad_text_ring)s; }
@@ -175,6 +176,8 @@ QComboBox QAbstractItemView {
 }
 QSpinBox, QDoubleSpinBox { padding-right: 24px; min-width: 70px; max-width: 170px; }
 QSpinBox:focus, QDoubleSpinBox:focus { padding-right: 23px; }
+QSpinBox[incell="true"], QDoubleSpinBox[incell="true"] { padding-left: 6px; padding-right: 3px; }
+QSpinBox[incell="true"]:focus, QDoubleSpinBox[incell="true"]:focus { padding-left: 5px; padding-right: 2px; }
 QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 22px; border: 0; background: transparent; margin-top: 2px; }
 QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 22px; border: 0; background: transparent; margin-bottom: 2px; }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(%(chev_up)s); width: 10px; height: 10px; }

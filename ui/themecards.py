@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QWidget
 from ui import theme, themes, winlook
 from ui.widgets import FlowLayout
 
-CARD_W, CARD_H = 168, 124
+CARD_W, CARD_H = 152, 124
 PICTURE = QRect(8, 8, CARD_W - 16, 80)
 
 
@@ -29,6 +29,11 @@ class ThemeCard(QAbstractButton):
     def sizeHint(self):
         return QSize(CARD_W, CARD_H)
 
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            return e.ignore()                                # the row of cards moves the choice (ThemeGrid)
+        super().keyPressEvent(e)
+
     def _picture(self, p, t):
         """The mini window, in one theme's colours."""
         x, y = PICTURE.left(), PICTURE.top()
@@ -44,9 +49,9 @@ class ThemeCard(QAbstractButton):
             bar(11, top, 16, 4, t["muted"])
         p.fillRect(QRect(x + 38, y, 1, PICTURE.height()), QColor(t["border"]))
         bar(46, 9, 40, 6, t["text"])
-        bar(118, 7, 26, 10, t["accent"])
+        bar(102, 7, 26, 10, t["accent"])
         p.setPen(QPen(QColor(t["border"]), 1))
-        bar(46.5, 24.5, 97, 48, t["surface"], 4)
+        bar(46.5, 24.5, 81, 48, t["surface"], 4)
         p.setPen(Qt.PenStyle.NoPen)
         for top, status in ((32, "ok"), (45, "warn"), (58, "fail")):
             bar(53, top, 6, 6, t[status], 3)
@@ -109,6 +114,17 @@ class ThemeGrid(QWidget):
         self.restyle()
         if emit:
             self.picked.emit(card.name)
+
+    def keyPressEvent(self, e):
+        """An arrow key moves the choice to the card before or after, however the cards are laid out (they wrap in a narrow window)."""
+        step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Up: -1, Qt.Key.Key_Right: 1, Qt.Key.Key_Down: 1}.get(e.key())
+        if step is None:
+            return super().keyPressEvent(e)
+        cards = list(self.cards.values())
+        at = next((i for i, c in enumerate(cards) if c.hasFocus()), 0) + step
+        if 0 <= at < len(cards):
+            cards[at].setFocus(Qt.FocusReason.TabFocusReason)
+            cards[at].click()
 
     def current(self):
         b = self.group.checkedButton()

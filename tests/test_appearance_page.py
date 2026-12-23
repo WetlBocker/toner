@@ -85,6 +85,11 @@ check("Save keeps the theme and the knobs", db.get_setting("theme") == "Dark" an
 w.settings.reload(); settle()
 check("...and the page shows them after a reload", page.grid.current() == "Dark" and page.contrast.currentText() == "More" and page.motion.currentText() == "Lively")
 check("the three cards sit side by side", len({c.y() for c in page.grid.cards.values()}) == 1, page.grid.width())
+page.grid.setParent(None); page.grid.resize(200, 500); page.grid.show(); app.processEvents()
+page.grid.cards["System"].setFocus(); page.grid.cards["System"].click()
+for want in ("Light", "Dark", "Dark"):
+    QTest.keyClick(page.grid.cards[page.grid.current()], Qt.Key.Key_Right)
+    check(f"in a narrow window, where the cards wrap, the right arrow still goes on ({want})", page.grid.current() == want, page.grid.current())
 
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)

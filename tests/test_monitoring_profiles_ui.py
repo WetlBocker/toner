@@ -61,7 +61,7 @@ check("the list of checks starts from the global one for that vendor", ticked(d.
 check("and can be ticked straight away", all(d.checks.listing.item(i).flags() & Qt.ItemFlag.ItemIsUserCheckable for i in range(d.checks.listing.count())))
 check("what belongs to one device is not shown (its own-list box, its interfaces, the reset button)",
       not d.checks.own.isVisibleTo(d) and not d.checks.if_box.isVisibleTo(d) and not any(b.isVisibleTo(d) and "global settings" in b.text() for b in d.checks.findChildren(QPushButton)))
-check("the limits table is the one on a device", [d.checks.limits.horizontalHeaderItem(c).text() for c in range(4)] == ["Own limits", "Check", "WARN", "FAIL"])
+check("the limits table is the one on a device", [d.checks.limits.horizontalHeaderItem(c).text() for c in range(4)] == ["Own", "Check", "WARN", "FAIL"])
 check("it can apply to every device, a location, a tag or single devices of its vendor", list(d.scope.boxes) == ["All devices", "Location: HQ", "Tag: access", "Tag: core", "Device: access-sw", "Device: core-rtr"], list(d.scope.boxes))
 check("nothing is chosen to begin with", d.scope.selected() == [] and d.scope.text() == "Choose groups")
 d.scope.set_selected(["Tag: access"])
