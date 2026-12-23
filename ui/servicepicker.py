@@ -2,6 +2,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
+from ui.theme import SPACE
 
 NAME = Qt.ItemDataRole.UserRole
 
@@ -50,9 +51,11 @@ class ServicePicker(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         top = QHBoxLayout()
+        top.setSpacing(SPACE["row"])
         top.addWidget(self.search, 1)
         top.addWidget(self.running)
         top.addWidget(self.auto)
+        top.addStretch(1)
         lay = QVBoxLayout(self)
         intro = QLabel(hint + (f"  {source}" if source else ""))
         intro.setWordWrap(True)

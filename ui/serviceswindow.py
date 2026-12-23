@@ -84,9 +84,10 @@ class ServicesDialog(QDialog):
         self.table.horizontalHeader().setSortIndicator(0, Qt.SortOrder.AscendingOrder)       # A to Z until another column is chosen
         self.table.setSortingEnabled(True)
         top = QHBoxLayout()
-        top.addWidget(self.search, 1)
+        top.addWidget(self.search, 2)
         top.addWidget(self.filter)
         top.addWidget(self.refresh_btn)
+        top.addStretch(1)
         bar = QHBoxLayout()
         bar.addWidget(self.start_btn)
         bar.addWidget(self.stop_btn)

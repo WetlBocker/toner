@@ -120,6 +120,7 @@ class KeysDialog(QDialog):
     def __init__(self, parent=None, must_add=False):
         super().__init__(parent)
         self.setWindowTitle(TITLE)
+        self.setProperty("ownFrame", True)          # (ui.dialogframe: its card is its frame)
         self.setMinimumSize(520, 440)
         self.must_add, self.kind = must_add, "directory" if session.kind() == "directory" else "local"
         self._turn, self._jobs, self._secret, self._made, self._index, self._key_pins = 0, set(), None, None, None, 0

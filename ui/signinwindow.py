@@ -245,6 +245,7 @@ class SignInWindow(QDialog):
     def __init__(self, parent=None, approver_for=None):
         super().__init__(parent)
         self.setWindowTitle("Toner")
+        self.setProperty("ownFrame", True)          # (ui.dialogframe: its card is its frame)
         self.setMinimumSize(460, 440)
         self.pages = QStackedWidget()
         self.approver_for, self.approver = approver_for, None
@@ -393,6 +394,7 @@ class SignInWindow(QDialog):
         if text:
             lay.addWidget(words(text))
         self.pages.addWidget(frame)
+        self.pages.setFixedWidth(frame.minimumWidth())   # (wider than its card, the card stood left of the middle)
         frame.installEventFilter(self)                   # an error shown later makes its page taller (eventFilter)
         return frame, lay
 

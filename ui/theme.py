@@ -190,8 +190,8 @@ QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid %(ring)s; padding: %(p
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: %(muted)s; background: %(bg)s; border-color: %(border)s; }
 QComboBox { padding-right: 26px; }
 QComboBox:focus { padding-right: 25px; }
-QComboBox::drop-down { border: 0; width: 26px; subcontrol-origin: padding; subcontrol-position: center right; }
-QComboBox::down-arrow { image: url(%(chev_down)s); width: 12px; height: 12px; }
+QComboBox::drop-down, QDateTimeEdit::drop-down { border: 0; width: 26px; subcontrol-origin: padding; subcontrol-position: center right; }
+QComboBox::down-arrow, QDateTimeEdit::down-arrow { image: url(%(chev_down)s); width: 12px; height: 12px; }
 QComboBox QAbstractItemView {
     background: %(surface)s; border: 1px solid %(border)s; border-radius: %(r_menu)spx; padding: 4px;
     selection-background-color: %(accent_soft)s; selection-color: %(text)s; outline: 0;

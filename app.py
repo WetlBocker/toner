@@ -1291,6 +1291,8 @@ def main():
     app.installEventFilter(app._keys)
     from ui import tablefit
     tablefit.install_everywhere(app)               # every table and tree: columns fit their text and can always be dragged
+    from ui import dialogframe
+    dialogframe.install_everywhere(app)            # every dialog and message box: the same margins, spacing and marks
     from ui import ipmenu
     ipmenu.install(app)                            # right-click on a selected IP address anywhere: Ping and WHOIS Lookup
     from core import passvault

@@ -1,12 +1,14 @@
 """Ctrl+K: type to jump to a section, tool, device, setting, check or action."""
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
+from ui.theme import SPACE
 
 
 class CommandPalette(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)      # a popup: a click anywhere else, or Esc, closes it
+        self.setProperty("ownFrame", True)      # (ui.dialogframe: a small panel, not a window)
         self.setMinimumWidth(560)
         self.entries = []                       # (label, hint, callable)
         self.box = QLineEdit()
@@ -15,6 +17,8 @@ class CommandPalette(QDialog):
         self.list.setMinimumHeight(320)
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(SPACE["row"], SPACE["row"], SPACE["row"], SPACE["row"])
+        lay.setSpacing(SPACE["control"])
         lay.addWidget(self.box)
         lay.addWidget(self.list)
         self.box.textChanged.connect(self.filter)
