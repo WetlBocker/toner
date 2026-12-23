@@ -65,6 +65,8 @@ class SearchDialog(QDialog):
         go.setProperty("primary", True)
         go.clicked.connect(self.run)
         self.box.returnPressed.connect(self.run)
+        for b in (self.regex, self.all_versions, go):                 # (Enter in the box searches; without this it pressed Regex too)
+            b.setAutoDefault(False)
         self.table = QTableWidget(0, 4)
         self.table.setAccessibleName("Configuration backups")
         self.table.setHorizontalHeaderLabels(["Device", "Backup taken", "Line", "Text"])

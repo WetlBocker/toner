@@ -32,6 +32,7 @@ class _CardDialog(QDialog):
     def __init__(self, title, text="", parent=None, width=380):
         super().__init__(parent)
         self.setWindowTitle("Toner")
+        self.setProperty("ownFrame", True)          # (ui.dialogframe: its card is its frame)
         self.setMinimumSize(width + 120, 420)
         self.card, self.lay = card(width)
         self.lay.addWidget(brand())
