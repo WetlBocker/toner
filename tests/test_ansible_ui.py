@@ -181,7 +181,7 @@ class BadFB(Fake):
     def run(self, spec, files_text, on_line, cancel=None):
         on_line("ERROR! Syntax Error while loading YAML."); return 4
 AN.backend = lambda: BadFB(); ed.check_with_ansible()
-check("a failure is shown, with Ansible's words", wait(lambda: not ed.checking() and ed.output.toPlainText() != "Checking...") and "Syntax Error" in ed.output.toPlainText() and "found a problem" in ed.verdict.text())
+check("a failure is shown, with Ansible's words", wait(lambda: not ed.checking() and "found a problem" in ed.verdict.text()) and "Syntax Error" in ed.output.toPlainText())
 def nobackend(): raise AN.BackendError("WSL is not installed on this PC.")
 AN.backend = nobackend; ed.check_with_ansible()
 check("with no way to run Ansible it says so", wait(lambda: not ed.checking() and ed.output.toPlainText() != "Checking...") and "WSL is not installed" in ed.output.toPlainText())
