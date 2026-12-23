@@ -55,5 +55,13 @@ for ext in ("csv", "json", "yaml"):
     back = {importer.normalize(r)[0]["name"]: importer.normalize(r)[0] for r in importer.load_rows(path)}
     check(f"{ext}: it reads back to the same settings", back["dc01"]["winopts"] == w["winopts"] and back["edge"]["proxy"] == s["proxy"] and back["plain"]["proxy"] == "" and back["plain"]["winopts"] == "")
 
+# YAML's rule for "<<: [*a, *b]" is that the first block wins; PyYAML 6.0.4 let the last one win, without an error
+path = os.path.join(SP, "merged.yaml")
+with open(path, "w", encoding="utf-8") as f:
+    f.write("site: &site {username: site-admin, port: 2222}\nbase: &base {username: admin, port: 22, vendor: cisco_ios}\n"
+            "devices:\n  - <<: [*site, *base]\n    name: sw1\n    host: 192.0.2.10\n")
+row = importer.load_rows(path)[0]
+check("yaml: a device that merges two shared blocks takes the first one's values", (row["username"], row["port"], row["vendor"]) == ("site-admin", 2222, "cisco_ios"), row)
+
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)
