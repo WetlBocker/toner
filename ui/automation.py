@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from core import ansible as AN, audit, db, perms
 from ui import status as st
 from ui.nav import PageStack
+from ui.kit import CommandBar, heading
+from ui.theme import SPACE
 from ui.widgets import EmptyHint, filling, flow, gate_push, remember_sizes
 from ui.finder import FilterButton, SearchBox, device_sections, shown_devices
 from ui.assistant import AssistantOverviewPage
@@ -114,14 +116,19 @@ class PlaybooksPage(QWidget):
             hdr.setSectionResizeMode(c, hdr.ResizeMode.ResizeToContents)
         self.recap_hint = EmptyHint(self.recap, "No recap yet", "Ansible's summary per device appears when a run finishes", wrap=True)
         self.copy_btn, self.save_btn = QPushButton("Copy"), QPushButton("Save output...")
-        left = QVBoxLayout()
-        left.addWidget(QLabel("Playbook"))
+        lay = QHBoxLayout(self)
+        lay.setSpacing(SPACE["gap"])
+        left, right = QVBoxLayout(), QVBoxLayout()
+        lay.addLayout(left)
+        lay.addLayout(right, 1)
+        left.addWidget(heading("Playbook"))
         left.addWidget(self.listing, 1)
         pb = QHBoxLayout()
         pb.addWidget(self.edit_btn)
         pb.addWidget(self.settings_btn)
         left.addLayout(pb)
-        left.addWidget(QLabel("Run on"))
+        left.addSpacing(SPACE["control"])
+        left.addWidget(heading("Run on"))
         finder = QHBoxLayout()                           # where the "All devices" drop-down was
         finder.addWidget(self.find, 1)
         finder.addWidget(self.funnel)
@@ -131,30 +138,25 @@ class PlaybooksPage(QWidget):
         lb.addWidget(self.all_btn)
         lb.addWidget(self.none_btn)
         left.addLayout(lb)
-        opts = flow(self.check, self.verbosity, self.go, self.stop)                  # wraps in a narrow window
         split = QSplitter(Qt.Orientation.Vertical)
-        out_box = QWidget()
-        ol = QVBoxLayout(out_box)
-        ol.setContentsMargins(0, 0, 0, 0)
-        ob = QHBoxLayout()
-        ob.addStretch(1)
-        ob.addWidget(self.copy_btn)
-        ob.addWidget(self.save_btn)
-        ol.addLayout(ob)
-        ol.addWidget(self.output, 1)
-        split.addWidget(out_box)
-        split.addWidget(self.recap)
-        split.setSizes([380, 140])
+        out_box, recap_box = QWidget(), QWidget()
+        for box, bar, w in ((out_box, CommandBar().add(heading("Output")).add_right(self.copy_btn, self.save_btn), self.output),
+                            (recap_box, heading("Recap"), self.recap)):
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.addWidget(bar)
+            bl.addWidget(w, 1)
+            split.addWidget(box)
+        split.setSizes([360, 170])
         remember_sizes(split, "automation_output")
-        right = QVBoxLayout()
+        # what to run, then Run, then what came of it
         right.addWidget(self.where)
-        right.addLayout(opts)
+        right.addLayout(flow(self.check, self.verbosity))                            # wraps in a narrow window
         right.addLayout(flow(self.tags, self.extra))
+        right.addWidget(CommandBar().add(self.go, self.stop, main=True))
         right.addWidget(self.status)
+        right.addSpacing(SPACE["control"])
         right.addWidget(split, 1)
-        lay = QHBoxLayout(self)
-        lay.addLayout(left)
-        lay.addLayout(right, 1)
         self.go.clicked.connect(lambda: self.start())
         self.stop.clicked.connect(self.halt)
         self.check.toggled.connect(self._mode_changed)
@@ -364,17 +366,13 @@ class HistoryPage(QWidget):
         self.output = _mono()
         self.copy_btn, self.save_btn, self.clear_btn = QPushButton("Copy"), QPushButton("Save output..."), QPushButton("Clear history")
         self.runs = []
-        bar = QHBoxLayout()
-        bar.addStretch(1)
-        bar.addWidget(self.copy_btn)
-        bar.addWidget(self.save_btn)
-        bar.addWidget(self.clear_btn)
+        bar = CommandBar().add(heading("Output")).add_right(self.copy_btn, self.save_btn, self.clear_btn)
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.table)
         box = QWidget()
         bl = QVBoxLayout(box)
         bl.setContentsMargins(0, 0, 0, 0)
-        bl.addLayout(bar)
+        bl.addWidget(bar)
         bl.addWidget(self.output, 1)
         split.addWidget(box)
         split.setSizes([260, 300])
@@ -464,6 +462,14 @@ class AutomationTab(QWidget):
     def page_name(self):
         """The page in view, for the section's title."""
         return self.pages.page_name()
+
+    ABOUT = {"Playbooks": "Run Ansible playbooks on your devices. Write them in Tools > Playbook Editor.",
+             "Run history": "Earlier checks and runs of your playbooks, newest first, with their output.",
+             "Assistant": "What the Assistant can see, what it has cost, and your conversations with it."}
+
+    def about(self):
+        """One line on the page in view, beside its title."""
+        return self.ABOUT.get(self.page_name(), self.ABOUT["Playbooks"])
 
     def apply_permissions(self):
         """Ansible's pages follow tool:automation, the Assistant's page follows ai (safe to call again)."""

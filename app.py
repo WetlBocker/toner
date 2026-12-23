@@ -601,12 +601,12 @@ class Main(QMainWindow):
             self.headers["sessions"].set_context(f"{saved} saved" + (f", {opened} open" if opened else "") + (f", {live} connected" if live else ""))
         except Exception:
             quiet.ignored()
-        self.headers["automation"].set_context("Run Ansible playbooks on your devices. Write them in Tools > Playbook Editor.")
         return True
 
     def _page_context(self):
         self.headers["tools"].set_context(self.tools.tabs.about() or "Troubleshooting, discovery, SNMP, file transfer and certificates")
         self.headers["settings"].set_context(self.settings.about())
+        self.headers["automation"].set_context(self.automation.about())
 
     # ---------- window size and place, remembered between runs
     def restore_layout(self):

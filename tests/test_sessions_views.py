@@ -136,7 +136,7 @@ tel = fake_pane("tel", "telnet"); ser = fake_pane("ser", "serial"); down = fake_
 for p in (tel, ser, down, rdp): st._place(p)
 check("Leave out is hidden while the mode is off", all(not p.leave_out.isVisibleTo(p) for p in panes[:3]) and not st.multi_banner.isVisibleTo(st))
 st.multi_btn.setChecked(True); pump(n=3)
-check("on: the banner shows and every terminal session gets a Leave out tick", st.multi_banner.isVisibleTo(st) and "Type in all sessions is on" in st.multi_banner.text() and all(p.leave_out.isVisibleTo(p) for p in (panes[0], tel, ser, down, p7)) and tel.leave_out.text() == "Leave out")
+check("on: the banner shows and every terminal session gets a Leave out tick", st.multi_banner.isVisibleTo(st) and "Type in all sessions is on" in st.multi_banner.text.text() and all(p.leave_out.isVisibleTo(p) for p in (panes[0], tel, ser, down, p7)) and tel.leave_out.text() == "Leave out")
 for p in st.panes():
     if hasattr(p, "session") and p.session: p.session.sent.clear()
 panes[0].term.data_out.emit(b"x")
