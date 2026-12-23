@@ -72,9 +72,10 @@ area = QScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QScrollA
 check("wide: four columns, the wide field takes two", port.x() > host.geometry().right() and port.y() == host.y() == proto.y() and user.y() > host.y(), (host.geometry(), port.geometry(), user.geometry()))
 check("columns line up", user.x() == host.x() == end.x() and abs(host.width() - 2 * port.width() - SPACE["gap"]) <= 2, (host.width(), port.width()))
 check("the buttons end the form, the main one first", end.y() > user.y() and go.property("primary") and go.x() == 0)
-area.resize(300, 300); settle()
+area.resize(300, 200); settle()                  # (well under the form's height with any font: 300 was not, with Windows' own)
 check("narrow: one column, in order, and the page scrolls down, never sideways", host.y() < port.y() < proto.y() < user.y() < end.y()
-      and area.horizontalScrollBar().maximum() == 0 and area.verticalScrollBar().maximum() > 0)
+      and area.horizontalScrollBar().maximum() == 0 and area.verticalScrollBar().maximum() > 0,
+      (form.size(), form.minimumSizeHint(), area.horizontalScrollBar().maximum(), area.verticalScrollBar().maximum()))
 check("the label names its box for a screen reader, the hint describes it", host.control.accessibleName() == "Host" and host.control.accessibleDescription() == "A name or an address"
       and host.label.buddy() is host.control)
 host.set_error("Fill in a host")
