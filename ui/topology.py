@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QGr
 from core import db, perms, topology
 from ui import icons, theme
 from ui import status as st
+from ui.kit import CommandBar
 from ui.finder import FilterButton, SearchBox, device_sections, shown_devices
 from ui.toast import toast
 from ui.widgets import FlowLayout
@@ -656,9 +657,9 @@ class TopologyTab(QWidget):
         self.selected = {"l2": None, "l3": None}
         # ---- the rail
         rail = QWidget()
-        rail.setFixedWidth(290)
+        rail.setFixedWidth(306)
         rl = QVBoxLayout(rail)
-        rl.setContentsMargins(12, 12, 12, 12)
+        rl.setContentsMargins(0, 0, 12, 12)
         rl.setSpacing(8)
         self.go = QPushButton("Discover neighbours")
         self.go.setProperty("primary", True)
@@ -717,18 +718,20 @@ class TopologyTab(QWidget):
         scroll.setWidget(rail)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setFixedWidth(306)
+        scroll.setFixedWidth(322)
         # ---- the stage
-        bar = QHBoxLayout()
+        views = QWidget()
+        vl = QHBoxLayout(views)
+        vl.setContentsMargins(0, 0, 0, 0)
+        vl.setSpacing(0)
         self.tab_l2, self.tab_l3, self.tab_links = QPushButton("Layer 2"), QPushButton("Layer 3"), QPushButton("Links")
         self.tab_group = QButtonGroup(self)
         for b in (self.tab_l2, self.tab_l3, self.tab_links):
             b.setCheckable(True)
             b.setProperty("segment", True)
             self.tab_group.addButton(b)
-            bar.addWidget(b)
+            vl.addWidget(b)
         self.tab_l2.setChecked(True)
-        bar.addStretch(1)
         self.find = SearchBox("Find device", "Type part of a name or address: the matching boxes and their neighbours stay bright, the rest fade.", page=self)
         self.relayout_btn = QPushButton("Re-run layout")
         self.relayout_btn.setToolTip("Lays the boxes out afresh and forgets where you dragged them")
@@ -740,8 +743,6 @@ class TopologyTab(QWidget):
         menu.addAction("Draw.io diagram (.drawio)", lambda: self.save_picture("drawio"))
         menu.addAction("Visio drawing (.vsdx)", lambda: self.save_picture("vsdx"))
         self.save_btn.setMenu(menu)
-        for w in (self.find, self.relayout_btn, self.save_btn):
-            bar.addWidget(w)
         self.l2, self.l3 = MapView("l2"), MapView("l3")
         for v in (self.l2, self.l3):
             v.on_select = lambda name, layer=v.layer: self.select(name, layer)
@@ -752,14 +753,11 @@ class TopologyTab(QWidget):
         links_page = QWidget()
         ll = QVBoxLayout(links_page)
         ll.setContentsMargins(0, 0, 0, 0)
-        lbar = QHBoxLayout()
         self.links_filter = Segment((("all", "All"), ("oneway", "One-way"), ("both", "Both ends"), ("one", "One end")))
         self.links_count = _muted("")
         self.csv_btn = QPushButton("Download CSV")
-        lbar.addWidget(self.links_filter)
-        lbar.addWidget(self.links_count, 1)
-        lbar.addWidget(self.csv_btn)
-        ll.addLayout(lbar)
+        self.links_count.setWordWrap(False)
+        ll.addWidget(CommandBar().add(self.links_filter, self.links_count).add_right(self.csv_btn))
         from ui.tools2 import _table
         self.table = _table(LINK_COLS)
         ll.addWidget(self.table, 1)
@@ -769,7 +767,8 @@ class TopologyTab(QWidget):
         self.stack.addWidget(links_page)
         stage = QVBoxLayout()
         stage.setContentsMargins(0, 0, 0, 0)
-        stage.addLayout(bar)
+        stage.setSpacing(8)
+        stage.addWidget(CommandBar().add(views).add_right(self.find, self.relayout_btn, self.save_btn))
         stage.addWidget(self.stack, 1)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)

@@ -105,6 +105,7 @@ def ink(img, r):
     """The colour in a row furthest from the row's own background: its text."""
     ground = img.pixelColor(r.right() - 3, r.center().y())
     return max((img.pixelColor(x, y) for x in range(r.left(), r.right() - 20) for y in range(r.top() + 2, r.bottom() - 1)), key=lambda c: far(c, ground))
+ps.setCurrentWidget(tools.runner); ps.pick(tools); settle()                # the list that drops from the open tool's name
 for name, lst in (("Tools", ps.list), ("Settings", st.nav), ("Automation/AI", au.pages.list)):
     heads = [i for i in range(lst.count()) if not (lst.item(i).flags() & Qt.ItemFlag.ItemIsSelectable)]
     pages = [i for i in range(lst.count()) if i not in heads]
@@ -217,14 +218,17 @@ for n in ("pc-fresh", "pc-nine", "pc-ancient", "pc-never"):
 fl.refresh()
 check("one computer is '1 computer'", "1 computer reporting" in fl.info.text(), fl.info.text())
 
-print("== rows of captioned boxes (OpenSSL > Create)")
+print("== a form's columns (OpenSSL > Create)")
 import ui.opensslui as OSL
+from ui.kit import Field
+form_items = lambda page: [f for f in page.findChildren(Field) if f.isVisible()]
 g = OSL.GenerateTab(); g.resize(1800, 400); g.show(); app.processEvents(); app.processEvents()
-pair = g.country.parentWidget()
-check("a box capped in width (Country) stays beside its caption instead of taking a share of the spare width", g.country.width() == 60 and pair.width() < 140, (g.country.width(), pair.width()))
-check("the boxes that can grow still share the room", g.org.width() > 200 and g.state.width() > 200 and g.email.width() > 200 and abs(g.org.width() - g.city.width()) < 8, (g.org.width(), g.city.width()))
+from PySide6.QtCore import QPoint
+left = lambda b: b.mapTo(g, QPoint(0, 0)).x()
+check("in a wide window the boxes share the room equally, in columns that line up", g.org.width() > 200 and abs(g.org.width() - g.city.width()) < 3 and abs(left(g.org) - left(g.country)) < 2 and abs(left(g.unit) - left(g.email)) < 2,
+      (g.org.width(), g.city.width(), left(g.org), left(g.country)))
 g.resize(700, 400); app.processEvents(); app.processEvents()
-check("and in a narrow window it wraps without overlapping", pair.geometry().width() >= g.country.width() and g.org.width() >= 100, (pair.width(), g.org.width()))
+check("and in a narrow window it wraps without overlapping", g.org.width() >= 180 and left(g.city) + g.city.width() <= g.width() and not any(a is not b and a.geometry().intersects(b.geometry()) for a in form_items(g) for b in form_items(g)), (left(g.city), g.org.width()))
 g.close()
 
 print(f"\n{ok} passed, {bad} failed")

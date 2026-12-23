@@ -46,7 +46,7 @@ class RoundedMenus(QProxyStyle):
 
 # ---- shape and spacing, on a 4 px grid: controls have 4 px corners and are 32 px high; cards, lists, menus have 8 px corners
 SHAPE = dict(r_btn=4, r_input=4, r_nav=4, r_item=4, r_check=4, r_card=8, r_list=8, r_menu=8, r_chip=11, r_bar=4,
-             pad_btn="5px 12px", pad_input="5px 10px", pad_text="8px", pad_row="8px 8px", pad_cell="6px 8px",
+             pad_btn="3px 12px", pad_input="3px 10px", pad_text="8px", pad_row="8px 8px", pad_cell="6px 8px",
              pad_header="8px 8px", pad_menu="7px 24px 7px 12px", pad_tab="8px 12px", check_px=16, radio_px=16)
 # ---- the grid everything is laid out on (ui/kit.py): around a page, between and inside cards, between lines and between controls
 SPACE = dict(page=24, gap=16, card=16, row=12, control=8, half=4, list_row=36)
@@ -85,8 +85,8 @@ def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
     t["chev_up"] = icons.png_path("chev-up", t["muted"])
     t.update(SHAPE)
     t.update({k: round(points * share, 1) for k, share in TYPE.items()})
-    t["ctl"] = max(20, math.ceil(points * 96 / 72 * 1.4))              # the inside of a button or box: 20 px (32 with its edges), more when large text needs it
-    t["ctl_less"], t["ctl_spin"] = t["ctl"] - 3, t["ctl"] - 1
+    t["ctl"] = max(24, math.ceil(points * 96 / 72 * 1.4) + 4)          # the inside of a button or box: 24 px (32 with its edges), more when large text needs
+    t["ctl_less"], t["ctl_spin"], t["ctl_bare"] = t["ctl"] - 3, t["ctl"] - 1, t["ctl"] - 4    # it; room for Windows' font, whose lines are taller
     return t
 
 
@@ -141,7 +141,7 @@ QPushButton[primary="true"]:hover, QToolButton[primary="true"]:hover, QPushButto
 QPushButton[primary="true"]:pressed, QToolButton[primary="true"]:pressed, QPushButton:default:pressed { background: %(accent_pressed)s; border-color: %(accent_pressed)s; }
 QPushButton[primary="true"]:disabled, QToolButton[primary="true"]:disabled, QPushButton:default:disabled { background: %(surface2)s; color: %(muted)s; border-color: %(border)s; }
 QPushButton:checked { background: %(accent_soft)s; border-color: %(accent)s; }
-QPushButton[segment="true"] { padding: 3px 9px; border-radius: 0; background: %(surface2)s; color: %(muted)s; border: 1px solid %(border)s; margin-left: -1px; }
+QPushButton[segment="true"] { padding: 1px 9px; border-radius: 0; background: %(surface2)s; color: %(muted)s; border: 1px solid %(border)s; margin-left: -1px; }
 QPushButton[segment="true"]:checked { background: %(surface)s; color: %(text)s; border-bottom: 2px solid %(accent)s; }
 QPushButton[flat="true"], QPushButton[ghost="true"] { background: transparent; border-color: transparent; color: %(muted)s; }
 QPushButton[ghost="true"]:hover { background: %(hover)s; color: %(text)s; }
@@ -158,7 +158,7 @@ QToolButton[popupMode="2"] { padding-right: 26px; }
 QPushButton[kbfocus="true"], QPushButton[primary="true"][kbfocus="true"], QPushButton:default[kbfocus="true"], QPushButton[ghost="true"][kbfocus="true"],
 QPushButton[flat="true"][kbfocus="true"], QPushButton[outline="true"][kbfocus="true"], QPushButton[danger="true"][kbfocus="true"],
 QToolButton[kbfocus="true"], QToolButton[primary="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: %(pad_ring)s; }
-QPushButton[segment="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 2px 8px; }
+QPushButton[segment="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 0 8px; }
 QToolButton[popupMode="2"][kbfocus="true"] { padding-right: 25px; }
 QToolButton[primary="true"]::menu-indicator, QPushButton[primary="true"]::menu-indicator { image: url(%(chev_on)s); }
 QToolButton::menu-indicator { image: url(%(chev_down)s); subcontrol-origin: padding; subcontrol-position: center right; right: 8px; width: 12px; height: 12px; }
@@ -184,9 +184,10 @@ QComboBox QAbstractItemView {
     selection-background-color: %(accent_soft)s; selection-color: %(text)s; outline: 0;
 }
 /* (Qt gives a number box 2 px more than the rest: off its padding. No max-height here: a table takes that for the most its row may be) */
-QAbstractSpinBox { padding-top: 4px; padding-bottom: 4px; min-height: %(ctl_spin)spx; }
-QAbstractSpinBox:focus { padding-top: 3px; padding-bottom: 3px; }
+QAbstractSpinBox { padding-top: 2px; padding-bottom: 2px; min-height: %(ctl_spin)spx; }
+QAbstractSpinBox:focus { padding-top: 1px; padding-bottom: 1px; }
 QSpinBox, QDoubleSpinBox { padding-right: 24px; min-width: 70px; max-width: 170px; }
+QSpinBox[inForm="true"], QDoubleSpinBox[inForm="true"] { max-width: 9999px; }
 QSpinBox:focus, QDoubleSpinBox:focus { padding-right: 23px; }
 QSpinBox[incell="true"], QDoubleSpinBox[incell="true"] { padding-left: 6px; padding-right: 3px; }
 QSpinBox[incell="true"]:focus, QDoubleSpinBox[incell="true"]:focus { padding-left: 5px; padding-right: 2px; }
@@ -259,6 +260,16 @@ QGroupBox { border: 1px solid %(border)s; border-radius: %(r_card)spx; margin-to
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: %(muted)s; font-weight: 600; }
 QLabel[muted="true"] { color: %(muted)s; }
 QLabel[title="true"] { font-size: %(title_pt)spt; font-weight: 600; }
+QLabel[crumb="true"] { font-size: %(title_pt)spt; color: %(muted)s; }
+QPushButton[crumb="true"] { font-size: %(title_pt)spt; color: %(muted)s; background: transparent; border: 0; padding: 0; min-height: 0; text-align: left; }
+QPushButton[crumb="true"]:hover:enabled { color: %(text)s; text-decoration: underline; }
+QPushButton[crumb="true"][kbfocus="true"] { color: %(text)s; border: 2px solid %(ring)s; border-radius: %(r_btn)spx; padding: 0; }
+QToolButton[titlemenu="true"] { background: transparent; border: 1px solid transparent; border-radius: %(r_btn)spx; padding: 0 3px; min-height: 0; }
+QToolButton[titlemenu="true"] { font-size: %(title_pt)spt; font-weight: 600; qproperty-icon: url(%(chev_down)s); }
+QToolButton[titlemenu="true"]:hover { background: %(hover)s; }
+QToolButton[titlemenu="true"]:pressed { background: %(pressed)s; }
+QToolButton[titlemenu="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 0 2px; }
+QFrame[flyout="true"] { background: %(surface)s; border: 1px solid %(border)s; border-radius: %(r_menu)spx; }
 QLabel[caption="true"] { font-size: %(caption_pt)spt; color: %(muted)s; }
 QLabel[caption="true"][error="true"] { color: %(fail)s; }
 QLabel[heading="true"] { font-weight: 600; }
@@ -271,13 +282,13 @@ QFrame#message[kind="ok"] { background: %(ok_soft)s; border-color: %(ok_line)s; 
 QFrame#message[kind="warn"] { background: %(warn_soft)s; border-color: %(warn_line)s; }
 QFrame#message[kind="fail"] { background: %(fail_soft)s; border-color: %(fail_line)s; }
 QFrame#message QLabel { background: transparent; }
-QToolButton[quiet="true"] { background: transparent; border: 1px solid transparent; padding: 5px; }
+QToolButton[quiet="true"] { background: transparent; border: 1px solid transparent; padding: 3px 5px; }
 QToolButton[quiet="true"]:hover { background: %(hover)s; }
 QToolButton[quiet="true"]:pressed { background: %(pressed)s; }
-QToolButton[quiet="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 4px; }
-QToolButton[expander="true"] { background: transparent; border: 0; font-weight: 600; padding: 4px; }
+QToolButton[quiet="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 2px 4px; }
+QToolButton[expander="true"] { background: transparent; border: 0; font-weight: 600; padding: 2px 4px; }
 QToolButton[expander="true"]:hover { background: %(nav_hover)s; }
-QToolButton[expander="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 2px; }
+QToolButton[expander="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 0 2px; }
 
 /* ---- scrollbars ---- */
 QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; }
@@ -313,17 +324,17 @@ QFrame[card="true"] QTableWidget:focus, QFrame[card="true"] QTreeWidget:focus { 
 QWidget#sidebar { background: %(bg)s; border-right: 1px solid %(border)s; }
 QLabel#brand { font-size: %(brand_pt)spt; font-weight: 600; color: %(text)s; padding: 0; }
 QLabel#brandMark { background: %(accent)s; color: %(accent_text)s; border-radius: 9px; font-weight: 800; font-size: 12pt; }
-QPushButton#navSearch { text-align: left; padding: 6px 10px; background: %(input)s; border: 1px solid %(border)s; color: %(muted)s; }
-QPushButton#navSearch[folded="true"] { text-align: center; padding: 6px 4px; }
+QPushButton#navSearch { text-align: left; padding: 4px 10px; background: %(input)s; border: 1px solid %(border)s; color: %(muted)s; }
+QPushButton#navSearch[folded="true"] { text-align: center; padding: 4px 4px; }
 QPushButton#navSearch:hover { color: %(text)s; background: %(hover)s; }
-QPushButton#navUser { text-align: left; padding: 6px 10px; }
-QPushButton#navUser[folded="true"] { text-align: center; padding: 6px 4px; }
+QPushButton#navUser { text-align: left; padding: 4px 10px; }
+QPushButton#navUser[folded="true"] { text-align: center; padding: 4px 4px; }
 QPushButton#navUser::menu-indicator { image: none; width: 0px; }
-QPushButton#navFold { padding: 0; background: %(bg)s; border: 1px solid %(border)s; border-radius: %(r_btn)spx; }
-QPushButton#refresh { padding: 0; }
+QPushButton#navFold { padding: 0; min-height: %(ctl_bare)spx; background: %(bg)s; border: 1px solid %(border)s; border-radius: %(r_btn)spx; }
+QPushButton#refresh { padding: 0; min-height: %(ctl_bare)spx; }
 QPushButton#navFold:hover { background: %(nav_hover)s; }
-QPushButton#navSearch[kbfocus="true"], QPushButton#navUser[kbfocus="true"] { border: 2px solid %(ring)s; padding: 5px 9px; }
-QPushButton#navSearch[folded="true"][kbfocus="true"], QPushButton#navUser[folded="true"][kbfocus="true"] { padding: 5px 3px; }
+QPushButton#navSearch[kbfocus="true"], QPushButton#navUser[kbfocus="true"] { border: 2px solid %(ring)s; padding: 3px 9px; }
+QPushButton#navSearch[folded="true"][kbfocus="true"], QPushButton#navUser[folded="true"][kbfocus="true"] { padding: 3px 3px; }
 QPushButton#navFold[kbfocus="true"] { border: 2px solid %(ring)s; }
 QListWidget#nav, QListWidget#settingsNav { background: transparent; border: 0; border-radius: 0; }
 QListWidget#nav::item, QListWidget#settingsNav::item { padding: 0 10px; margin: 0; border: 0; border-left: 3px solid transparent; border-radius: %(r_nav)spx; color: %(text)s; background: transparent; }

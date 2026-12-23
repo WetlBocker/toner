@@ -137,12 +137,12 @@ print("== section headers")
 for attr, title in w.HEADERS:
     h = w.headers[attr]
     section = getattr(w, attr); page = section.page_name() if hasattr(section, "page_name") else ""
-    check(f"{title} has the same header, and its title says where you are", h.title.text() == (f"{title} > {page}" if page else title) and h.title.property("title") is True and widget_at(getattr(w, attr).layout(), 0) is h)
-check("...the pages in Tools, Automation/AI and Settings included", all(w.headers[a].title.text().count(" > ") == 1 for a in ("tools", "automation", "settings")))
+    check(f"{title} has the same header, and its title says where you are", h.words() == (f"{title} > {page}" if page else title) and h.title.property("title") is True and widget_at(getattr(w, attr).layout(), 0) is h)
+check("...the pages in Automation/AI and Settings included, and Tools on its own at its home page", all(w.headers[a].words().count(" > ") == 1 for a in ("automation", "settings")) and w.headers["tools"].words() == "Tools")
 for sub, go in ((w.tools, lambda: w.tools.tabs.setCurrentWidget(w.tools.subnet)), (w.settings, lambda: w.settings.select_page("Appearance"))):
     go(); app.processEvents()
-check("...and they follow the page", w.headers["tools"].title.text() == "Tools > Subnet Calculator" and w.headers["settings"].title.text() == "Settings > Appearance",
-      (w.headers["tools"].title.text(), w.headers["settings"].title.text()))
+check("...and they follow the page", w.headers["tools"].words() == "Tools > Subnet Calculator" and w.headers["settings"].words() == "Settings > Appearance",
+      (w.headers["tools"].words(), w.headers["settings"].words()))
 bars = {"Overview": d.bar, "Results": r.bar, "Scanning": w.scanning.bar, "Inventory": w.inventory.bar_w, "Configs": w.configs.bar, "Sessions": w.sessions.bar, "History": w.history.bar}
 from PySide6.QtWidgets import QAbstractButton as _Any
 mains = {n: [b for b in bar.findChildren(_Any) if b.property("primary")] for n, bar in bars.items()}

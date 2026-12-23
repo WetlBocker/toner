@@ -550,6 +550,7 @@ class Main(QMainWindow):
                 h.add(RefreshButton(lambda p=page: (p.refresh(), self.update_headers())))
             page.layout().insertWidget(0, h)
             self.headers[attr] = h
+        self.headers["tools"].offer_pages(self.tools.tabs.pick, self.tools.tabs.go_home)
         for pages in (self.tools.tabs, self.automation.pages, self.settings.stack):      # their page is part of the title: "Tools > Subnet Calculator"
             pages.currentChanged.connect(lambda _i: self.set_titles())
         self.tabs.names_shown.connect(lambda _on: self.set_titles())
@@ -592,7 +593,7 @@ class Main(QMainWindow):
             quiet.ignored()
         run = db.last_run()
         self.headers["history"].set_context((f"Last run {display.ago(run['started_at'])}" if run else "No runs yet") + "; reports (CSV, HTML, PDF) and the trend report")
-        self.headers["tools"].set_context("Troubleshooting, discovery, SNMP, file transfer and certificates")
+        self._tools_context()
         try:
             saved = len(sessions.list_sessions())
             live = self.sessions.count_open()
@@ -603,6 +604,9 @@ class Main(QMainWindow):
         self.headers["automation"].set_context("Run Ansible playbooks on your devices. Write them in Tools > Playbook Editor.")
         self.headers["settings"].set_context("Checks, connections, alerts, look and data. Nothing changes until you press Save changes.")
         return True
+
+    def _tools_context(self):
+        self.headers["tools"].set_context(self.tools.tabs.about() or "Troubleshooting, discovery, SNMP, file transfer and certificates")
 
     # ---------- window size and place, remembered between runs
     def restore_layout(self):
@@ -693,7 +697,8 @@ class Main(QMainWindow):
         for attr, title in self.HEADERS:
             section = getattr(self, attr)
             page = section.page_name() if hasattr(section, "page_name") else ""
-            self.headers[attr].title.setText(f"{title} > {page}" if page else title)
+            self.headers[attr].set_page(page)
+        self._tools_context()
         for h in (*self.headers.values(), self.dashboard.header, self.results.header, self.scanning.header):
             h.set_org("" if named else orgs.name(db.home()))
 

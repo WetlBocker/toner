@@ -220,6 +220,7 @@ def create_snippet(name, cmds, action="save"):
         bb = d.findChild(QDialogButtonBox); seen["save_on"] = bb.button(QDialogButtonBox.StandardButton.Save).isEnabled()
         (bb.button(QDialogButtonBox.StandardButton.Save) if action == "save" else bb.button(QDialogButtonBox.StandardButton.Cancel)).click()
     QTimer.singleShot(0, drive); R.snip_create.click(); return seen
+tools.tabs.setCurrentWidget(R); QCoreApplication.processEvents()
 check("Snippets row has a Create... button before Save...", R.snip_create.text() == "Create..." and R.snip_create.geometry().right() < R.snip_save.geometry().left() and R.snip_create.geometry().top() == R.snip_save.geometry().top())
 R.commands.setPlainText("keep me")
 s = create_snippet("clock", "show clock\nshow ver")

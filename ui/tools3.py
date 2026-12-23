@@ -7,13 +7,14 @@ from datetime import datetime
 import pyqtgraph as pg
 from PySide6.QtCore import QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSpinBox,
                                QTableWidgetItem, QVBoxLayout, QWidget, QFrame)
 import paramiko
 from core import audit, db, fileserver, iperf, nettools, oui, perms, profiles, proxy, scp, vendors, wifi, xcopy
 from core import quiet
 from ui import plots
-from ui.tools import DevicePicker, OutputBox, Runner, _row, reset_button
+from ui.kit import CommandBar, FormGrid, Joined, StatusText, heading, when_empty
+from ui.tools import FORM, DevicePicker, OutputBox, Runner, reset_button, tool_form, tool_page
 from ui.widgets import gate_push
 from ui.tools2 import _muted, _primary, _table
 from ui import status as st
@@ -67,7 +68,7 @@ class FileServerTab(QWidget):
         self.replace = QCheckBox("Also allow replacing and deleting existing files")
         self.replace.setEnabled(False)
         self.allowed = QLineEdit()
-        self.allowed.setPlaceholderText("only these clients, e.g. 10.0.0.0/24, 192.168.1.5   (blank = any)")
+        self.allowed.setPlaceholderText("any, or e.g. 10.0.0.0/24, 192.168.1.5")
         self.minutes = QSpinBox()
         self.minutes.setRange(0, 1440)
         self.minutes.setValue(60)
@@ -78,27 +79,28 @@ class FileServerTab(QWidget):
         self.status = _muted("")
         self.clear, self.save = QPushButton("Clear"), QPushButton("Save...")
         self.table = _table(["Time", "From", "Action", "File", "Size", "Result", "Note"])
+        when_empty(self.table, "No transfers yet", "They are listed here while the server runs.")
 
-        lay = QVBoxLayout(self)
-        lay.addWidget(_muted(self._intro()))
-        lay.addLayout(_row("Folder", self.folder, self.browse, self.open_btn, "Port", self.port))
+        form = tool_form()
+        form.add("Folder", Joined(self.folder, self.browse, self.open_btn), span=2)
+        form.add("Port", self.port)
+        form.add("Stop automatically after", self.minutes)
         if proto in ("sftp", "ftp"):
-            lay.addLayout(_row("User name", self.user, "Password", self.password, self.show_pw, self.gen))
-        if proto == "sftp":
-            lay.addWidget(self.fingerprint)
+            form.add("User name", self.user)
+            form.add("Password", Joined(self.password, self.show_pw, self.gen), span=2)
+        form.add("Allowed clients", self.allowed, span=2)
         if proto == "ftp":
-            lay.addLayout(_row("Passive ports", self.pasv_lo, "to", self.pasv_hi))
-        lay.addWidget(self.write)
-        lay.addWidget(self.replace)
-        lay.addLayout(_row("Allowed clients", self.allowed))
-        lay.addLayout(_row("Stop automatically after", self.minutes, self.go))
+            form.add("Passive ports", Joined(self.pasv_lo, QLabel("to"), self.pasv_hi), span=2)
+        if proto == "sftp":
+            form.add_widget(self.fingerprint)
+        form.add_widget(self.write)
+        form.add_widget(self.replace)
+        form.actions(self.go)
+        lay = tool_page(self)
+        lay.addWidget(_muted(self._intro()))
+        lay.addWidget(form)
         lay.addWidget(self.status)
-        bar = QHBoxLayout()
-        bar.addWidget(QLabel("Transfers"))
-        bar.addStretch(1)
-        bar.addWidget(self.clear)
-        bar.addWidget(self.save)
-        lay.addLayout(bar)
+        lay.addWidget(CommandBar().add(heading("Transfers")).add_right(self.clear, self.save))
         lay.addWidget(self.table, 1)
 
         self.browse.clicked.connect(self.choose_folder)
@@ -402,10 +404,9 @@ class IperfTab(QWidget):
         self.reverse = QCheckBox("Download (the server sends)")
         self.udp = QCheckBox("UDP")
         self.bandwidth = QLineEdit()
-        self.bandwidth.setPlaceholderText("UDP rate, e.g. 100M")
-        self.bandwidth.setMaximumWidth(150)
+        self.bandwidth.setPlaceholderText("e.g. 100M")
         self.bind = QLineEdit()
-        self.bind.setPlaceholderText("listen on one address (optional)")
+        self.bind.setPlaceholderText("every address")
         self.one_off = QCheckBox("Stop after one test")
         from core.platforms import exe as _exe
         from ui import installdlg
@@ -417,33 +418,34 @@ class IperfTab(QWidget):
         self.stop.setEnabled(False)
         self.reset = reset_button()
         self.graph = ThroughputGraph()
-        self.result = QLabel("")
-        f = self.result.font()
-        f.setBold(True)
-        self.result.setFont(f)
+        self.result = StatusText()
+        self.result.setProperty("muted", False)
+        self.result.setProperty("heading", True)
         self.out = OutputBox()
         self.runner = Runner(self)
         self.runner.output.connect(self.on_output)
         self.runner.finished.connect(self._finished)
 
-        self.client_box, self.server_box = QWidget(), QWidget()
-        cl = QVBoxLayout(self.client_box)
-        cl.setContentsMargins(0, 0, 0, 0)
-        cl.addLayout(_row("Device", self.picker, "Address", self.target, "Port", self.port))
-        cl.addLayout(_row("Duration", self.seconds, "Streams", self.streams, self.reverse, self.udp, self.bandwidth))
-        sl = QVBoxLayout(self.server_box)
-        sl.setContentsMargins(0, 0, 0, 0)
-        sl.addLayout(_row("Port", self.server_port, self.bind, self.one_off))
-        sl.addWidget(_muted("Other computers connect to this one on this port. Windows may ask about the firewall; allow private "
-                            "networks only for as long as you need it, and stop the server when you are done."))
-
-        lay = QVBoxLayout(self)
+        self.client_box, self.server_box = FormGrid(column=FORM), FormGrid(column=FORM)
+        for label, w in (("Device", self.picker), ("Address", self.target), ("Port", self.port), ("Duration", self.seconds), ("Streams", self.streams)):
+            self.client_box.add(label, w)
+        self.client_box.add_widget(self.reverse, span=1)
+        self.client_box.add_widget(self.udp, span=1)
+        self.client_box.add("UDP rate", self.bandwidth)
+        self.server_box.add("Port", self.server_port)
+        self.server_box.add("Listen on", self.bind)
+        self.server_box.add_widget(self.one_off, span=1)
+        self.server_box.add_widget(_muted("Other computers connect to this one on this port. Windows may ask about the firewall; allow private "
+                                          "networks only for as long as you need it, and stop the server when you are done."))
+        form = tool_form()
+        form.add("This computer is the", self.mode, span=2)
+        form.add_widget(self.client_box)
+        form.add_widget(self.server_box)
+        form.actions(self.go, self.stop, self.reset)
+        lay = tool_page(self)
         lay.addWidget(self.where)
-        lay.addLayout(self._left(self.choose, self.install_iperf))
-        lay.addWidget(self.mode)
-        lay.addWidget(self.client_box)
-        lay.addWidget(self.server_box)
-        lay.addLayout(self._left(self.go, self.stop, self.reset))
+        lay.addWidget(CommandBar().add(self.choose, self.install_iperf))
+        lay.addWidget(form)
         lay.addWidget(self.result)
         lay.addWidget(self.graph)
         lay.addWidget(self.out, 1)
@@ -459,12 +461,6 @@ class IperfTab(QWidget):
             lambda: self.picker.currentData() and self.target.setText(self.picker.currentData()["host"]))
         self._mode()
         self._where()
-
-    @staticmethod
-    def _left(*widgets):
-        h = _row(*widgets)
-        h.addStretch(1)
-        return h
 
     def _where(self):
         from core.platforms import WINDOWS
@@ -583,22 +579,18 @@ class WifiTab(QWidget):
         self.me = _muted("")
         self.summary = _muted("")
         self.table = _table(self.COLS)
+        when_empty(self.table, "No networks listed yet", "Press Scan now.")
         self.timer = QTimer(self)
         self.timer.setInterval(5000)
-        bar = QHBoxLayout()
-        for w in (self.scan_btn, self.auto, self.band):
-            bar.addWidget(w)
-        bar.addStretch(1)
-        bar.addWidget(self.filter, 1)                     # on the right, as on Inventory
+        bar = CommandBar().add(self.scan_btn, self.band, self.auto, main=True).add_right(self.filter)
         from core.platforms import WINDOWS
         from ui import installdlg
         self.install_nm = installdlg.button("nmcli", self, done=self.scan)
         self.install_nm.hide()                                     # shown when NetworkManager is missing (Linux)
-        lay = QVBoxLayout(self)
-        lay.addWidget(_muted("The Wi-Fi networks this computer can hear, strongest first, with the channel each one uses. "
-                             "Use it to find a crowded channel, a weak spot, or an access point that is not yours."
+        lay = tool_page(self)
+        lay.addWidget(bar)
+        lay.addWidget(_muted("Use it to find a crowded channel, a weak spot, or an access point that is not yours."
                              + (" Windows needs Location access switched on to list networks." if WINDOWS else "")))
-        lay.addLayout(bar)
         lay.addWidget(self.me)
         lay.addWidget(self.summary)
         lay.addWidget(self.install_nm, 0, Qt.AlignmentFlag.AlignLeft)
@@ -758,18 +750,20 @@ class ScpTab(QWidget):
         self.bar.setTextVisible(False)
         self.bar.setMaximumHeight(8)
         self.out = OutputBox()
-        self.local_label = QLabel("From (this computer)")
-        self.remote_label = QLabel("To (on the device)")
 
-        lay = QVBoxLayout(self)
-        lay.addWidget(_muted("Copy files to or from a device over SSH (SCP), using the device's saved login, jump host and proxy. "
-                             "Cisco IOS needs 'ip scp server enable' and a privilege 15 user; Juniper, Arista, MikroTik and Linux have it ready."))
-        lay.addLayout(_row("Device", self.picker, "Host", self.host, "Port", self.port, "User", self.user, "Password", self.password))
-        lay.addLayout(_row("Direction", self.direction))
-        lay.addLayout(_row(self.local_label, self.local, self.file_btn, self.folder_btn))
-        lay.addLayout(_row(self.remote_label, self.remote))
-        lay.addLayout(_row(self.recursive, self.preserve, self.overwrite))
-        lay.addLayout(_row(self.go, self.stop, self.reset))
+        form = tool_form()
+        for label, w in (("Device", self.picker), ("Host", self.host), ("Port", self.port), ("User", self.user), ("Password", self.password)):
+            form.add(label, w)
+        form.add("Direction", self.direction, span=2)
+        self.local_label = form.add("From (this computer)", Joined(self.local, self.file_btn, self.folder_btn), span=2).label
+        self.remote_label = form.add("To (on the device)", self.remote, span=2).label
+        for w in (self.recursive, self.preserve, self.overwrite):
+            form.add_widget(w, span=1)
+        form.actions(self.go, self.stop, self.reset)
+        lay = tool_page(self)
+        lay.addWidget(form)
+        lay.addWidget(_muted("Uses the device's saved login, jump host and proxy. Cisco IOS needs 'ip scp server enable' and a privilege 15 user; "
+                             "Juniper, Arista, MikroTik and Linux have it ready."))
         lay.addWidget(self.bar)
         lay.addWidget(self.out, 1)
 
@@ -923,10 +917,9 @@ class XcopyTab(QWidget):
         self.go = _primary("Copy")
         self.stop = QPushButton("Stop")
         self.stop.setEnabled(False)
-        self.result = QLabel("")
-        f = self.result.font()
-        f.setBold(True)
-        self.result.setFont(f)
+        self.result = StatusText()
+        self.result.setProperty("muted", False)
+        self.result.setProperty("heading", True)
         self.out = OutputBox()
         self.runner = Runner(self)
         self.runner.output.connect(self.on_output)
@@ -936,7 +929,7 @@ class XcopyTab(QWidget):
         from ui import installdlg
         self.install = installdlg.button("rsync", self, done=self._rsync_installed)
         self.install.setVisible(not WINDOWS and not self.exe and installdlg.offered("rsync"))
-        lay = QVBoxLayout(self)
+        lay = tool_page(self)
         self.intro = _muted(
             "Copy a folder, or files matching a pattern, on this computer or to and from a network share, using Windows "
             "xcopy. The contents of the source folder are copied into the destination folder. Use Preview first to see "
@@ -947,13 +940,16 @@ class XcopyTab(QWidget):
             "be copied without copying anything." + ("" if self.exe else "  rsync was not found on this computer."))
         lay.addWidget(self.intro)
         lay.addWidget(self.install, 0, Qt.AlignmentFlag.AlignLeft)
-        lay.addLayout(_row("Copy from", self.source, self.src_file, self.src_folder))
-        lay.addLayout(_row("Copy to", self.dest, self.dst_folder))
-        lay.addLayout(_row("If a file already exists", self.existing, self.subfolders))
-        lay.addLayout(_row(self.hidden, self.readonly, self.keep_going, self.verify))
+        form = tool_form()
+        form.add("Copy from", Joined(self.source, self.src_file, self.src_folder), span=2)
+        form.add("Copy to", Joined(self.dest, self.dst_folder), span=2)
+        form.add("If a file already exists", self.existing, span=2)
+        for w in (self.subfolders, self.hidden, self.readonly, self.keep_going, self.verify):
+            form.add_widget(w, span=2)
         self.keep_going.setVisible(WINDOWS)                     # rsync always carries on, and checks what it writes
         self.verify.setVisible(WINDOWS)
-        lay.addLayout(_row(self.preview, self.go, self.stop))
+        form.actions(self.go, self.preview, self.stop)
+        lay.addWidget(form)
         lay.addWidget(self.result)
         lay.addWidget(self.out, 1)
         self.src_file.clicked.connect(lambda: self._pick(self.source, True))

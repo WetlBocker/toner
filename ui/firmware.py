@@ -12,7 +12,8 @@ from core import db, firmware as fw, perms
 from ui.widgets import gate_push
 from core import quiet
 from ui.finder import FilterButton, SearchBox, device_sections, shown_devices
-from ui.tools import _row
+from ui.kit import FormGrid, Joined
+from ui.tools import FORM, _row, tool_form
 from ui.tools2 import _muted, _primary, _table
 
 STEPS = ("Devices", "Image server", "Check devices", "Clean up", "Images", "Transfer")
@@ -172,12 +173,10 @@ class ServerStep(QWidget):
         self.own_none = _muted(fw.NONE_RUNNING)
         self.address = QComboBox()
         self.address.setEditable(True)
-        own_box = QWidget()
-        ol = QVBoxLayout(own_box)
-        ol.setContentsMargins(0, 0, 0, 0)
-        ol.addWidget(self.own)
-        ol.addWidget(self.own_none)
-        ol.addLayout(_row("This computer's address as the devices see it", self.address))
+        own_box = tool_form()
+        own_box.add("File server", self.own, span=2)
+        own_box.add_widget(self.own_none)
+        own_box.add("This computer's address as the devices see it", self.address, span=2)
 
         # another server
         self.proto = QComboBox()
@@ -199,30 +198,26 @@ class ServerStep(QWidget):
         self.insecure = QCheckBox("Don't check the server's certificate from this computer (self-signed)")
         self.remember = QCheckBox("Remember this server and login for this organization")
         self.remember.setChecked(True)
-        other_box = QWidget()
-        xl = QVBoxLayout(other_box)
-        xl.setContentsMargins(0, 0, 0, 0)
-        xl.addLayout(_row("Protocol", self.proto, "Host", self.host, "Port", self.port))
-        self.login_box = QWidget()                           # hidden for TFTP, which has no login
-        self.login_box.setLayout(_row(self.anonymous, "User name", self.user, "Password", self.password, self.show_pw))
-        self.login_box.layout().setContentsMargins(0, 0, 0, 0)
-        xl.addWidget(self.login_box)
-        xl.addLayout(_row("Folder", self.folder))
-        self.names_box = QWidget()
-        self.names_box.setLayout(_row("Image files on the server, one per line", self.names))
-        self.names_box.layout().setContentsMargins(0, 0, 0, 0)
-        xl.addWidget(self.names_box)
-        xl.addWidget(self.insecure)
-        xl.addWidget(self.remember)
+        other_box = tool_form()
+        other_box.add("Protocol", self.proto)
+        other_box.add("Host", self.host)
+        other_box.add("Port", self.port)
+        other_box.add("Folder", self.folder)
+        self.login_box = FormGrid(column=FORM)               # hidden for TFTP, which has no login
+        self.login_box.add("User name", self.user)
+        self.login_box.add("Password", Joined(self.password, self.show_pw))
+        self.login_box.add_widget(self.anonymous, span=1)
+        other_box.add_widget(self.login_box)
+        self.names_box = other_box.add("Image files on the server, one per line", self.names, span=2)
+        other_box.add_widget(self.insecure)
+        other_box.add_widget(self.remember)
         self.where = QStackedWidget()
         self.where.addWidget(own_box)
         self.where.addWidget(other_box)
 
         self.vrf = QLineEdit("management")
-        self.vrf_row = QWidget()
-        vl = QHBoxLayout(self.vrf_row)
-        vl.setContentsMargins(0, 0, 0, 0)
-        vl.addLayout(_row("NX-OS devices copy through VRF", self.vrf))
+        self.vrf_row = FormGrid(column=FORM)
+        self.vrf_row.add("NX-OS devices copy through VRF", self.vrf)
         self.vrf_row.setVisible(False)
 
         self.test = _primary("Test and list files")
@@ -1072,7 +1067,7 @@ class FirmwareTab(QWidget):
         super().__init__()
         self.org = db.target()
         self.step_line = QLabel()
-        self.step_line.setProperty("title", True)
+        self.step_line.setProperty("hint", True)
         self.pick_org = _muted(PICK_ORG)
         self.devices = DevicesStep()
         self.server = ServerStep(servers)

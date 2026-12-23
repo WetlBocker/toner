@@ -1,6 +1,6 @@
 # Run directly (python tests/test_x.py) or all together (python tests/run_all.py). Each test builds its own
 # throw-away database and uses a fake credential store, so nothing on this computer is touched.
-# The page lists of Settings, Tools and Automation fold away to a small button, to give the page the width, and stay
+# The page lists of Settings and Automation fold away to a small button, to give the page the width, and stay
 # as they were left.
 import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
@@ -24,7 +24,6 @@ import app as A
 A.apply_look(app)
 from ui import nav
 from ui.settings import SettingsTab
-from ui.tools import ToolsTab
 from ui.automation import AutomationTab
 
 print("== Settings")
@@ -44,8 +43,8 @@ check("Ctrl+F brings the list back to search it", s2.list_shown() and s2.search.
 s.fold.click(); app.processEvents()
 check("a second click shows it again", s.list_shown() and s.left.width() == 200 and s.fold.toolTip() == "Hide the page list")
 
-print("== Tools and Automation")
-for name, make, attr, key, width in (("Tools", ToolsTab, "tabs", "tools_list_hidden", 228), ("Automation", AutomationTab, "pages", "automation_list_hidden", 200)):
+print("== Automation")
+for name, make, attr, key, width in (("Automation", AutomationTab, "pages", "automation_list_hidden", 200),):
     w = make(); w.resize(1100, 700); w.show(); app.processEvents()
     ps = getattr(w, attr)
     before = ps.stack.width()

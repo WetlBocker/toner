@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 
 from core import ansible as AN, audit
 from ui import theme
+from ui.kit import CommandBar, heading
 from ui import status as st
 from ui.widgets import EmptyHint, gate_push, remember_sizes
 
@@ -158,7 +159,7 @@ class PlaybookEditorTab(QWidget):
         self.folder_btn.setToolTip("Show the playbook folder in Explorer (change it in Settings > Ansible)")
         self.list_hint = EmptyHint(self.listing, "No playbooks yet", "New... starts one from a template", actions=[("New...", lambda: self.new_playbook())], wrap=True)
         self.title = QLabel("")
-        self.title.setStyleSheet("font-weight:600;")
+        self.title.setProperty("heading", True)
         self.save_btn, self.revert_btn = QPushButton("Save"), QPushButton("Revert")
         self.save_btn.setProperty("primary", True)
         self.save_btn.setToolTip("Save the playbook  (Ctrl+S)")
@@ -182,17 +183,12 @@ class PlaybookEditorTab(QWidget):
         self.output.setPlaceholderText("The result of Check with Ansible appears here")
         self.output.setVisible(False)
         left = QVBoxLayout()
-        left.addWidget(QLabel("Playbooks"))
+        left.addWidget(heading("Playbooks"))
         left.addWidget(self.listing, 1)
-        lb = QHBoxLayout()
-        for b in (self.new_btn, self.rename_btn, self.delete_btn):
-            lb.addWidget(b)
-        left.addLayout(lb)
-        left.addWidget(self.folder_btn)
-        bar = QHBoxLayout()
-        for b in (self.revert_btn, self.save_btn, self.check_btn, self.run_btn, self.settings_btn):
-            bar.addWidget(b)
-        bar.addStretch(1)
+        files = CommandBar().add(self.new_btn, self.rename_btn, self.delete_btn, self.folder_btn)
+        files.setMaximumWidth(220)
+        left.addWidget(files)
+        bar = CommandBar().add(self.save_btn, self.revert_btn, self.check_btn, self.run_btn, main=True).add_right(self.settings_btn)
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.editor)
         split.addWidget(self.output)
@@ -200,10 +196,14 @@ class PlaybookEditorTab(QWidget):
         remember_sizes(split, "playbook_editor")
         right = QVBoxLayout()
         right.addWidget(self.title)
-        right.addLayout(bar)
+        right.addWidget(bar)
         right.addWidget(split, 1)
         right.addWidget(self.verdict)
+        for column in (left, right):
+            column.setSpacing(8)
         lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(16)
         lay.addLayout(left)
         lay.addLayout(right, 1)
         self.live = QTimer(self)                  # the YAML is checked a moment after typing stops

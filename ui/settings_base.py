@@ -111,9 +111,11 @@ def tidy(page, combo_min=360):
     """Stop buttons and boxes from stretching across a wide window: a drop-down, a number box or a button is only as wide as what it says.
     Text boxes and tables are left alone, so they still take the room."""
     from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QPushButton, QToolButton
-    for w in page.findChildren(QComboBox):
+    from ui.kit import Field, Joined
+    free = lambda w: not isinstance(w.parentWidget(), (Field, Joined))      # (in a FormGrid the columns say how wide)
+    for w in filter(free, page.findChildren(QComboBox)):
         w.setMaximumWidth(max(combo_min, w.sizeHint().width() + 40))
-    for w in page.findChildren(QSpinBox) + page.findChildren(QDoubleSpinBox):
+    for w in filter(free, page.findChildren(QSpinBox) + page.findChildren(QDoubleSpinBox)):
         w.setMaximumWidth(max(180, w.sizeHint().width() + 30))
     for w in page.findChildren(QPushButton) + page.findChildren(QToolButton):
         if hasattr(w, "set_labels"):                      # a group picker: its text changes with what is ticked
