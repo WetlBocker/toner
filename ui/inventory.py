@@ -187,7 +187,6 @@ class InventoryTab(InventoryFiles, QWidget):
         self.pane.edit_all.connect(self.bulk_edit)
         self.split = QSplitter(Qt.Orientation.Horizontal)
         self.split.setChildrenCollapsible(False)
-        self.split.setHandleWidth(1)
         self.split.addWidget(self.stack)
         self.split.addWidget(self.pane)
         self.split.setStretchFactor(0, 1)

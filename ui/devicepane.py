@@ -104,7 +104,7 @@ class DetailsPane(QWidget):
         fl.addWidget(self.placeholder, 1)
         fl.addWidget(self.many)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(SPACE["gap"] - 1, 0, 0, 0)             # (1: the line the splitter is dragged by)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(frame)
         lay.addStretch(1)                                              # the card ends under its content, like the list beside it
         self.set_device(None)
@@ -132,7 +132,7 @@ class DetailsPane(QWidget):
         health = db.device_health()
         states = [(health.get(d["name"]) or {}).get("status") for d in self.chosen]
         parts = [f"{states.count(s)} {s}" for s in ("FAIL", "ERROR", "WARN", "OK") if s in states]
-        self.placeholder.setText(f"{len(self.chosen)} devices selected" + (f"\n{', '.join(parts)}" if parts else ""))
+        self.placeholder.setText(f"<b>{len(self.chosen)} devices selected</b>" + (f"<br>{', '.join(parts)}" if parts else ""))
 
     def set_device(self, dev):
         """Show this device, or the placeholder for None."""

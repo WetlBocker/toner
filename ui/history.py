@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import pyqtgraph as pg
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFrame, QLabel, QPushButton, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                QSplitter, QTabWidget, QTableWidget, QTreeView, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 from core import backup, db, display, heatgrid, reports, scope, trends
 from core.chartkinds import across_kind, over_time_kind, shown_name, stored_names
@@ -20,6 +20,7 @@ from ui import theme
 from ui.detaillist import DetailList
 from ui.toast import toast
 from ui.kit import CommandBar
+from ui.theme import SPACE
 from ui.widgets import EmptyHint, FlowLayout, GroupPicker, StatusDelegate, flow, remember_sizes
 from ui.finder import FilterButton, SearchBox, device_sections, listed_devices, shown_devices, wants_archived
 from ui import chartspec
@@ -160,7 +161,7 @@ class TrendChart(QFrame):
         self.series, self.th, self.marks = [], None, []    # series: [(check name, [(time, value)], colour)]; marks: [(time, value)] in red
         self.hover = None                          # index of the run under the mouse
         self.stamps, self.curves = [], {}
-        self.setMinimumSize(320, 230)
+        self.setMinimumSize(260, 230)
         self.setObjectName("trendChart")
         self.caption = QLabel()
         self.caption.setProperty("muted", True)
@@ -633,7 +634,7 @@ class RowsModel(QAbstractItemModel):
         if not index.isValid():
             return None
         n = self.node(index)
-        if role == Qt.ItemDataRole.FontRole and n[0] == "dev":
+        if role == Qt.ItemDataRole.FontRole and n[0] == "dev" and index.column() == 0:      # the device's name, as in Results
             f = QFont()
             f.setBold(True)
             return f
@@ -720,7 +721,7 @@ class HistoryTab(QWidget):
         self.range.changed.connect(self._range_changed)
         self.model = RowsModel()
         self.detail = QTreeView()                                           # a row per device, closed; its checks under it, their runs under those
-        self.detail.fit_keep = (0,)                                         # beside the charts it is narrow: the device's name is read first (ui.tablefit)
+        self.detail.fit_keep = (0, 2)                                       # beside the charts it is narrow: the device's name is read first (ui.tablefit)
         self.detail.setAccessibleName("Checks by device")
         self.detail.setModel(self.model)
         self.detail.setUniformRowHeights(True)
@@ -763,7 +764,7 @@ class HistoryTab(QWidget):
         self.trend_btn.clicked.connect(self.export_trend)
         self.report_label = QLabel("Report")
         self.report_label.setProperty("muted", True)
-        bar = flow(self.report_label, self.csv_btn, self.html_btn, self.pdf_btn, self.trend_period, self.trend_btn)
+        reports_bar = CommandBar().add(self.report_label, self.csv_btn, self.html_btn, self.pdf_btn, self.trend_period, self.trend_btn)
         low = QWidget()
         lowl = QVBoxLayout(low)
         lowl.setContentsMargins(0, 0, 0, 0)
@@ -774,14 +775,19 @@ class HistoryTab(QWidget):
         lowl.addWidget(self.capped)
         lowl.addWidget(self.detail, 1)
         self.empty = EmptyHint(self.detail, "No runs yet", "Press Run checks (Results tab) to start the history", wrap=True)
-        lowl.addLayout(bar)
 
         over_time = QWidget()
         rl = QVBoxLayout(over_time)
-        rl.setContentsMargins(0, 8, 0, 0)
-        for w in (self.dev, self.chk):               # share the width, and wrap when the pane is narrow
+        rl.setContentsMargins(0, SPACE["gap"], 0, 0)
+        picks = QGridLayout()                        # one under the other, their boxes in line and as wide as the pane
+        rl.addLayout(picks)
+        picks.setHorizontalSpacing(SPACE["row"])
+        picks.setVerticalSpacing(SPACE["control"])
+        picks.setColumnStretch(1, 1)
+        for n, (words, w) in enumerate((("Device", self.dev), ("Check", self.chk))):
             w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        rl.addLayout(flow("Device", self.dev, "Check", self.chk))
+            picks.addWidget(QLabel(words), n, 0)
+            picks.addWidget(w, n, 1)
         rl.addWidget(self.panels, 1)                                        # a panel per ticked check, each drawn as its kind
         # Across devices: each device's latest reading of the check picked here (or its average), drawn as the check's kind; not the range
         self.compare_check = QComboBox()
@@ -795,7 +801,7 @@ class HistoryTab(QWidget):
         self.compare_names, self.compare_gauges, self.compare_rings, self.compare_table, self.compare_detail = [], [], [], None, None
         across = QWidget()
         al = QVBoxLayout(across)
-        al.setContentsMargins(0, 8, 0, 0)
+        al.setContentsMargins(0, SPACE["gap"], 0, 0)
         al.addLayout(flow("Check", self.compare_check, self.compare_switch))
         al.addWidget(self.compare_area, 1)
         # Failures: when problems happen (weekday by hour) and where (the devices with most), over the trend period
@@ -812,7 +818,7 @@ class HistoryTab(QWidget):
         self._fail_rows, self._fail_worst = [], []
         fails = QWidget()
         fl = QVBoxLayout(fails)
-        fl.setContentsMargins(0, 8, 0, 0)
+        fl.setContentsMargins(0, SPACE["gap"], 0, 0)
         fl.addLayout(flow("Period", self.fail_period))
         fl.addWidget(self.fail_when, 1)
         fl.addWidget(self.fail_where, 1)
@@ -821,7 +827,6 @@ class HistoryTab(QWidget):
         fails_page.setFrameShape(QScrollArea.Shape.NoFrame)
         fails_page.setWidget(fails)
         self.chart_tabs = QTabWidget()
-        self.chart_tabs.setDocumentMode(True)
         self.chart_tabs.addTab(over_time, "Over time")
         self.chart_tabs.addTab(across, "Across devices")
         self.chart_tabs.addTab(fails_page, "Failures")
@@ -830,12 +835,13 @@ class HistoryTab(QWidget):
         split = QSplitter()
         split.addWidget(low)
         split.addWidget(right)
-        split.setSizes([450, 450])
+        split.setSizes([645, 305])
         remember_sizes(split, "history")
         self.bar = CommandBar().add(self.range, self.expand_btn, self.collapse_btn).add_right(self.find, self.funnel)
         lay = QVBoxLayout(self)
         lay.addWidget(self.bar)
         lay.addWidget(split, 1)                 # the page takes all the height: without the stretch the header drifts down the window
+        lay.addWidget(reports_bar)
         self.refresh()
 
     def _group_names(self):

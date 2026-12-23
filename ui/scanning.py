@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenu, QPushButton, QTre
 
 from core import advisories, db, reports, scope
 from ui import chartspec, cvecheck
+from ui.theme import SPACE
 from ui.finder import listed_devices, shown_devices
 from drivers.base import SEVERITY
 from ui.results import ROLE, ResultsTab
@@ -69,7 +70,7 @@ class ScanningTab(ResultsTab):
         self.charts = QWidget()
         cl = QHBoxLayout(self.charts)
         cl.setContentsMargins(0, 0, 0, 0)
-        cl.setSpacing(12)
+        cl.setSpacing(SPACE["gap"])
         cl.addWidget(self.vendor_chart, 1)
         cl.addWidget(self.cvss_chart, 1)
         lay = self.layout()

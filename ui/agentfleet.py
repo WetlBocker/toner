@@ -43,6 +43,7 @@ class AgentFleet(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.fit_fill = self.NOTES                   # (ui.tablefit)
         hh = self.table.horizontalHeader()
         hh.setStretchLastSection(False)
         for col in range(len(self.COLS)):

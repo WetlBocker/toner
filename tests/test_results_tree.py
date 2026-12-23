@@ -4,6 +4,8 @@ import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if _sys.platform == "win32":          # the offscreen platform finds no fonts on Windows by itself, and the widths checked here are of words
+    _os.environ.setdefault("QT_QPA_FONTDIR", _os.path.join(_os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 import os, sys, time
 pass
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = SP + (r"\rt%d.db").replace("\\", os.sep) % int(time.time())

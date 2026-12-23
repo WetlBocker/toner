@@ -73,7 +73,7 @@ class ResultsTab(QWidget):
     VALUE = 3                                                                    # (Value stays a column, hidden unless chosen, for a plain copy)
     EXPLAIN = "FAIL means the check ran and the device failed it. ERROR means Toner couldn't run the check, for example the device didn't answer."
     NA_BUNDLE = "Checks that do not apply to this device, folded away; open the row to see them"
-    ORG = 5
+    MESSAGE, ORG = 4, 5
     FILTERS = ["All results", "Problems only", "Warnings", "Failing", "Healthy devices"]
     FILTER_KEYS = {"all": 0, "problems": 1, "warn": 2, "fail": 3, "healthy": 4}
     # what the Scanning section says and does differently (ui/scanning.py)
@@ -93,6 +93,7 @@ class ResultsTab(QWidget):
         self.table.setColumnCount(len(self.COLS))
         self.table.setHeaderLabels(self.COLS)
         self.table.header().setStretchLastSection(False)
+        self.table.fit_fill = self.MESSAGE       # the message takes the width the others leave (ui.tablefit)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setUniformRowHeights(True)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -139,7 +140,6 @@ class ResultsTab(QWidget):
         self.header.context = self.summary
         self.summary.setWordWrap(True)
         self.summary.setMinimumWidth(80)
-        self.header.add(self.chips)
         folds = []
         for text, fn in (("Expand all", self.expand_all), ("Collapse all", lambda: self.table.collapseAll())):
             b = QPushButton(text)
@@ -151,6 +151,7 @@ class ResultsTab(QWidget):
         lay = QVBoxLayout(self)
         lay.addWidget(self.header)
         lay.addWidget(self.bar)
+        lay.addWidget(self.chips)
         lay.addWidget(self.table, 1)
         lay.addWidget(self.explain)
         lay.addStretch(0)                        # the list grows to its rows (fit_rows caps it); the page's spare height stays empty below

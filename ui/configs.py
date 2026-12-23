@@ -3,11 +3,11 @@
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from core import audit, backup, db, display, scope
 from ui import theme
 from ui.kit import CommandBar
-from ui.widgets import EmptyHint, FlowLayout, filling, remember_sizes
+from ui.widgets import EmptyHint, filling, remember_sizes
 from ui.panels import fit_rows
 from ui.finder import FilterButton, SearchBox, device_sections, listed_devices, shown_devices, wants_archived
 from ui.toast import toast
@@ -152,6 +152,7 @@ class ConfigsTab(QWidget):
         for col, mode in ((0, hh.ResizeMode.ResizeToContents), (1, hh.ResizeMode.Stretch), (2, hh.ResizeMode.ResizeToContents),
                           (3, hh.ResizeMode.ResizeToContents), (4, hh.ResizeMode.ResizeToContents), (5, hh.ResizeMode.ResizeToContents)):
             hh.setSectionResizeMode(col, mode)
+        self.devs.fit_keep = (0, 4)                    # (ui.tablefit) the device's name and its state are read first
         self.devs.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.vers.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.devs.itemSelectionChanged.connect(self.show_versions)
@@ -178,19 +179,13 @@ class ConfigsTab(QWidget):
         self.copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(self.text.toPlainText()))
         self.prune_btn.clicked.connect(self.prune)
 
-        self.bar = CommandBar().add(self.run_btn, self.one_btn, self.search_btn, self.status, main=True).add_right(self.find, self.funnel)
-        right_bar = FlowLayout()                   # wraps in a narrow window, so the pane never grows over the device list
+        self.bar = CommandBar().add(self.run_btn, self.one_btn, self.search_btn, self.prune_btn, self.status, main=True).add_right(self.find, self.funnel)
         show = QWidget()                               # "Show" stays beside its list when the bar wraps
         sl = QHBoxLayout(show)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.addWidget(QLabel("Show"))
         sl.addWidget(self.view)
-        right_bar.addWidget(show)
-        self.note.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        right_bar.addWidget(self.note)
-        right_bar.addWidget(self.copy_btn)
-        right_bar.addWidget(self.save_btn)
-        right_bar.addWidget(self.prune_btn)
+        right_bar = CommandBar().add(show, self.note).add_right(self.copy_btn, self.save_btn)       # wraps in a narrow window
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
@@ -199,7 +194,7 @@ class ConfigsTab(QWidget):
         box = QWidget()
         bl = QVBoxLayout(box)
         bl.setContentsMargins(0, 0, 0, 0)
-        bl.addLayout(right_bar)
+        bl.addWidget(right_bar)
         bl.addWidget(self.text, 1)
         rsplit.addWidget(box)
         rsplit.setSizes([170, 450])
@@ -215,7 +210,7 @@ class ConfigsTab(QWidget):
         split.addWidget(right)
         self.devs.setMinimumWidth(440)                 # the device name keeps room to be read; the other columns fit their contents
         split.setCollapsible(0, False)
-        split.setSizes([470, 680])                     # the versions side keeps its bar on one line in an ordinary window
+        split.setSizes([510, 440])                     # every column of the list can be read in an ordinary window
         remember_sizes(split, "configs")
         lay = QVBoxLayout(self)
         lay.addWidget(self.bar)

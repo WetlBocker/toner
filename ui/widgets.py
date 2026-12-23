@@ -1,7 +1,8 @@
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QIconEngine, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLayout, QLineEdit,
-                               QAbstractItemView, QFormLayout, QMenu, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton,
+                               QAbstractItemView, QFormLayout, QMenu, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionToolButton,
+                               QStyleOptionViewItem, QStylePainter, QToolButton,
                                QVBoxLayout, QWidget, QWidgetAction)
 import types
 from contextlib import contextmanager
@@ -467,13 +468,14 @@ class StatChips(QWidget):
         self.labels = {s: _Chip() for s in self.KEYS}
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(8)
         for key, lab in self.labels.items():
             lab.setToolTip(self.TIPS[key])
             lab.setCursor(Qt.CursorShape.PointingHandCursor)
             lab.clicked.connect(lambda k=key: self.pick(k))
             lay.addWidget(lab)
-        self.setFixedHeight(34)                               # the height of the header line: beside a context that wraps they grew into boxes
+        lay.addStretch(1)
+        self.setFixedHeight(32)                               # as tall as a button
         self.set_counts({})
 
     def pick(self, key):
@@ -769,6 +771,17 @@ class GroupPicker(QToolButton):
         self.menu = QMenu(self)
         self.setMenu(self.menu)
         self._update_text()
+
+    def paintEvent(self, _e):
+        """Its words start at the left, as a drop-down's do (a tool button centres them)."""
+        p, o = QStylePainter(self), QStyleOptionToolButton()
+        self.initStyleOption(o)
+        words, o.text = o.text, ""
+        p.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, o)
+        r = self.rect().adjusted(9, 0, -26, 0)                              # (a drop-down's padding; 26: the arrow)
+        role = o.palette.ColorRole.ButtonText
+        p.drawItemText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, o.palette, self.isEnabled(),
+                       self.fontMetrics().elidedText(words, Qt.TextElideMode.ElideRight, r.width()), role)
 
     def set_labels(self, labels):
         """Rebuild the list, keeping ticks for labels that still exist. Does not emit."""
