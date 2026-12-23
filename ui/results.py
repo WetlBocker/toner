@@ -2,7 +2,7 @@ import time
 
 from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QKeySequence, QPalette, QShortcut
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 from core import db, display, reports, scope
 from core.alerts import base as device_of
 from core.runner import run_all
@@ -11,7 +11,8 @@ from ui.columns import ColumnChooser
 from ui import status as st
 from ui import motion
 from ui import theme
-from ui.widgets import EmptyHint, RefreshButton, SectionHeader, StatChips, StatusDelegate, flow
+from ui.kit import CommandBar
+from ui.widgets import EmptyHint, RefreshButton, SectionHeader, StatChips, StatusDelegate
 from ui.panels import fit_rows
 
 
@@ -149,19 +150,12 @@ class ResultsTab(QWidget):
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, fn=fn: fn())
             folds.append(b)
-        self.bar = bar = flow(self.run_btn, *folds, self.schedule_note)      # wraps in a narrow window
-        row = QHBoxLayout()
-        row.addLayout(bar, 1)
-        side = QHBoxLayout()                           # the search box and the funnel, level with each other beside the first row of
-        side.addWidget(self.find, 1)                   # buttons when the buttons wrap (on the right, as on Inventory)
-        side.addWidget(self.funnel)
-        row.addLayout(side, 1)
-        row.setAlignment(side, Qt.AlignmentFlag.AlignTop)
+        self.bar = CommandBar().add(self.run_btn, *folds, self.schedule_note, main=True).add_right(self.find, self.funnel)
         self.refresh_btn = RefreshButton(self.reload)
         self.header.add(self.refresh_btn)
         lay = QVBoxLayout(self)
         lay.addWidget(self.header)
-        lay.addLayout(row)
+        lay.addWidget(self.bar)
         lay.addWidget(self.table, 1)
         lay.addWidget(self.explain)
         lay.addStretch(0)                        # the list grows to its rows (fit_rows caps it); the page's spare height stays empty below

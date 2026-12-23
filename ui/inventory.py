@@ -19,6 +19,7 @@ from core.runner import run_one
 from ui.orgpick import OrgPicker
 from ui.panels import ProgressLine
 from ui.pingpop import ping_popup
+from ui.kit import CommandBar
 from ui.widgets import add_tools_menu, can_connect, gate_push
 from ui.toast import toast
 from ui import status as st
@@ -1173,13 +1174,13 @@ class InventoryTab(QWidget):
         QShortcut(QKeySequence("F2"), self.table, activated=self.rename_folder, context=here)
         QShortcut(QKeySequence("Delete"), self.table, activated=self.delete, context=here)
 
-        bar = QHBoxLayout()
+        bar = CommandBar()
         self.buttons = {}
         for text, fn in (("Add", self.add), ("Edit", self.edit), ("Details", self.show_details), ("Delete", self.delete),
                          ("New folder", self.new_folder)):
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, fn=fn: fn())
-            bar.addWidget(b)
+            bar.add(b, main=text == "Add")
             self.buttons[text] = b
         self.more = QPushButton("More")                  # what is used now and then, so the row never outgrows a narrow window
         more_menu = QMenu(self.more)
@@ -1192,12 +1193,10 @@ class InventoryTab(QWidget):
             else:
                 self.more_actions[text] = more_menu.addAction(text, fn)
         self.more.setMenu(more_menu)
-        bar.addWidget(self.more)
-        bar.addStretch()
+        bar.add(self.more)
         self.search.setMinimumWidth(96)                 # (Linux fonts are wider: the row still fits a 900-pixel window)
         self.search.setMaximumWidth(280)
-        bar.addWidget(self.search, 1)
-        bar.addWidget(self.filter_btn)
+        bar.add_right(self.search, self.filter_btn)
         self.search.textChanged.connect(lambda _: self._search_timer.start())
         self._search_timer = QTimer(self)               # wait for a pause in typing, then rebuild once
         self._search_timer.setSingleShot(True)
@@ -1226,9 +1225,7 @@ class InventoryTab(QWidget):
         self.views_w = QWidget()
         self.views_w.setLayout(views)
         views.setContentsMargins(0, 0, 0, 0)
-        self.bar_w = QWidget()
-        self.bar_w.setLayout(bar)
-        bar.setContentsMargins(0, 0, 0, 0)
+        self.bar_w = bar
         self.no_vendor = QLabel()                        # how many devices the checks skip because they have no vendor yet
         self.no_vendor.setProperty("muted", True)
         self.no_vendor.setWordWrap(True)

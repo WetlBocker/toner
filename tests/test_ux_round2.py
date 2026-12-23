@@ -136,13 +136,24 @@ check("Delete has moved into the More menu (the row stays one line)", "Delete" i
 print("== section headers")
 for attr, title in w.HEADERS:
     h = w.headers[attr]
-    check(f"{title} has the same header", h.title.text() == f"Global - {title}" and h.title.property("title") is True and widget_at(getattr(w, attr).layout(), 0) is h)
+    section = getattr(w, attr); page = section.page_name() if hasattr(section, "page_name") else ""
+    check(f"{title} has the same header, and its title says where you are", h.title.text() == (f"{title} > {page}" if page else title) and h.title.property("title") is True and widget_at(getattr(w, attr).layout(), 0) is h)
+check("...the pages in Tools, Automation/AI and Settings included", all(w.headers[a].title.text().count(" > ") == 1 for a in ("tools", "automation", "settings")))
+for sub, go in ((w.tools, lambda: w.tools.tabs.setCurrentWidget(w.tools.subnet)), (w.settings, lambda: w.settings.select_page("Appearance"))):
+    go(); app.processEvents()
+check("...and they follow the page", w.headers["tools"].title.text() == "Tools > Subnet Calculator" and w.headers["settings"].title.text() == "Settings > Appearance",
+      (w.headers["tools"].title.text(), w.headers["settings"].title.text()))
+bars = {"Overview": d.bar, "Results": r.bar, "Scanning": w.scanning.bar, "Inventory": w.inventory.bar_w, "Configs": w.configs.bar, "Sessions": w.sessions.bar, "History": w.history.bar}
+from PySide6.QtWidgets import QAbstractButton as _Any
+mains = {n: [b for b in bar.findChildren(_Any) if b.property("primary")] for n, bar in bars.items()}
+check("a section's buttons are in one bar with one main button (History has none: it only shows)", all(len(m) == (n != "History") for n, m in mains.items()), {n: len(m) for n, m in mains.items()})
+check("...the main one first", all(bar.lay.itemAt(0).widget() is mains[n][0] for n, bar in bars.items() if mains[n]))
 w.update_headers()
 check("the Inventory's says how the devices are doing", w.headers["inventory"].context.text() == "5 devices, 2 failing, 1 with warnings", w.headers["inventory"].context.text())
-check("Results has one too, with its summary as the context", r.header.title.text() == "Global - Results" and r.header.context is r.summary)
+check("Results has one too, with its summary as the context", r.header.title.text() == "Results" and r.header.context is r.summary)
 from PySide6.QtWidgets import QPushButton as _Button
 from ui.widgets import SectionHeader
-sh = SectionHeader("Global - Results", "Latest results for 13 devices, from 2026-11-14 01:28 (31 min ago). Run checks for fresh ones.")
+sh = SectionHeader("Global results", "Latest results for 13 devices, from 2026-11-14 01:28 (31 min ago). Run checks for fresh ones.")
 wide = _Button("x"); wide.setFixedWidth(420)
 sh.add(wide)
 sh.resize(1100, 60); sh.show(); app.processEvents()
@@ -224,8 +235,13 @@ check("the sidebar offers Global and the organizations", [w.tabs.org.itemText(i)
       and w.tabs.org.isVisibleTo(w.tabs.side))
 w.tabs.org.setCurrentIndex(1); app.processEvents()
 check("picking one is remembered; the window title stays Toner", ORGS.current() == a_org and w.windowTitle() == "Toner")
-check("every section's title names it", w.headers["inventory"].title.text() == "Acme Dental - Inventory" and d.title.text() == "Acme Dental - Overview"
-      and r.header.title.text() == "Acme Dental - Results", (w.headers["inventory"].title.text(), d.title.text()))
+every = [*w.headers.values(), d.header, r.header, w.scanning.header]
+check("the switcher names it, and the titles don't repeat it", w.tabs.org.currentText() == "Acme Dental" and w.headers["inventory"].title.text() == "Inventory"
+      and not any(h.org.isVisibleTo(h) for h in every))
+w.tabs.setCollapsed(True); app.processEvents()
+check("with the sidebar folded to icons, every section names it over its title", all(h.org.isVisibleTo(h) and h.org.text() == "Acme Dental" for h in every))
+w.tabs.setCollapsed(False); app.processEvents()
+check("...and no longer once the switcher can be read again", not any(h.org.isVisibleTo(h) for h in every))
 check("the Overview counts only its devices", d.cards["devices"].value.text() == "3" and sorted(d.names) == ["acme-fw", "acme-sw1"], (d.cards["devices"].value.text(), d.names))
 check("Results shows only its devices, and says so", sorted(r.table.topLevelItem(i).text(0) for i in range(r.table.topLevelItemCount())) == ["acme-dc", "acme-fw", "acme-sw1"]
       and "3 devices" in r.summary.text() and r.chips.counts.get("ERROR", 0) == 0, r.summary.text())
@@ -248,7 +264,7 @@ check("a run covers only its devices", ran[-1] == ["acme-dc", "acme-fw", "acme-s
 r._active = False
 r.run_btn.setEnabled(True)
 w.tabs.org.setCurrentIndex(0); app.processEvents()
-check("Global shows everything again", ORGS.current() == 0 and d.cards["devices"].value.text() == "5" and w.headers["inventory"].title.text() == "Global - Inventory")
+check("Global shows everything again", ORGS.current() == 0 and d.cards["devices"].value.text() == "5" and w.tabs.org.currentText() == "Global")
 r._start([], scheduled=False)
 check("a run in Global covers every organization", ran[-1] == ["acme-dc", "acme-fw", "acme-sw1", "globex-pa", "globex-sw"], ran)
 r._active = False

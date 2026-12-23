@@ -50,9 +50,9 @@ class ScanningTab(ResultsTab):
         self.cve_btn = QPushButton(cvecheck.TITLE)
         self.cve_btn.setToolTip("Checks whether the devices shown are affected by the CVEs you enter")
         self.cve_btn.clicked.connect(self.check_cves)
-        self.bar.insertWidget(self.bar.indexOf(self.run_btn) + 1, self.cve_btn)       # next to Scan
+        self.bar.insert_after(self.run_btn, self.cve_btn)
         self.cve_dialog = None
-        self.bar.addWidget(self.export_btn)
+        self.bar.add(self.export_btn)
         self.table.itemDoubleClicked.connect(lambda item, _col: self.open_link(item))
         # Two charts over the list, from the rows shown: advisories by vendor (how bad), and the CVSS scores (how many at each level).
         self.charts_btn = QPushButton("Charts")
@@ -60,7 +60,7 @@ class ScanningTab(ResultsTab):
         self.charts_btn.setChecked(bool(db.get_setting("scanning_charts")))
         self.charts_btn.setToolTip("Show or hide the charts over the list")
         self.charts_btn.toggled.connect(self._toggle_charts)
-        self.bar.addWidget(self.charts_btn)
+        self.bar.add(self.charts_btn)
         self.vendor_chart = ChartView(min_height=230)
         self.vendor_chart.setAccessibleName("Advisories by vendor")
         self.vendor_chart.clicked.connect(self._vendor_clicked)

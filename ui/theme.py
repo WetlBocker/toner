@@ -80,6 +80,7 @@ def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
     t["fail_text"] = max(("#ffffff", "#000000"), key=lambda c: themes.contrast(c, t["fail"]))
     t["fail_hover"] = themes.mix(t["fail"], "#ffffff" if dark else "#000000", 0.12)
     t["chev_down"] = icons.png_path("chev-down", t["muted"])
+    t["chev_on"] = icons.png_path("chev-down", t["accent_text"])
     t["check"] = icons.png_path("check", t["accent_text"])
     t["chev_up"] = icons.png_path("chev-up", t["muted"])
     t.update(SHAPE)
@@ -131,14 +132,14 @@ QToolButton { min-height: %(ctl_less)spx; }                 /* (Qt gives it 3 px
 QPushButton:hover, QToolButton:hover { background: %(hover)s; }
 QPushButton:pressed, QToolButton:pressed { background: %(pressed)s; color: %(muted)s; }
 QPushButton:disabled, QToolButton:disabled { color: %(muted)s; background: transparent; border-color: %(border)s; }
-QPushButton[primary="true"], QPushButton:default {
+QPushButton[primary="true"], QToolButton[primary="true"], QPushButton:default {
     background: %(accent)s; color: %(accent_text)s; border: 1px solid %(accent)s;
 }
-QPushButton[primary="true"] { font-weight: 600; }
+QPushButton[primary="true"], QToolButton[primary="true"] { font-weight: 600; }
 /* (only a button marked primary is bold: a dialog makes a button its default after sizing it, so bold text there would not fit) */
-QPushButton[primary="true"]:hover, QPushButton:default:hover { background: %(accent_hover)s; border-color: %(accent_hover)s; }
-QPushButton[primary="true"]:pressed, QPushButton:default:pressed { background: %(accent_pressed)s; border-color: %(accent_pressed)s; }
-QPushButton[primary="true"]:disabled, QPushButton:default:disabled { background: %(surface2)s; color: %(muted)s; border-color: %(border)s; }
+QPushButton[primary="true"]:hover, QToolButton[primary="true"]:hover, QPushButton:default:hover { background: %(accent_hover)s; border-color: %(accent_hover)s; }
+QPushButton[primary="true"]:pressed, QToolButton[primary="true"]:pressed, QPushButton:default:pressed { background: %(accent_pressed)s; border-color: %(accent_pressed)s; }
+QPushButton[primary="true"]:disabled, QToolButton[primary="true"]:disabled, QPushButton:default:disabled { background: %(surface2)s; color: %(muted)s; border-color: %(border)s; }
 QPushButton:checked { background: %(accent_soft)s; border-color: %(accent)s; }
 QPushButton[segment="true"] { padding: 3px 9px; border-radius: 0; background: %(surface2)s; color: %(muted)s; border: 1px solid %(border)s; margin-left: -1px; }
 QPushButton[segment="true"]:checked { background: %(surface)s; color: %(text)s; border-bottom: 2px solid %(accent)s; }
@@ -156,9 +157,10 @@ QToolButton[popupMode="2"] { padding-right: 26px; }
    back, so nothing moves */
 QPushButton[kbfocus="true"], QPushButton[primary="true"][kbfocus="true"], QPushButton:default[kbfocus="true"], QPushButton[ghost="true"][kbfocus="true"],
 QPushButton[flat="true"][kbfocus="true"], QPushButton[outline="true"][kbfocus="true"], QPushButton[danger="true"][kbfocus="true"],
-QToolButton[kbfocus="true"] { border: 2px solid %(ring)s; padding: %(pad_ring)s; }
+QToolButton[kbfocus="true"], QToolButton[primary="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: %(pad_ring)s; }
 QPushButton[segment="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 2px 8px; }
 QToolButton[popupMode="2"][kbfocus="true"] { padding-right: 25px; }
+QToolButton[primary="true"]::menu-indicator, QPushButton[primary="true"]::menu-indicator { image: url(%(chev_on)s); }
 QToolButton::menu-indicator { image: url(%(chev_down)s); subcontrol-origin: padding; subcontrol-position: center right; right: 8px; width: 12px; height: 12px; }
 
 /* ---- inputs ---- */

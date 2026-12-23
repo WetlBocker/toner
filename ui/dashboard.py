@@ -9,7 +9,8 @@ import html
 
 from core import acks, audit, backup, db, display, fleet, maintenance, notify, perms, scope, vendors
 from ui import icons, theme
-from ui.widgets import EmptyHint, FlowLayout, RefreshButton, StatusDelegate, add_tools_menu, can_connect, filling
+from ui.kit import CommandBar
+from ui.widgets import EmptyHint, FlowLayout, RefreshButton, SectionHeader, StatusDelegate, add_tools_menu, can_connect, filling
 from ui import status as st
 from ui import motion
 from ui import glance
@@ -263,22 +264,15 @@ class DashboardTab(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.title = QLabel("Overview")
-        self.title.setProperty("title", True)
-        self.when = QLabel("")
-        self.when.setProperty("muted", True)
+        self.header = SectionHeader("Overview")
+        self.title, self.when = self.header.title, self.header.context
         self.run_btn = QPushButton("Run checks")
-        self.run_btn.setProperty("primary", True)
         self.backup_btn = QPushButton("Back up configs")
         self.run_btn.clicked.connect(self.run_requested)
         self.backup_btn.clicked.connect(self.backup_requested)
-        head = QHBoxLayout()
-        head.addWidget(self.title)
-        head.addWidget(self.when, 1)
         self.refresh_btn = RefreshButton(self.refresh)                  # the page again from what is stored
-        head.addWidget(self.refresh_btn)
-        head.addWidget(self.backup_btn)
-        head.addWidget(self.run_btn)
+        self.header.add(self.refresh_btn)
+        self.bar = CommandBar().add(self.run_btn, self.backup_btn, main=True)
         self.progress = ProgressLine()                                  # fills under the header while checks run
         self.checking = set()
 
@@ -439,7 +433,8 @@ class DashboardTab(QWidget):
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidget(body)
         lay = QVBoxLayout(self)
-        lay.addLayout(head)
+        lay.addWidget(self.header)
+        lay.addWidget(self.bar)
         lay.addWidget(self.progress)
         lay.addWidget(scroll, 1)
         self.refresh()

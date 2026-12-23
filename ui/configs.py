@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDial
                                QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from core import audit, backup, db, display, scope
 from ui import theme
+from ui.kit import CommandBar
 from ui.widgets import EmptyHint, FlowLayout, filling, remember_sizes
 from ui.panels import fit_rows
 from ui.finder import FilterButton, SearchBox, device_sections, listed_devices, shown_devices, wants_archived
@@ -177,16 +178,8 @@ class ConfigsTab(QWidget):
         self.copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(self.text.toPlainText()))
         self.prune_btn.clicked.connect(self.prune)
 
-        top = QHBoxLayout()
-        top.setSpacing(10)
-        top.addWidget(self.run_btn)
-        top.addWidget(self.one_btn)
-        top.addWidget(self.search_btn)
-        top.addSpacing(8)
-        top.addWidget(self.status, 1)
-        top.addWidget(self.find, 1)                    # on the right, as on Inventory
-        top.addWidget(self.funnel)
-        right_bar = FlowLayout(8, 6)                   # wraps in a narrow window, so the pane never grows over the device list
+        self.bar = CommandBar().add(self.run_btn, self.one_btn, self.search_btn, self.status, main=True).add_right(self.find, self.funnel)
+        right_bar = FlowLayout()                   # wraps in a narrow window, so the pane never grows over the device list
         show = QWidget()                               # "Show" stays beside its list when the bar wraps
         sl = QHBoxLayout(show)
         sl.setContentsMargins(0, 0, 0, 0)
@@ -225,7 +218,7 @@ class ConfigsTab(QWidget):
         split.setSizes([470, 680])                     # the versions side keeps its bar on one line in an ordinary window
         remember_sizes(split, "configs")
         lay = QVBoxLayout(self)
-        lay.addLayout(top)
+        lay.addWidget(self.bar)
         lay.addWidget(split, 1)
         self.names = []
         self.refresh()

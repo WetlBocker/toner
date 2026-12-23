@@ -305,6 +305,10 @@ class SettingsTab(QWidget):
         """The pages in the order the list shows them."""
         return [self.nav.item(r).text() for r in range(self.nav.count()) if self._index_of(r) is not None and not self._role_hidden(self._index_of(r))]
 
+    def page_name(self):
+        """The page in view, for the section's title."""
+        return self.pages[self.stack.currentIndex()].title if 0 <= self.stack.currentIndex() < len(self.pages) else ""
+
     def select_page(self, title, tab=""):
         """Open a page by its name in the list. `tab` opens one of its tabs (Checks > Schedule)."""
         title, _, inline = title.partition("/")                          # "Checks/Schedule" works as well as ("Checks", "Schedule")

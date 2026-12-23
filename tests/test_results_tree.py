@@ -126,7 +126,8 @@ check("and not as a problem", [t.text(0) for t in tops()] == ["edge-fw"], [t.tex
 w.show_filter("all")
 print("== a toolbar that wraps keeps the search box level with the funnel, on the first row")
 w.resize(560, 600); w.show(); app.processEvents(); app.processEvents()
-rows_y = {w.bar.itemAt(i).widget().y() for i in range(w.bar.count()) if w.bar.itemAt(i).widget().isVisible()}
+row = w.bar.layout()
+rows_y = {row.itemAt(i).widget().y() for i in range(row.count()) if row.itemAt(i).widget().isVisible()}
 check("(the buttons wrap at this width)", len(rows_y) > 1, rows_y)
 check("the search box and the funnel are centred on each other", abs(w.find.geometry().center().y() - w.funnel.geometry().center().y()) <= 1,
       (w.find.geometry(), w.funnel.geometry()))

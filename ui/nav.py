@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QLi
                                QStackedWidget, QStyledItemDelegate, QVBoxLayout, QWidget)
 from ui import icons, theme
 from ui import status as st
+from ui.theme import SPACE
 
 
 NAV_HEADING = 40            # a group name in the sidebar or a page list (less above the first): the room is above it, so it sits close to its own rows
@@ -167,8 +168,9 @@ class NavStack(QWidget):
     currentChanged = Signal(int)
     search_requested = Signal()
     collapsed_changed = Signal(bool)
+    names_shown = Signal(bool)                 # the sidebar shows names again, or only icons (then nothing in it names the organization)
     org_changed = Signal(int)                  # the organization picked in the switcher (0 = Global)
-    PAGE_MARGINS = (24, 20, 24, 20)
+    PAGE_MARGINS = (SPACE["page"], SPACE["gap"], SPACE["page"], SPACE["gap"])
     BOTTOM = "__bottom__"                      # the group that sits at the bottom of the sidebar (Settings, About)
 
     def __init__(self, title="Toner"):
@@ -288,6 +290,10 @@ class NavStack(QWidget):
         return self.user.fontMetrics().elidedText(self._user_name, Qt.TextElideMode.ElideRight, room)
 
     # ---------- what the sidebar shows
+    def names_organization(self):
+        """Whether the switcher can be read: it can't while the sidebar is icons only."""
+        return not self._icons_only()
+
     def collapsed(self):
         return self._collapsed
 
@@ -354,6 +360,14 @@ class NavStack(QWidget):
         self.org.setVisible(bool(orgs))
         self.org_label.setVisible(bool(orgs) and not self._icons_only())
 
+    def show_org(self, org):
+        """The switcher on this organization, when something else than the switcher picked it (no signal: it is already shown)."""
+        i = self.org.findData(org)
+        if i >= 0 and i != self.org.currentIndex():
+            self._filling = True
+            self.org.setCurrentIndex(i)
+            self._filling = False
+
     def setCollapsed(self, on):
         """The sections as icons only (names show as tooltips) or with their names."""
         on = bool(on)
@@ -403,6 +417,7 @@ class NavStack(QWidget):
             b.style().unpolish(b)
             b.style().polish(b)
         self.org_label.setVisible(on and not self.org.isHidden())
+        self.names_shown.emit(on)
         for i in range(len(self._names)):
             self._label(i, sized=False)
         self._place_spacer()
@@ -514,6 +529,7 @@ class NavStack(QWidget):
         is what Ctrl+1..9 and the stack know). NavStack.BOTTOM puts it at the bottom."""
         if widget.layout() is not None:
             widget.layout().setContentsMargins(*self.PAGE_MARGINS)
+            widget.layout().setSpacing(SPACE["row"])
             widget.layout().setSpacing(12)
         see_through(widget)
         key = group or ""
@@ -786,6 +802,11 @@ class PageStack(QWidget):
 
     def tabText(self, i):
         return self._names[i]
+
+    def page_name(self):
+        """The name of the page in view."""
+        i = self.stack.currentIndex()
+        return self.tabText(i) if i >= 0 else ""
 
     def currentWidget(self):
         i = self.stack.currentIndex()
