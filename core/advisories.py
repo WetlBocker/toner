@@ -556,8 +556,9 @@ def _hpe_limits(conditions, version):
 
 def _only_on(conditions):
     """' Only on SRX Series, vSRX Series.' for a CVE that is limited to some models or setups, else ''. At most three, each cut to LIMIT_MAX:
-    some CVEs name hundreds of models."""
-    names = list(dict.fromkeys(" ".join(re.sub(r"^\w+:", "", x).replace("_", " ").split()) for c in conditions for x in c.split(", ")))
+    some CVEs name hundreds of models. NVD writes a model as 'hpe:aruba_cx_10000-48y6c_\\(r8p13a\\)', once for each part number."""
+    names = [" ".join(re.sub(r"^\w+:|\\", "", x).replace("_", " ").split()) for c in conditions for x in re.split(r"[,;](?:\s+|$)", c)]
+    names = list(dict.fromkeys(x for x in (re.sub(r" \([a-z]\w\w\d\d[a-z]\)$", "", n) for n in names) if x))
     shown = [x if len(x) <= LIMIT_MAX else x[:LIMIT_MAX - 1].rstrip() + "…" for x in names[:3]]
     more = f" and {len(names) - 3} more" if len(names) > 3 else ""
     return f" Only on {', '.join(shown)}{more}." if names else ""
