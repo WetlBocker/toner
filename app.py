@@ -593,7 +593,7 @@ class Main(QMainWindow):
             quiet.ignored()
         run = db.last_run()
         self.headers["history"].set_context((f"Last run {display.ago(run['started_at'])}" if run else "No runs yet") + "; reports (CSV, HTML, PDF) and the trend report")
-        self._tools_context()
+        self._page_context()
         try:
             saved = len(sessions.list_sessions())
             live = self.sessions.count_open()
@@ -602,11 +602,11 @@ class Main(QMainWindow):
         except Exception:
             quiet.ignored()
         self.headers["automation"].set_context("Run Ansible playbooks on your devices. Write them in Tools > Playbook Editor.")
-        self.headers["settings"].set_context("Checks, connections, alerts, look and data. Nothing changes until you press Save changes.")
         return True
 
-    def _tools_context(self):
+    def _page_context(self):
         self.headers["tools"].set_context(self.tools.tabs.about() or "Troubleshooting, discovery, SNMP, file transfer and certificates")
+        self.headers["settings"].set_context(self.settings.about())
 
     # ---------- window size and place, remembered between runs
     def restore_layout(self):
@@ -698,7 +698,7 @@ class Main(QMainWindow):
             section = getattr(self, attr)
             page = section.page_name() if hasattr(section, "page_name") else ""
             self.headers[attr].set_page(page)
-        self._tools_context()
+        self._page_context()
         for h in (*self.headers.values(), self.dashboard.header, self.results.header, self.scanning.header):
             h.set_org("" if named else orgs.name(db.home()))
 

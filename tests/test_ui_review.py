@@ -5,6 +5,8 @@ import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if _sys.platform == "win32":          # the offscreen platform finds no fonts on Windows by itself, and the widths checked here are of words
+    _os.environ.setdefault("QT_QPA_FONTDIR", _os.path.join(_os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 import json, os, sys, time
 from datetime import datetime, timedelta
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "uirev%d.db" % int(time.time())); os.environ["APPDATA"] = os.path.join(SP, "roaminguirev%d" % int(time.time()))
@@ -159,7 +161,7 @@ w.setValue(55)
 check("(now it does)", th.resets["cpu"].isEnabled()); th.reset_one("cpu")
 check("Reset puts the default back", (w.value(), f.value()) == (db.DEFAULT_THRESHOLDS["cpu"]["warn"], db.DEFAULT_THRESHOLDS["cpu"]["fail"]) and not th.resets["cpu"].isEnabled())
 ag = ST.AgentsPage(); ag.load()
-check("the Agents page opens with one line on whether it is working", "receiver is off" in ag.banner.text().lower())
+check("the Agents page opens with one line on whether it is working", "receiver is off" in ag.banner.text.text().lower())
 check("the details are tucked away until asked for", not ag.advanced.content.isVisibleTo(ag) and not ag.intro.isVisibleTo(ag))
 ag.advanced.open()
 check("(and open when you ask)", ag.advanced.toggle.isChecked() and not ag.advanced.content.isHidden())
@@ -221,7 +223,7 @@ ap = [p for p in big.pages if p.title == "Appearance"][0]
 xs = [b.x() for b in ap.swatch.values()]
 check("the four status colours sit together, not spread across the page", max(xs) - min(xs) < 4 * max(b.width() for b in ap.swatch.values()) + 40, xs)
 ag = [p for p in big.pages if p.title == "Agents"][0]
-at = lambda w: w.mapTo(ag, w.rect().topLeft())               # (the button shares its row with the organization choice)
+at = lambda w: w.mapTo(ag, w.rect().topRight())              # (controls end at the right edge of the card)
 check("Download agent package is as wide as its words, and the interval box and its tick sit above it, lined up", ag.download.width() <= ag.download.sizeHint().width() + 62 and at(ag.minutes).y() < at(ag.push).y() < at(ag.download).y() and abs(at(ag.minutes).x() - at(ag.push).x()) <= 12 and abs(at(ag.push).x() - at(ag.download).x()) <= 12, (ag.download.width(), at(ag.minutes), at(ag.push), at(ag.download)))
 from ui.tools import ToolsTab
 tt2 = ToolsTab(); tt2.resize(2000, 900); tt2.show()

@@ -23,7 +23,8 @@ def offered(tool):
 def button(tool, parent=None, done=None):
     """An Install... button for a missing tool; `done()` is called after a successful install."""
     b = QPushButton("Install...")
-    b.setVisible(offered(tool))
+    if not offered(tool):
+        b.hide()                                                   # (never shown from here: without a parent yet, it would open as a window)
     b.clicked.connect(lambda: install(tool, parent or b.window(), done))
     return b
 

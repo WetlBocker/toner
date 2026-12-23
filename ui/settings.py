@@ -10,11 +10,13 @@ from datetime import datetime, timedelta
 import keyring
 from PySide6.QtCore import QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QPlainTextEdit, QScrollArea,
                                QSpinBox, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 from core import agents, audit, checks, custom, db, maintenance, notify, perms, proxy, reports, roles, vault
 from ui import theme
+from ui.kit import announce
+from ui.theme import SPACE
 from ui.nav import NAV_ITEM, PageDelegate, add_heading
 from ui import settings_diff as SD
 from ui.toast import toast
@@ -46,6 +48,7 @@ GROUPS = [("Monitoring", ["General", "Thresholds", "Checks", "Monitoring profile
           ("Organizations", ["Organizations"])]
 
 
+LIST_WIDTH = 220
 DIRTY = Qt.ItemDataRole.UserRole + 1          # on a list entry: the page has edits that are not saved yet
 
 # Pages about this computer or the whole program: an organization sees them, read-only, as "Managed by Global".
@@ -120,11 +123,70 @@ def signature(page):
     return tuple(out)
 
 
+def _banner(text):
+    """A line over a page: who manages it, or that it can only be read."""
+    lab = QLabel(text)
+    lab.setWordWrap(True)
+    lab.setProperty("banner", True)
+    lab.hide()
+    return lab
+
+
+class SaveBar(QFrame):
+    """What is not saved yet, with Discard and Save changes: a card under the page that is only there while there is something to save, and for
+    a moment after, to say that it was."""
+    SAID = 5000                                              # how long "Saved at 14:02:11" stays, in ms
+
+    def __init__(self):
+        super().__init__()
+        self.setProperty("card", True)
+        self.status = QLabel("")
+        self.unsaved = QLabel("")
+        self.unsaved.setProperty("heading", True)
+        self.save, self.discard = QPushButton("Save changes"), QPushButton("Discard")
+        self.save.setProperty("primary", True)
+        self.save.setDefault(True)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(SPACE["card"], SPACE["row"], SPACE["card"], SPACE["row"])
+        lay.setSpacing(SPACE["control"])
+        lay.addWidget(self.unsaved)
+        lay.addWidget(self.status, 1)
+        lay.addWidget(self.discard)
+        lay.addWidget(self.save)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(self.SAID)
+        self.timer.timeout.connect(lambda: self.say(""))
+        self.hide()
+
+    def edited(self, text):
+        """The words for what is not saved ("" when all of it is)."""
+        if text == self.unsaved.text():
+            return
+        self.unsaved.setText(text)
+        if text:
+            self.status.setText("")
+        self._sync()
+
+    def say(self, text):
+        self.status.setText(text)
+        self.timer.stop()
+        if text:
+            self.timer.start()
+            announce(self, text)
+        self._sync()
+
+    def _sync(self):
+        for w in (self.unsaved, self.save, self.discard):
+            w.setVisible(bool(self.unsaved.text()))
+        self.setVisible(bool(self.unsaved.text() or self.status.text()))
+
+
 class SettingsTab(QWidget):
     changed = Signal()                    # emitted after a successful save (or an import)
     orgs_changed = Signal()               # Settings > Organizations created, renamed, archived or removed one
     look_preview = Signal(object)         # Appearance: the look (theme, look, panels...) shown at once, before Save
-    look_reset = Signal()                 # edits dropped (Cancel, Discard, reload): back to the saved look
+    look_reset = Signal()                 # edits dropped (Discard, reload): back to the saved look
     reset_requested = Signal()            # Data and logs > Reset Toner to factory settings: the window stops everything and wipes
 
     def __init__(self):
@@ -167,35 +229,27 @@ class SettingsTab(QWidget):
             holder = QWidget()
             hl = QVBoxLayout(holder)
             hl.setContentsMargins(0, 0, 0, 0)
+            hl.setSpacing(SPACE["row"])
             if p.title in GLOBAL_PAGES:
-                lab = self.managed[i] = QLabel("Managed by Global")
-                lab.setProperty("banner", True)
-                lab.setStyleSheet("font-weight:600; padding:6px 0;")
-                lab.hide()
+                lab = self.managed[i] = _banner("Managed by Global")
                 hl.addWidget(lab)
-            role = self.role_lines[i] = QLabel("Your role can view this page but not change it.")
-            role.setProperty("banner", True)
-            role.setStyleSheet("font-weight:600; padding:6px 0;")
-            role.hide()
+            role = self.role_lines[i] = _banner("Your role can view this page but not change it.")
             hl.addWidget(role)
-            own = self.own_lines[i] = QLabel("")               # an organization's own values on this page, each with Reset to Global
-            own.setWordWrap(True)
+            own = self.own_lines[i] = _banner("")              # an organization's own values on this page, each with Reset to Global
             own.setTextFormat(Qt.TextFormat.RichText)
             own.linkActivated.connect(lambda key, i=i: self.reset_to_global(i, key))
-            own.hide()
             hl.addWidget(own)
             hl.addWidget(p, 1)
             area.setWidget(holder)
             self.stack.addWidget(area)
-        self.scope_note = QLabel("Changes here only apply to this Organization.")    # shown while an organization is picked
-        self.scope_note.setStyleSheet("font-weight:600; padding:2px 0 6px 0;")
-        self.scope_note.hide()
+        self.scope_note = _banner("Changes here only apply to this Organization.")    # shown while an organization is picked
         self._fill_nav()
         from ui.nav import fold_button
         left = self.left = QWidget()
-        left.setFixedWidth(200)
+        left.setFixedWidth(LIST_WIDTH)
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(SPACE["control"])
         self.fold = fold_button()
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
@@ -211,28 +265,23 @@ class SettingsTab(QWidget):
         self.search.textChanged.connect(self.filter_pages)
         self.search.returnPressed.connect(self._first_match)
 
-        self.status = QLabel("")
-        self.unsaved = QLabel("")                                       # "Unsaved changes on 2 pages", next to the buttons
-        self.unsaved.setStyleSheet("font-weight:600;")
-        save, cancel = self.save_btn, self.cancel_btn = QPushButton("Save changes"), QPushButton("Cancel")
-        save.setProperty("primary", True)
-        save.setDefault(True)
-        save.clicked.connect(self.ask_save)                  # says what it is about to change, and asks
-        cancel.clicked.connect(self.cancel)                  # drops the edits without asking
-        bar = QHBoxLayout()
-        bar.addWidget(self.status, 1)
-        bar.addWidget(self.unsaved)
-        bar.addWidget(cancel)
-        bar.addWidget(save)
+        self.bar = SaveBar()
+        self.status, self.unsaved, self.save_btn, self.cancel_btn = self.bar.status, self.bar.unsaved, self.bar.save, self.bar.discard
+        self.save_btn.clicked.connect(self.ask_save)         # says what it is about to change, and asks
+        self.cancel_btn.clicked.connect(self.cancel)         # drops the edits without asking
         right = QVBoxLayout()
+        right.setSpacing(SPACE["row"])
+        right.addWidget(self.scope_note)
         right.addWidget(self.stack, 1)
-        right.addLayout(bar)
+        below = QHBoxLayout()
+        below.setContentsMargins(0, 0, SPACE["row"], 0)       # (as wide as the cards over it)
+        below.addWidget(self.bar)
+        right.addLayout(below)
         body = QHBoxLayout()
+        body.setSpacing(SPACE["page"])
         body.addWidget(left)
         body.addLayout(right, 1)
-        lay = QVBoxLayout(self)
-        lay.addWidget(self.scope_note)
-        lay.addLayout(body, 1)
+        QVBoxLayout(self).addLayout(body, 1)
         self.select_page(self.pages[0].title)
         self.reload()
         self.watch = QTimer(self)                             # edits are noticed by looking, a few times a second, at the page in view
@@ -268,10 +317,14 @@ class SettingsTab(QWidget):
         for i, r in by_page.items():
             self.nav.item(r).setData(DIRTY, bool(flags.get(i)))
         self.nav.viewport().update()
-        n = sum(1 for v in flags.values() if v)
-        self.unsaved.setText(f"Unsaved changes on {n} page{'s' if n != 1 else ''}" if n else "")
-        if n:
-            self.status.setText("")
+        self.bar.edited(self._unsaved_words([i for i, v in flags.items() if v]))
+
+    def _unsaved_words(self, pages):
+        """'2 unsaved changes', or '3 unsaved changes on 2 pages'."""
+        if not pages:
+            return ""
+        n = sum(max(1, len(SD.changes(self.snaps.get(i, {}), SD.snapshot(self.pages[i])))) for i in pages)
+        return f"{n} unsaved change{'s' if n != 1 else ''}" + (f" on {len(pages)} pages" if len(pages) > 1 else "")
 
     # ---------- the list on the left
     def _fill_nav(self):
@@ -308,6 +361,11 @@ class SettingsTab(QWidget):
     def page_name(self):
         """The page in view, for the section's title."""
         return self.pages[self.stack.currentIndex()].title if 0 <= self.stack.currentIndex() < len(self.pages) else ""
+
+    def about(self):
+        """What to know about the page in view, for beside the section's title."""
+        i = self.stack.currentIndex()
+        return self.pages[i].acts if 0 <= i < len(self.pages) else ""
 
     def select_page(self, title, tab=""):
         """Open a page by its name in the list. `tab` opens one of its tabs (Checks > Schedule)."""
@@ -348,7 +406,7 @@ class SettingsTab(QWidget):
         from ui.nav import FOLD_WIDTH, show_fold
         self.search.setVisible(on)
         self.nav.setVisible(on)
-        self.left.setFixedWidth(200 if on else FOLD_WIDTH)
+        self.left.setFixedWidth(LIST_WIDTH if on else FOLD_WIDTH)
         show_fold(self.fold, on)
         if remember:
             db.set_setting("settings_list_hidden", not on)
@@ -489,7 +547,7 @@ class SettingsTab(QWidget):
         for i in range(len(self.pages)):
             self._load_page(i)
         self.show_own()
-        self.status.setText("")
+        self.bar.say("")
         self._dirty = {}
         self.rebase()
         if announce:
@@ -546,7 +604,7 @@ class SettingsTab(QWidget):
         return len({self.pages[i].title for i in self.dirty_pages()} | {title for title, _rows in self.pending_changes()})
 
     def cancel(self):
-        """Cancel: every page goes back to what was last saved, without asking."""
+        """Discard: every page goes back to what was last saved, without asking."""
         if self.unsaved_count():
             self.reload()
 
@@ -588,5 +646,5 @@ class SettingsTab(QWidget):
         self.rebase(only=set(range(len(self.pages))) - held)
         self.show_own()
         if not held:
-            self.status.setText(f"Saved at {datetime.now():%H:%M:%S}")
+            self.bar.say(f"Saved at {datetime.now():%H:%M:%S}")
         self.changed.emit()

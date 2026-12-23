@@ -69,8 +69,8 @@ page.load(); app.processEvents()
 sw, note = page.helper, page.helper_note
 
 print("== the switch")
-check("its label and tip are the approved wording", sw.text() == "Let group members sign in without approval"
-      and sw.toolTip() == "Anyone in a mapped group can sign in on this computer for the first time without an admin.")
+check("its label and note are the approved wording", sw.text() == "Let group members sign in without approval"
+      and sw.accessibleDescription() == "Anyone in a mapped group can sign in on this computer for the first time without an admin.")
 check("it sits under Session length", page.form.indexOf(sw) == page.form.indexOf(page.session) + 1, (page.form.indexOf(sw), page.form.indexOf(page.session)))
 check("an Admin sees it: absent, enabled, off, no note", not sw.isHidden() and sw.isEnabled() and not sw.isChecked() and note.isHidden())
 

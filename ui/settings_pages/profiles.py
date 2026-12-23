@@ -2,12 +2,13 @@
 
 import json
 
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit,
-                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
+                               QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout)
 from core import audit, db, profiles
 from ui.orgfield import OrgField, show_row
 from ui.snmpfields import SnmpFields
-from ui.settings_base import Page, note
+from ui.kit import when_empty
+from ui.settings_base import Page, actions, note
 
 
 # ------------------------------------------------------------------ the tab
@@ -80,6 +81,7 @@ class ProfileDialog(QDialog):
 
 class ProfilesPage(Page):
     title = "Credentials"
+    acts = Page.NOW
 
     def __init__(self):
         super().__init__()
@@ -93,18 +95,11 @@ class ProfilesPage(Page):
         self.table.setShowGrid(False)
         self.table.setMinimumHeight(220)
         self.table.doubleClicked.connect(lambda *_: self.edit())
-        bar = QHBoxLayout()
-        for text, fn in (("New...", self.add), ("Edit...", self.edit), ("Delete", self.delete)):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False, fn=fn: fn())
-            bar.addWidget(b)
-        bar.addStretch()
-        self.form.addRow(self.table)
-        self.form.addRow(bar)
-        self.lay.insertWidget(0, note(
-            "A profile holds a username, a password or token, and SNMP settings, so many devices can share them. "
-            "Choose it in a device's Access tab; anything set on the device itself overrides the profile. "
-            "Secrets go to Toner's vault. Changes here apply immediately."))
+        self.put(note("A profile holds a username, a password or token, and SNMP settings, so many devices can share them. "
+                      "Choose it in a device's Access tab; anything set on the device itself overrides the profile. "
+                      "Secrets go to Toner's vault."),
+                 actions(("New...", self.add), ("Edit...", self.edit), ("Delete", self.delete)), self.table, stretch=1)
+        when_empty(self.table, "No credential profiles yet", "Press New... to share one sign-in between devices")
         self.ids = []
 
     def refresh(self):

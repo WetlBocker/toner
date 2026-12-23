@@ -103,7 +103,7 @@ check("freshly loaded: nothing is marked", S.dirty_pages() == [] and S.unsaved.t
 gen = S.pages[0]
 sp = gen.findChildren(QSpinBox)[0]; was = sp.value(); sp.setValue(was + 1)
 S.check_dirty()
-check("an edit marks the page and says so beside Save", S.dirty_pages() == [0] and "1 page" in S.unsaved.text(), (S.dirty_pages(), S.unsaved.text()))
+check("an edit marks the page and says so beside Save", S.dirty_pages() == [0] and S.unsaved.text() == "1 unsaved change", (S.dirty_pages(), S.unsaved.text()))
 row = next(r for r in range(S.nav.count()) if S.nav.item(r).text() == "General")
 check("the page's entry in the list carries the mark", S.nav.item(row).data(ST.DIRTY) is True)
 sp.setValue(was); S.check_dirty()

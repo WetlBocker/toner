@@ -231,7 +231,7 @@ check("paging command, host-key mode and timeout reach the session", cap["a"][4]
 pane2.shutdown(); pane.shutdown()                 # finish the logs these two sessions opened
 
 print("== data & logs")
-D = P["Data and logs"]; D.refresh(); check("info panel shows paths and counts", "netcheck.db" in D.info.text() and "runs" in D.info.text())
+D = P["Data and logs"]; D.refresh(); check("info panel shows paths and counts", "netcheck.db" in D.facts["database"].text() and "runs" in D.facts["runs"].text())
 path = SP + (rf"\ui{stamp}\settings.json").replace("\\", os.sep)
 QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (path, "")); D.export_settings()
 data = json.load(open(path)); check("export excludes devices and secrets", "devices" not in data and "workers" in data and "thresholds" in data)

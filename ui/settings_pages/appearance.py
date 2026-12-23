@@ -3,12 +3,13 @@
 import os
 import threading
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QCheckBox, QColorDialog, QComboBox, QFileDialog, QFontComboBox, QLabel, QLineEdit, QPushButton
+from PySide6.QtWidgets import QColorDialog, QComboBox, QFileDialog, QFontComboBox, QLineEdit, QPushButton
 from core import db, reports, scanreports, trends
 from ui import terminal, theme
-from ui.settings_base import Page, compact_row, note, row_of, spin
+from ui.kit import Switch
+from ui.settings_base import Page, result_line, row_of, spin
 
 
 # ------------------------------------------------------------------ Appearance
@@ -42,21 +43,19 @@ class AppearancePage(Page):
             b = QPushButton(s)
             b.clicked.connect(lambda _=False, s=s: self.pick(s))
             self.swatch[s] = b
-        self.form.addRow("Theme", self.grid)
-        self.form.addRow("Motion", self.motion)
-        self.form.addRow("Contrast", self.contrast)
-        self.form.addRow("Text size", self.font)
-        self.form.addRow("Vendor icons folder", row_of(self.icons_folder, self.icons_browse))
-        self.form.addRow("Status colours", self.preset)
-        self.form.addRow("", compact_row(*self.swatch.values()))
-        self.lay.insertWidget(1, note("The accent colour is the one picked in Windows (Settings > Personalization > Colors)."))
-        self.lay.insertWidget(2, note("Motion: Subtle fades and grows things as they change; Lively also lifts the Overview's cards and gives the logo a "
-                                      "heartbeat. Everything is still when Windows' animation effects are turned off."))
-        self.lay.insertWidget(3, note("Vendor icons: PNG files named after the vendor (CISCO.png, PALO ALTO.png) are shown beside a device's name in its window "
-                                      "and in the details pane. A vendor without a file gets the mark Toner has built in."))
-        self.lay.insertWidget(4, note("Click a status to choose its colour. Text on top of each colour is "
-                                      "switched between dark and white automatically so it stays readable. "
-                                      "The status word is always shown, so colour is never the only signal."))
+        form = self.form
+        form.section("Look")
+        form.add("Theme", self.grid, "The accent colour is the one picked in Windows (Settings > Personalization > Colors).", wide=True)
+        form.add("Contrast", self.contrast)
+        form.add("Text size", self.font)
+        form.add("Motion", self.motion, "Subtle fades and grows things as they change; Lively also lifts the Overview's cards and gives the logo a heartbeat. "
+                 "Everything is still when Windows' animation effects are turned off.")
+        form.section("Statuses")
+        form.add("Status colours", self.preset, "The status word is always shown, so colour is never the only signal.")
+        form.add("One status", row_of(*self.swatch.values()), "Click a status to choose its colour. Its text turns dark or white by itself so it stays readable.")
+        form.section("Vendor icons")
+        form.add("Vendor icons folder", row_of(self.icons_folder, self.icons_browse), "PNG files named after the vendor (CISCO.png, PALO ALTO.png) are shown beside a "
+                 "device's name in its window and in the details pane. A vendor without a file gets the mark Toner has built in.")
         self.preset.currentTextChanged.connect(self.use_preset)
         self._debounce = QTimer(self)                         # a quick flick through the boxes restyles the window once
         self._debounce.setSingleShot(True)
@@ -151,22 +150,24 @@ class TerminalPage(Page):
         self.scrollback = spin(100, 100_000, " lines", choices=(1000, 5000, 10000, 50000))
         self.scheme = QComboBox()
         self.scheme.addItems(terminal.SCHEMES)
-        self.syntax = QCheckBox("Colour command output by vendor")
+        self.syntax = Switch("Colour command output by vendor")
         self.paging = QLineEdit()
         self.rdp = QComboBox()
         self.rdp.addItem("Inside Toner, as a tab in Sessions", True)
         self.rdp.addItem("In Windows' own Remote Desktop window", False)
-        self.rdp.setToolTip("Inside Toner uses the Remote Desktop control Windows ships. If this computer cannot host it, Windows' own client is used instead.")
-        for label, w in (("Font", self.family), ("Size", self.size), ("Colours", self.scheme), ("", self.syntax),
-                         ("", note("Comments, keywords, addresses, numbers, interface names, permit and deny, up and down are coloured "
-                                   "to fit the scheme above, by the vendor of the session's inventory device (Cisco-style when it has "
-                                   "none). Colours a device sends itself are kept.")),
-                         ("Scrollback", self.scrollback), ("Paging command", self.paging), ("Remote Desktop", self.rdp)):
-            self.form.addRow(label, w)
-        self.lay.insertWidget(1, note("Font, size and colours apply to the console straight away. A new "
-                                      "scrollback length applies from the next connection. Each vendor "
-                                      "has its own paging command; the one here is used for every vendor once you change it "
-                                      "from the default, and is sent after login when 'Disable paging' is ticked."))
+        form = self.form
+        form.section("Text")
+        form.add("Font", self.family)
+        form.add("Size", self.size)
+        form.add("Colours", self.scheme, "Font, size and colours apply to open consoles as soon as you save.")
+        form.add("", self.syntax, "Comments, keywords, addresses, numbers, interface names, permit and deny, up and down are coloured to fit the scheme above, by the "
+                 "vendor of the session's inventory device (Cisco-style when it has none). Colours a device sends itself are kept.")
+        form.section("Sessions")
+        form.add("Scrollback", self.scrollback, "A new length applies from the next connection.")
+        form.add("Paging command", self.paging, "Each vendor has its own; the one here is used for every vendor once you change it from the default. It is sent after "
+                 "login when 'Disable paging' is ticked.")
+        form.add("Remote Desktop", self.rdp, "Inside Toner uses the Remote Desktop control Windows ships. If this computer cannot host it, Windows' own client is used "
+                 "instead.")
 
     def load(self):
         self.family.setCurrentFont(QFont(db.get_setting("term_font")))
@@ -188,6 +189,9 @@ class TerminalPage(Page):
 
 
 # ------------------------------------------------------------------ Reports
+TREND = "Saved into the default folder (a PDF from the window, HTML from the background service) while Toner is running."
+
+
 class ReportsPage(Page):
     title = "Reports"
     NOTE = ("Each report is saved to the default folder and emailed to its addresses through the first Email channel in Settings > Notifications. "
@@ -201,37 +205,32 @@ class ReportsPage(Page):
         self.folder.setPlaceholderText("where the Save dialog opens (blank = wherever it opened last)")
         browse = QPushButton("Browse...")
         browse.clicked.connect(self.browse)
-        self.include_all = QCheckBox("Include the full per-device listing (not just 'Needs attention')")
-        self.form.addRow("Report title", self.report_title)
-        self.form.addRow("Organisation", self.org)
-        self.form.addRow("Default folder", row_of(self.folder, browse))
-        self.form.addRow("", self.include_all)
+        self.include_all = Switch("Include the full per-device listing (not just 'Needs attention')")
+        form = self.form
+        form.section("Every report")
+        form.add("Report title", self.report_title)
+        form.add("Organisation", self.org)
+        form.add("Default folder", row_of(self.folder, browse))
+        form.add("", self.include_all)
+        form.section("Scheduled reports", self.NOTE)
         self.schedule, self.email, self.send, self.result, self._sending = {}, {}, {}, {}, set()
         for report, label in (("trend", "Trend report"), *((k, v[0]) for k, v in scanreports.KINDS.items())):
-            box, email, btn, res = QComboBox(), QLineEdit(), QPushButton("Send now"), QLabel("")
+            box, email, btn, res = QComboBox(), QLineEdit(), QPushButton("Send now"), result_line()
             for text, key in trends.SCHEDULES:
                 box.addItem(text, key)
             email.setPlaceholderText("a@example.com, b@example.com")
-            res.setWordWrap(True)                          # a long result beside the button wraps instead of squeezing the box
             btn.setProperty("notSetting", True)
             btn.setAutoDefault(False)
             btn.clicked.connect(lambda _=False, r=report: self.send_now(r))
             email.textChanged.connect(lambda _t, r=report: self._enable(r))
-            res.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            self.form.addRow(label, box)
-            row = row_of(email, btn, res)
-            row.layout().setStretch(0, 3)
-            row.layout().setStretch(2, 2)
-            self.form.addRow("Email it to", row)
+            form.add(label, box, TREND if report == "trend" else "")
+            form.add("Email it to", row_of(email, btn), res)
             self.schedule[report], self.email[report], self.send[report], self.result[report] = box, email, btn, res
             self._enable(report)
             if report == "trend":
-                self.per_org = QCheckBox("Also one report per organization")      # Global, with organizations: one file each beside it
-                self.form.addRow("", self.per_org)
+                self.per_org = Switch("Also one report per organization")      # Global, with organizations: one file each beside it
+                form.add("", self.per_org)
         self.trend, self.trend_email = self.schedule["trend"], self.email["trend"]
-        self.trend.setToolTip("A weekly or monthly trend report is saved into the default folder (a PDF from the window, HTML from the "
-                              "background service) while Toner is running.")
-        self.form.addRow("", note(self.NOTE))
         self.sent.connect(self._sent)
 
     def _enable(self, report):

@@ -133,7 +133,7 @@ check("and the list names the check", flat[f"{top.text(0)}: {first.text(0)}"][1:
 first.setCheckState(0, Qt.CheckState.Checked)
 
 print("== the buttons")
-check("the buttons say Save changes and Cancel", S.save_btn.text() == "Save changes" and S.cancel_btn.text() == "Cancel")
+check("the buttons say Save changes and Discard", S.save_btn.text() == "Save changes" and S.cancel_btn.text() == "Discard")
 sp.setValue(11); seen.clear(); answer(False)
 S.save_btn.click()
 check("the Save button opens the list", seen and seen[0]["title"] == "Save changes")

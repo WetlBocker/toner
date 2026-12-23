@@ -301,7 +301,7 @@ emails["vuln_report"].setText("a@example.com"); app.processEvents()
 check("...and stays disabled when the box changes", not buttons["vuln_report"].isEnabled())
 held.set(); t0 = time.time()
 while results["vuln_report"].text() in ("", ) and time.time() - t0 < 15: app.processEvents(); time.sleep(0.02)
-check("the result appears beside the button", results["vuln_report"].text() == "Sent to 2 addresses." and results["vuln_report"].parentWidget() is buttons["vuln_report"].parentWidget(), results["vuln_report"].text())
+check("the result appears in the button's own row", results["vuln_report"].text() == "Sent to 2 addresses." and results["vuln_report"].parentWidget().isAncestorOf(buttons["vuln_report"]), results["vuln_report"].text())
 check("it ran off the UI thread, to the box's text at the click, and left vuln_report_last alone", calls and calls[-1]["thread"] != main and calls[-1]["to"] == "a@example.com, b@example.com"
       and gs("vuln_report_last") == "", calls[-1:])
 check("a PDF is made from the window, on the worker thread", calls and calls[-1]["files"][0].endswith(".pdf") and open(calls[-1]["files"][0], "rb").read(5) == b"%PDF-", calls[-1:])

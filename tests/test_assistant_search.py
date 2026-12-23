@@ -157,7 +157,7 @@ print("== Settings > AI")
 tab = S.SettingsTab(); tab.resize(1100, 760); tab.show(); settle()
 pg = {p.title: p for p in tab.pages}["AI"]
 check("the box, ticked, with its note, under the show-commands box", pg.search.text() == "Let the Assistant search the internet" and pg.search.isChecked()
-      and pg.search.toolTip().startswith("When on, the Assistant may search the web through the provider's own search") and "USD 0.01 to 0.035" in pg.search.toolTip()
+      and pg.search.accessibleDescription().startswith("When on, the Assistant may search the web through the provider's own search") and "USD 0.01 to 0.035" in pg.search.accessibleDescription()
       and pg.form.getWidgetPosition(pg.search)[0] > pg.form.getWidgetPosition(pg.run_cmds)[0] and "unless you switch that off below" in AIPAGE.INTRO)
 pg.search.setChecked(False)
 AI.check_in_background = lambda done=None: None

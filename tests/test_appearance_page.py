@@ -47,7 +47,7 @@ check("three cards: System, Light and Dark, System first and chosen", list(page.
 check("every card says what it is and explains itself on hover", all(c.toolTip() == themes.note(n) and c.accessibleName().startswith(n) for n, c in page.grid.cards.items()))
 check("a card is not a setting of its own (the page reports the theme itself)", all(c.property("notSetting") for c in page.grid.cards.values()) and page.describe_extra() == [("Theme", "System")])
 labels = [x.text() for x in (widget_at(page.form, i, page.form.ItemRole.LabelRole) for i in range(page.form.rowCount())) if x and x.text()]
-check("the page is Theme, Motion, Contrast, Text size, icons and status colours, and nothing of the old looks", labels == ["Theme", "Motion", "Contrast", "Text size", "Vendor icons folder", "Status colours"], labels)
+check("the page is Theme, Contrast, Text size, Motion, status colours and icons, and nothing of the old looks", labels == ["Theme", "Contrast", "Text size", "Motion", "Status colours", "One status", "Vendor icons folder"], labels)
 card = page.grid.cards["Dark"]
 QTest.mouseClick(card, Qt.MouseButton.LeftButton); settle()
 check("clicking a card previews that theme, once", card.isChecked() and page.grid.current() == "Dark" and len(shown) == 1 and shown[-1]["theme"] == "Dark"

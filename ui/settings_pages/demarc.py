@@ -3,10 +3,11 @@
 Connect... and Disconnect... act at once; Send data to Demarc and Config history wait for Save changes, like the other settings
 (Connect... saves Config history too, since the first full copy uses it straight away)."""
 from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout
 
 from core import demarc
-from ui.settings_base import Page, compact_row, note
+from ui.kit import Switch
+from ui.settings_base import Page, note
 
 INTRO = ("Demarc collects organizations, devices and check results from Toner, so you can see every organization in one place in a "
          "browser. Toner always connects out to Demarc over HTTPS. Passwords and other secrets in Toner's vault are never sent. To "
@@ -25,6 +26,7 @@ DISCONNECT_TEXT = "Toner stops sending and forgets its token. Changes not sent y
 
 class DemarcPage(Page):
     title = "Demarc"
+    acts = "Connect and Disconnect act right away; the rest waits for Save changes."
     acted = Signal()                     # Connect... or Disconnect... changed what is stored: not an unsaved edit
 
     def __init__(self):
@@ -38,7 +40,7 @@ class DemarcPage(Page):
         self.connect_btn = QPushButton("Connect...")
         self.connect_btn.setProperty("primary", True)
         self.connect_btn.setAutoDefault(False)
-        self.enabled = QCheckBox("Send data to Demarc")
+        self.enabled = Switch("Send data to Demarc")
         self.history = QComboBox()
         for key, label in HISTORY:
             self.history.addItem(label, key)
@@ -49,15 +51,18 @@ class DemarcPage(Page):
         self.cert.setReadOnly(True)
         self.disconnect_btn = QPushButton("Disconnect...")
         self.disconnect_btn.setAutoDefault(False)
-        self.form.addRow("Demarc address", self.address)
-        self.form.addRow("Enrollment code", self.code)
-        self.form.addRow("", compact_row(self.connect_btn))
-        self.form.addRow("", self.enabled)
-        self.form.addRow("Config history", self.history)
-        self.form.addRow("", note(HISTORY_NOTE))
-        self.form.addRow("Status", self.status)
-        self.form.addRow("Certificate", self.cert)
-        self.form.addRow("", compact_row(self.disconnect_btn))
+        form = self.form
+        form.section("Connection")
+        form.add("Demarc address", self.address)
+        form.add("Enrollment code", self.code, "From Demarc, under Toners.")
+        form.add("Connect to this Demarc", self.connect_btn)
+        form.section("What is sent")
+        form.add("", self.enabled)
+        form.add("Config history", self.history, HISTORY_NOTE)
+        form.section("Now")
+        form.add("Status", self.status)
+        form.add("Certificate", self.cert)
+        form.add("Stop using Demarc", self.disconnect_btn, "Demarc keeps what it already has.")
         self.connect_btn.clicked.connect(self._connect)
         self.disconnect_btn.clicked.connect(self._disconnect)
         self.timer = QTimer(self)                                           # the status changes as the sender works

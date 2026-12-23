@@ -227,10 +227,12 @@ check("the page has API URL and API key, and the approved hint", "API URL" in [x
       and "API key" in [x.text() for x in (widget_at(cp.form, i, cp.form.ItemRole.LabelRole) for i in range(cp.form.rowCount())) if x]
       and any(HINT in w.text() for w in cp.findChildren(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel)))
 check("it shows the saved URL", cp.api_url.text() == "https://geo.example.com/v1/{ip}?token={key}")
-first = cp.form.getWidgetPosition(cp.location)[0]
-head = cp.form.itemAt(first - 1, cp.form.ItemRole.SpanningRole)
-check("a heading over the location data and the two boxes says what they are for", head is not None and head.widget().text() == "<b>IP address look-up (Subnet Calculator, WHOIS Lookup)</b>",
-      head and head.widget().text())
+from ui.kit import SettingGroup
+def group_of(w):
+    while not isinstance(w, SettingGroup): w = w.parentWidget()
+    return w.title(), w.note.text()
+check("a heading over the location data says what it is for, and one over the two boxes", group_of(cp.location) == ("IP address look-up", "For Subnet Calculator and WHOIS Lookup.")
+      and group_of(cp.api_url)[0] == group_of(cp.ipstack)[0] == "Your own look-up provider", (group_of(cp.location), group_of(cp.api_url)))
 
 print("== changing the API URL removes the saved key")
 from PySide6.QtCore import QTimer
@@ -282,7 +284,7 @@ page = next(p for p in S.pages if isinstance(p, ConnectionsPage))
 page.confirm_url_change = lambda: False
 S.select_page(page.title); page.api_url.setText(OTHER); S.save(); app.processEvents()
 check("after Cancel, Settings does not say Saved and the page keeps its unsaved-changes dot", S.status.text() == "" and S.pages.index(page) in S.dirty_pages()
-      and S.unsaved.text() == "Unsaved changes on 1 page", (S.status.text(), S.dirty_pages(), S.unsaved.text()))
+      and S.unsaved.text() == "1 unsaved change", (S.status.text(), S.dirty_pages(), S.unsaved.text()))
 S.check_dirty(True)
 check("...and stays marked when looked at again", S.pages.index(page) in S.dirty_pages())
 S.hide(); S.reload(announce=False)

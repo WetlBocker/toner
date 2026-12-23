@@ -1,10 +1,12 @@
 """Settings pages: General, Connections, Thresholds, and Checks (which holds the list of checks, their schedule and the custom ones)."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTableWidget, QTabWidget,
-                               QToolButton, QTreeWidget, QTreeWidgetItem, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QLineEdit, QPushButton, QTableWidget, QTabWidget, QToolButton, QTreeWidget,
+                               QTreeWidgetItem)
 from core import checks, custom, db, display
 from ui.widgets import GroupPicker
+from ui.kit import CommandBar, Switch, heading, when_empty
+from ui.theme import SPACE
 from ui.settings_base import Page, TrimSpin, note, row_of, spin
 
 
@@ -17,34 +19,28 @@ class GeneralPage(Page):
         self.retention, self.ssh_logs = spin(1, 3650, " days", choices=(7, 30, 60, 90)), spin(1, 3650, " days", choices=(30, 90, 180, 365))
         self.workers = spin(1, 100, choices=(5, 10, 25, 50))
         self.ssh_port = spin(1, 65535)
-        self.verify = QCheckBox("Verify SSL certificates on new devices by default")
-        self.background = QCheckBox("Keep running in the system tray when the window is closed")
-        self.background.setToolTip("Scheduled checks, backups and alerts keep working. Use the tray icon to open or quit.")
+        self.verify = Switch("Verify SSL certificates on new devices by default")
+        self.background = Switch("Keep running in the system tray when the window is closed")
         from core.platforms import LINUX
         self.linux = LINUX                                  # (Windows' installer offers this; an AppImage has no installer)
-        self.at_login = QCheckBox("Start Toner when I sign in (waits in the tray if background running is turned on)")
+        self.at_login = Switch("Start Toner when I sign in")
         self.scan_over = spin(0, 10_000_000, " addresses", choices=(0, 256, 1024, 4096, 65536))
         self.scan_over.setSpecialValueText("never ask")
         for w in (self.ssh_logs, self.background, self.at_login):   # about this computer: an organization cannot change them
             w.setProperty("globalOnly", True)
-        def heading(text):
-            title = QLabel(text)
-            title.setProperty("muted", True)
-            title.setStyleSheet("font-weight: 600; padding-top: 10px;")
-            self.form.addRow(title)
-        heading("Stored data")
-        self.form.addRow("Keep run history", self.retention)
-        self.form.addRow("Keep SSH session logs", self.ssh_logs)
-        self.form.addRow("", note("History and logs older than this are deleted when Toner starts (history also after each run)."))
-        heading("Running")
-        self.form.addRow("Devices checked in parallel", self.workers)
-        self.form.addRow("", self.background)
-        self.form.addRow("", self.at_login)
-        self.form.setRowVisible(self.at_login, self.linux)
-        heading("Devices and scans")
-        self.form.addRow("Default SSH port (console)", self.ssh_port)
-        self.form.addRow("", self.verify)
-        self.form.addRow("Confirm scans larger than", self.scan_over)
+        form = self.form
+        form.section("Stored data")
+        form.add("Keep run history", self.retention, "Older runs are deleted when Toner starts, and after each run.")
+        form.add("Keep SSH session logs", self.ssh_logs, "Older logs are deleted when Toner starts.")
+        form.section("Running")
+        form.add("Devices checked in parallel", self.workers, "More is faster, and asks more of this computer and the network.")
+        form.add("", self.background, "Scheduled checks, backups and alerts keep working. Use the tray icon to open or quit.")
+        form.add("", self.at_login, "It waits in the tray if background running is turned on.")
+        form.setRowVisible(self.at_login, self.linux)
+        form.section("Devices and scans")
+        form.add("Default SSH port (console)", self.ssh_port)
+        form.add("", self.verify, "Each device can still have its own choice.")
+        form.add("Confirm scans larger than", self.scan_over, "Toner asks first when a scan would cover more addresses than this.")
 
     def load(self):
         self.retention.setValue(int(db.get_setting("retention_days")))
@@ -88,7 +84,7 @@ class ConnectionsPage(Page):
         from PySide6.QtWidgets import QLineEdit, QPushButton
         self.ipstack = QLineEdit()                                     # kept in the vault, never shown back
         self.ipstack.setEchoMode(QLineEdit.EchoMode.Password)
-        self.ipstack.setMinimumWidth(300)
+        self.ipstack.setMinimumWidth(180)
         self.forget_ipstack = QPushButton("Forget key")
         self.forget_ipstack.clicked.connect(self._forget_ipstack)
         self.test_ipstack = QPushButton("Test key")
@@ -98,20 +94,22 @@ class ConnectionsPage(Page):
         from ui.geodata import LocationData
         self.location = LocationData()                                 # DB-IP's, for looking up without a key
         self.api_url = QLineEdit()
-        self.api_url.setMinimumWidth(300)
         self.http_note = note("This URL uses http, so the address and key travel unencrypted.")
-        for label, w in (("SSH timeout (switches, routers)", self.ssh), ("Web API timeout (firewalls, controllers)", self.http),
-                         ("Retries after a timeout", self.retries), ("Wait between retries", self.delay),
-                         (None, QLabel("<b>IP address look-up (Subnet Calculator, WHOIS Lookup)</b>")),
-                         ("Location data", self.location), ("", note("Or ask a provider of your own, with its API key:")),
-                         ("API URL", self.api_url), ("", self.http_note), ("", note(IPLOOKUP_HINT)),
-                         ("API key", row_of(self.ipstack, self.test_ipstack, self.forget_ipstack)), ("", self.ipstack_result)):
-            self.form.addRow(w) if label is None else self.form.addRow(label, w)
+        form = self.form
+        form.section("Timeouts", "Raise these for slow or remote links.")
+        form.add("SSH timeout (switches, routers)", self.ssh)
+        form.add("Web API timeout (firewalls, controllers)", self.http)
+        form.add("Retries after a timeout", self.retries, "Only timeouts and dropped connections are retried. A rejected login is never retried, because repeating a "
+                 "wrong password can lock the account.")
+        form.add("Wait between retries", self.delay)
+        form.section("IP address look-up", "For Subnet Calculator and WHOIS Lookup.")
+        form.add("Location data", self.location, wide=True)
+        form.section("Your own look-up provider", "Ask a provider of your own instead, with its API key.")
+        form.add("API URL", self.api_url, IPLOOKUP_HINT + ".")
+        form.addRow("", self.http_note)
+        form.add("API key", row_of(self.ipstack, self.test_ipstack, self.forget_ipstack), self.ipstack_result)
         self.api_url.textChanged.connect(lambda t: self.form.setRowVisible(self.http_note, t.strip().lower().startswith("http://")))
         self.form.setRowVisible(self.http_note, False)
-        self.lay.insertWidget(1, note(
-            "Raise the timeouts for slow or remote links. Only timeouts and dropped connections are retried. "
-            "A rejected login is never retried, because repeating a wrong password can lock the account."))
 
     KEY_SAVED = "a key is saved: type here to replace it"
 
@@ -201,22 +199,22 @@ _bad_pair = db.bad_pair
 
 
 
+NOTES = {"uptime": "A device that restarted less than this many hours ago is flagged.", "wifi_signal": "A signal weaker than this is flagged."}
+
+
 class ThresholdsPage(Page):
     title = "Thresholds"
 
     def __init__(self):
         super().__init__()
-        self.form.addRow(QLabel("<b>When a check turns WARN / FAIL</b>"))
+        form = self.form
         self.spins, self.resets = {}, {}
         grouped = {k for _t, keys in db.THRESHOLD_GROUPS for k in keys}
-        for heading, keys in db.THRESHOLD_GROUPS + [("Other", [k for k in db.DEFAULT_THRESHOLDS if k not in grouped])]:
+        for group, keys in db.THRESHOLD_GROUPS + [("Other", [k for k in db.DEFAULT_THRESHOLDS if k not in grouped])]:
             keys = [k for k in keys if k in db.DEFAULT_THRESHOLDS]
             if not keys:
                 continue
-            title = QLabel(heading)
-            title.setProperty("muted", True)
-            title.setStyleSheet("font-weight: 600; padding-top: 10px;")
-            self.form.addRow(title)
+            form.section(group)
             for key in keys:
                 w, f = TrimSpin(), TrimSpin()
                 w.setPrefix("WARN at ")                          # the label is inside the box, so it can never drift from it
@@ -224,6 +222,7 @@ class ThresholdsPage(Page):
                 for s_ in (w, f):
                     s_.setRange(0, 1_000_000)
                     s_.setDecimals(0 if key == "port_errors" else 2)
+                    s_.setMinimumWidth(150)                    # the same in every row, so they stand in two columns
                 self.spins[key] = (w, f)
                 reset = QToolButton()
                 reset.setText("Reset")
@@ -233,37 +232,23 @@ class ThresholdsPage(Page):
                 self.resets[key] = reset
                 for s_ in (w, f):
                     s_.valueChanged.connect(lambda _=0, k=key: self._mark_reset(k))
-                box = QWidget()
-                bl = QHBoxLayout(box)
-                bl.setContentsMargins(0, 0, 0, 0)
-                bl.addWidget(w)
-                bl.addWidget(f)
-                bl.addWidget(reset)
-                bl.addStretch()
-                self.form.addRow(db.THRESHOLD_LABELS.get(key, key), box)
-        self.form.addRow(note("Uptime and Wi-Fi signal work the other way round: a device that restarted less than "
-                              "this many hours ago, or a signal weaker than the limit, is flagged. 0 switches a level off."))
+                form.add(db.THRESHOLD_LABELS.get(key, key), row_of(w, f, reset), NOTES.get(key, ""))
         self.mode = QComboBox()
         self.mode.addItem("Total since the device last reset", "total")
         self.mode.addItem("Increase since the last run", "delta")
         self.fw = QComboBox()
         self.fw.addItems(["WARN", "FAIL", "Ignore"])
-        self.form.addRow("Error counters measure", self.mode)
-        self.form.addRow(note("Cumulative counters (interface errors on switches and routers, UniFi port errors) only ever "
-                              "grow, so 'total' warns forever after one bad packet. 'Increase' reports "
-                              "only new errors; the port-error thresholds then apply to the increase."))
-        self.form.addRow("UniFi firmware update available", self.fw)
-
+        form.section("How they are counted")
+        form.add("Error counters measure", self.mode, "Cumulative counters (interface errors on switches and routers, UniFi port errors) only ever grow, so "
+                 "'total' warns forever after one bad packet. 'Increase' reports only new errors; the port-error thresholds then apply to the increase.")
+        form.add("UniFi firmware update available", self.fw)
         reset = QPushButton("Reset thresholds to defaults")
         reset.clicked.connect(self.reset)
-        self.lay.insertWidget(1, reset, 0, Qt.AlignmentFlag.AlignLeft)
+        form.add("Default thresholds", reset, "Puts back every limit above. A limit of 0 switches a level off.")
 
-        ov = QLabel("<b>Overrides</b>  (a vendor, location, folder or device can use different limits; "
-                                        "device beats folder beats location beats vendor). A monitoring profile "
-                                        "(Settings > Monitoring profiles) can set limits for its devices; they beat these overrides. "
-                                        "A device can also carry its own limits (Inventory > Edit device > Checks); they beat everything.")
-        ov.setWordWrap(True)
-        self.lay.insertWidget(2, ov)
+        ov = note("A vendor, location, folder or device can use different limits; device beats folder beats location beats vendor. A monitoring profile "
+                  "(Settings > Monitoring profiles) can set limits for its devices; they beat these overrides. "
+                  "A device can also carry its own limits (Inventory > Edit device > Checks); they beat everything.")
         self.table = QTableWidget(0, 4)
         self.table.setProperty("cellWidgets", True)
         self.table.setHorizontalHeaderLabels(["Applies to", "Check", "WARN", "FAIL"])
@@ -271,15 +256,13 @@ class ThresholdsPage(Page):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setMinimumHeight(150)
-        bar = QHBoxLayout()
         add, rem = QPushButton("Add override"), QPushButton("Remove selected")
         add.clicked.connect(lambda: self.add_row())
         rem.clicked.connect(self.remove_row)
-        bar.addWidget(add)
-        bar.addWidget(rem)
-        bar.addStretch()
-        self.lay.insertWidget(3, self.table)
-        self.lay.insertLayout(4, bar)
+        when_empty(self.table, "No overrides. Every device uses the limits above.")
+        at = self.lay.count() - 1
+        for i, w in enumerate((heading("Overrides"), ov, CommandBar().add(add, rem), self.table)):
+            self.lay.insertWidget(at + i, w)
 
     def reset_one(self, key):
         w, f = self.spins[key]
@@ -378,6 +361,7 @@ class ChecksListPage(Page):
 
     def __init__(self):
         super().__init__()
+        self.lay.setContentsMargins(0, SPACE["row"], 0, 0)
         self.lay.insertWidget(0, note("Untick a check to stop running it. This saves time on devices that "
                                       "do not have the feature (for example BGP on a switch). A single device can have its own list: "
                                       "Inventory > Edit device > Checks. A monitoring profile gives a group of devices its own list: "
@@ -389,11 +373,7 @@ class ChecksListPage(Page):
         self.expand_all.setToolTip("Open every group, to see all of its checks")
         self.collapse_all.clicked.connect(self.tree.collapseAll)
         self.expand_all.clicked.connect(self.tree.expandAll)
-        bar = QHBoxLayout()
-        bar.addWidget(self.expand_all)
-        bar.addWidget(self.collapse_all)
-        bar.addStretch()
-        self.lay.insertLayout(1, bar)
+        self.lay.insertWidget(1, CommandBar().add(self.expand_all, self.collapse_all))
         self.lay.insertWidget(2, self.tree, 1)
 
     def load(self):
@@ -438,21 +418,25 @@ class AutomationPage(Page):
 
     def __init__(self):
         super().__init__()
-        self.enabled = QCheckBox("Run health checks automatically")
+        self.enabled = Switch("Run health checks automatically")
         self.minutes = spin(1, 1440, " minutes", choices=(5, 10, 15, 30, 60))
         self.groups = GroupPicker()
-        self.on_start = QCheckBox("Also run once when Toner starts")
-        self.sweep = QCheckBox("Also check the HTTPS certificate of every device, and warn before it expires")
+        self.on_start = Switch("Also run once when Toner starts")
+        self.sweep = Switch("Also check the HTTPS certificate of every device, and warn before it expires")
         self.sweep_ports = QLineEdit()
         self.sweep_ports.setPlaceholderText("443, 8443")
         self.sweep_ports.setToolTip("Ports to look for a certificate on. A device with nothing listening there is simply skipped.")
-        for label, w in (("", self.enabled), ("Every", self.minutes), ("Devices", self.groups),
-                         ("", self.on_start), ("", self.sweep), ("Certificate ports", self.sweep_ports)):
-            self.form.addRow(label, w)
+        form = self.form
+        form.section("Health checks", "Scheduled runs happen only while Toner is open. Each run is saved to History like a manual one.")
+        form.add("", self.enabled)
+        form.add("Every", self.minutes, "If a run is still going when the next is due, that one is skipped.")
+        form.add("Devices", self.groups)
+        form.add("", self.on_start)
+        form.section("Certificates")
+        form.add("", self.sweep)
+        form.add("Certificate ports", self.sweep_ports, "Ports to look for a certificate on. A device with nothing listening there is skipped.")
         self.sweep.toggled.connect(self.sweep_ports.setEnabled)
-        self.lay.insertWidget(1, note("Scheduled runs happen only while Toner is open. Each run is saved "
-                                      "to History like a manual one. If a run is still going when the next is "
-                                      "due, that one is skipped."))
+        self.lay.setContentsMargins(0, SPACE["gap"], SPACE["row"], 0)
 
     def load(self):
         self.enabled.setChecked(bool(db.get_setting("schedule_enabled")))
@@ -483,6 +467,7 @@ class ChecksPage(Page):
     """One page, three tabs: Checks (which run), Schedule (when they run, and the certificate check) and Custom (checks you write)."""
     title = "Checks"
     TABS = ("Checks", "Schedule", "Custom")
+    acts = "Custom checks change right away; the rest waits for Save changes."
 
     def __init__(self):
         super().__init__()

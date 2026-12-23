@@ -4,6 +4,7 @@
     CommandBar     one row of actions: the main button first, search and filters on the right
     FormGrid       fields in columns that line up, each with its label above it; Field is one of them
     SettingGroup   settings in one card: name and explanation on the left, the control on the right
+    CardForm       a page of those, filled the way a QFormLayout is
     Switch         on or off, for a setting (a QCheckBox, so whatever works with one works with it)
     InlineMessage  a problem or a note that belongs to the page, shown on it instead of in a message box
     LoadingRows    placeholder rows over a list that is still filling; Spinner is the small ring for a short wait
@@ -12,7 +13,8 @@ Sizes and gaps come from theme.SPACE and colours from the theme, so nothing here
 signals and by the widgets handed to them: no part knows about devices, checks or settings."""
 from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractSpinBox, QBoxLayout, QCheckBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QBoxLayout, QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton,
+                               QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from ui import icons, motion, status as st, theme
 from ui.theme import SPACE
@@ -372,14 +374,24 @@ class FormGrid(QFrame):
 
 # ---------- settings
 class Switch(QCheckBox):
-    """A setting that is on or off. It is a QCheckBox drawn as Windows 11's switch: isChecked, toggled and the keyboard are the same."""
+    """A setting that is on or off. It is a QCheckBox drawn as Windows 11's switch: isChecked, toggled and the keyboard are the same.
+    In a SettingRow it is bare: its words are the row's title, so it does not draw them itself."""
     TRACK = QSize(40, 20)
+    renamed = Signal(str)
 
     def __init__(self, text=""):
         super().__init__(text)
+        self.bare = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.at, self._move = float(self.isChecked()), None
         self.toggled.connect(self._slide)
+
+    def setText(self, text):
+        super().setText(text)
+        self.renamed.emit(text)
+
+    def words(self):
+        return "" if self.bare else self.text()
 
     def _slide(self, on):
         motion.stop(self._move)
@@ -394,7 +406,7 @@ class Switch(QCheckBox):
         self.update()
 
     def sizeHint(self):
-        text = self.fontMetrics().horizontalAdvance(self.text()) + SPACE["control"] if self.text() else 0
+        text = self.fontMetrics().horizontalAdvance(self.words()) + SPACE["control"] if self.words() else 0
         return QSize(self.TRACK.width() + 4 + text, max(self.TRACK.height() + 4, self.fontMetrics().height()))
 
     def minimumSizeHint(self):
@@ -432,44 +444,81 @@ class Switch(QCheckBox):
             p.setPen(QPen(QColor(t["ring"]), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(track.adjusted(-1, -1, 1, 1), h / 2 + 1, h / 2 + 1)
-        if self.text():
+        if self.words():
             p.setPen(QColor(t["text"] if able else t["muted"]))
             gap = w + 4 + SPACE["control"]
             box = self.rect().adjusted(0, 0, -gap, 0) if rtl else self.rect().adjusted(gap, 0, 0, 0)
             p.drawText(box, int(Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft) | Qt.TextFlag.TextShowMnemonic), self.text())
 
 
-class SettingRow(QWidget):
-    """One setting: its name, what it does in a line under the name, and its control on the right (under them when the row is narrow)."""
-    NARROW = 460
+def _takes_text(control):
+    """Whether a control has a box to type in, which wants more room than a drop-down."""
+    boxes = [control] if isinstance(control, QLineEdit) else control.findChildren(QLineEdit)
+    return any(not isinstance(b.parentWidget(), (QAbstractSpinBox, QComboBox)) for b in boxes)
 
-    def __init__(self, title, control=None, note=""):
+
+class SettingRow(QWidget):
+    """One setting: its name, what it does in a line under the name, and its control on the right (under them when the row is narrow, or
+    always with wide=True: a table, a list, a row of cards). It hides with its control, and is dimmed while the control is off."""
+    NARROW = 520
+    BOX = 140                                                # drop-downs and number boxes under each other start at one width
+    TEXT_BOX = 420                                           # the most a box to type in takes of a wide row
+
+    def __init__(self, title, control=None, note="", wide=False):
         super().__init__()
-        self.control = control
+        wide = wide or isinstance(control, QLabel)            # (words want the whole line)
+        self.control, self.wide = control, wide
         self.title = QLabel(title)
         self.title.setWordWrap(True)
         self.note = QLabel(note)
         self.note.setProperty("caption", True)
         self.note.setWordWrap(True)
-        self.note.setVisible(bool(note))
-        words = QVBoxLayout()
-        words.setSpacing(0)
-        words.addStretch(1)
-        words.addWidget(self.title)
-        words.addWidget(self.note)
-        words.addStretch(1)
+        for lab, words in ((self.title, title), (self.note, note)):
+            if not words:                                     # (never shown from here: without a parent yet, it would open as a window)
+                lab.hide()
         self.lay = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
-        self.lay.setContentsMargins(SPACE["card"], SPACE["row"], SPACE["card"], SPACE["row"])
+        self.lay.setContentsMargins(SPACE["card"], SPACE["control"], SPACE["card"], SPACE["control"])
         self.lay.setSpacing(SPACE["gap"])
-        self.lay.addLayout(words, 1)
-        self.setMinimumHeight(56)
-        if control is not None:
-            self.lay.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
-            self.title.setBuddy(control)
-            if not control.accessibleName():
-                control.setAccessibleName(title)
-            if note:
-                control.setAccessibleDescription(note)
+        self.words = QVBoxLayout()
+        self.lay.addLayout(self.words, 1)                     # (before it is filled: nothing in it has to be moved)
+        self.words.setSpacing(2)
+        self.words.addStretch(1)
+        self.words.addWidget(self.title)
+        self.words.addWidget(self.note)
+        self.words.addStretch(1)
+        self.setMinimumHeight(48)
+        if control is None:
+            return
+        self.typed = _takes_text(control)
+        if isinstance(control, (QComboBox, QAbstractSpinBox)):
+            control.setMinimumWidth(max(control.minimumWidth(), self.BOX))
+        if self.typed and not wide:
+            control.setMaximumWidth(self.TEXT_BOX)
+        self.lay.addWidget(control, 1 if self.typed or wide else 0, Qt.AlignmentFlag(0) if self.typed or wide else Qt.AlignmentFlag.AlignVCenter)
+        if wide:
+            self.lay.setDirection(QBoxLayout.Direction.TopToBottom)
+            self.lay.setSpacing(SPACE["control"])
+        if isinstance(control, Switch):
+            control.bare = True
+            control.renamed.connect(self.title.setText)
+        self.title.setBuddy(control)
+        for w in [control] + [c for kind in (QLineEdit, QComboBox, QAbstractSpinBox) for c in control.findChildren(kind)]:
+            if not w.accessibleName():
+                w.setAccessibleName(title)
+        if note:
+            control.setAccessibleDescription(note)
+        control.installEventFilter(self)
+        if control.isHidden():
+            self.hide()
+        self.title.setEnabled(control.isEnabled())
+
+    def add_note(self, label):
+        """Another line under the name, kept by the page because its words change."""
+        label.setProperty("caption", True)
+        label.setProperty("muted", None)
+        label.setWordWrap(True)
+        self.words.insertWidget(self.words.count() - 1, label)
+        return label
 
     def set_note(self, text):
         self.note.setText(text)
@@ -477,9 +526,19 @@ class SettingRow(QWidget):
         if self.control is not None:
             self.control.setAccessibleDescription(text)
 
+    def eventFilter(self, obj, ev):
+        if obj is self.control:
+            if ev.type() in (QEvent.Type.HideToParent, QEvent.Type.ShowToParent):
+                self.setVisible(ev.type() == QEvent.Type.ShowToParent)
+            elif ev.type() == QEvent.Type.EnabledChange:
+                self.title.setEnabled(obj.isEnabled())
+        return super().eventFilter(obj, ev)
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        narrow = self.width() < self.NARROW and self.control is not None and self.control.sizeHint().width() > 120
+        if self.wide or self.control is None:
+            return
+        narrow = self.width() < self.NARROW and (self.typed or self.control.width() > self.width() * 0.4)
         way = QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
         if self.lay.direction() != way:
             self.lay.setDirection(way)
@@ -487,7 +546,7 @@ class SettingRow(QWidget):
 
 
 class SettingGroup(QWidget):
-    """A heading and a card with one row per setting, a line between them."""
+    """A heading and a card with one row per setting, a line between them. It hides when none of its rows shows."""
 
     def __init__(self, heading="", note=""):
         super().__init__()
@@ -496,31 +555,173 @@ class SettingGroup(QWidget):
         lay.setSpacing(SPACE["control"])
         self.heading = QLabel(heading)
         self.heading.setProperty("heading", True)
-        self.heading.setVisible(bool(heading))
         self.note = QLabel(note)
         self.note.setProperty("caption", True)
         self.note.setWordWrap(True)
-        self.note.setVisible(bool(note))
+        for lab, words in ((self.heading, heading), (self.note, note)):
+            if not words:
+                lab.hide()
         self.card = QFrame()
         self.card.setProperty("card", True)
         self.rows = QVBoxLayout(self.card)
         self.rows.setContentsMargins(1, 1, 1, 1)
         self.rows.setSpacing(0)
+        self.shown = []                                       # (the line above a row, the row)
         for w in (self.heading, self.note, self.card):
             lay.addWidget(w)
 
-    def add(self, title, control=None, note=""):
-        return self.add_widget(SettingRow(title, control, note))
+    def title(self):
+        return self.heading.text()
+
+    def add(self, title, control=None, note="", wide=False):
+        return self.add_widget(SettingRow(title, control, note, wide))
 
     def add_widget(self, widget):
         """A row of its own making (a table, a picker): it keeps its own margins."""
-        if self.rows.count():
-            line = QFrame()
-            line.setProperty("divider", True)
-            line.setFixedHeight(1)
-            self.rows.addWidget(line)
+        line = QFrame()
+        line.setProperty("divider", True)
+        line.setFixedHeight(1)
+        self.rows.addWidget(line)
         self.rows.addWidget(widget)
+        self.shown.append((line, widget))
+        widget.installEventFilter(self)
+        self._lines()
         return widget
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Type.HideToParent, QEvent.Type.ShowToParent):
+            self._lines()
+        return super().eventFilter(obj, ev)
+
+    def _lines(self):
+        """A line over every row that shows, but the first."""
+        first = True
+        for line, row in self.shown:
+            line.setVisible(not first and not row.isHidden())
+            first = first and row.isHidden()
+        if self.parentWidget() is not None:
+            self.setVisible(not first)
+
+
+class CardForm(QWidget):
+    """A page of settings in cards, filled like a QFormLayout: section("Stored data") starts a card, addRow("Keep run history", box) adds
+    a row to it. add() is addRow with the explanation under the name. A tick box or a Switch is named by its own words; a note without a
+    name goes under the row before it. rowCount, itemAt, labelForField, getWidgetPosition, setRowVisible and isRowVisible answer as a
+    QFormLayout's do."""
+    ItemRole = QFormLayout.ItemRole
+    WIDEST = 1000                                             # Windows' own Settings stops growing here
+
+    class _Item:
+        def __init__(self, widget):
+            self._widget = widget
+
+        def widget(self):
+            return self._widget
+
+        def layout(self):
+            return None
+
+    def __init__(self):
+        super().__init__()
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.lay.setSpacing(SPACE["page"])
+        self.setMaximumWidth(self.WIDEST)
+        self.entries = []                                     # (its name's label or None, the widget, what shows and hides, across the row)
+        self.group, self.last = None, None
+
+    # ---- filling it
+    def section(self, heading="", note=""):
+        self.group, self.last = SettingGroup(heading, note), None
+        self.lay.addWidget(self.group)
+        return self.group
+
+    def add(self, title, control=None, note="", wide=False):
+        """One setting. note: words, or a label the page keeps because its words change."""
+        self._wake()
+        own = isinstance(control, QCheckBox) and not title
+        if own:
+            title = control.text()
+        words = note if isinstance(note, str) else ""
+        self.last = (self.group or self.section()).add(title, control, words, wide)
+        self.entries.append((None if own else self.last.title, control, self.last, False))
+        if isinstance(note, QLabel):
+            self._note(note)
+        return self.last
+
+    def addRow(self, label, field=None):
+        if field is None:
+            return self._across(label)
+        if isinstance(field, QLayout):
+            holder = QWidget()
+            field.setContentsMargins(0, 0, 0, 0)
+            holder.setLayout(field)
+            field = holder
+        text = label.text() if isinstance(label, QLabel) else label or ""
+        if not text and isinstance(field, QLabel) and self.last is not None:
+            return self._note(field)
+        return self.add(text, field)
+
+    def _wake(self):
+        """A page hides its form while there is nothing in it."""
+        if self.isHidden() and self.parentWidget() is not None:
+            self.show()
+
+    def _note(self, label):
+        self.last.add_note(label)
+        self.entries.append((None, label, label, False))
+
+    def _across(self, widget):
+        """A whole row: a tick box, words, or something wide."""
+        if isinstance(widget, QCheckBox):
+            return self.add("", widget)
+        if isinstance(widget, QLayout):
+            holder = QWidget()
+            holder.setLayout(widget)
+            widget = holder
+        if isinstance(widget, QLabel) and self.last is not None:
+            return self._note(widget)
+        self._wake()
+        self.last = (self.group or self.section()).add("", widget, wide=True)
+        self.entries.append((None, widget, self.last, True))
+        return self.last
+
+    # ---- as a QFormLayout
+    def rowCount(self):
+        return len(self.entries)
+
+    def itemAt(self, row, role=None):
+        if not 0 <= row < len(self.entries):
+            return None
+        label, field, _holder, across = self.entries[row]
+        R = self.ItemRole
+        found = {R.LabelRole: label, R.FieldRole: None if across else field, R.SpanningRole: field if across else None}.get(role)
+        return self._Item(found) if found is not None else None
+
+    def _row(self, which):
+        if isinstance(which, int):
+            return which
+        return next((i for i, (_l, field, holder, _a) in enumerate(self.entries) if which is field or which is holder), -1)
+
+    def indexOf(self, widget):
+        return self._row(widget)
+
+    def getWidgetPosition(self, widget):
+        row = self._row(widget)
+        return row, None if row < 0 else self.ItemRole.SpanningRole if self.entries[row][3] else self.ItemRole.FieldRole
+
+    def labelForField(self, widget):
+        row = self._row(widget)
+        return self.entries[row][0] if row >= 0 else None
+
+    def setRowVisible(self, which, on):
+        row = self._row(which)
+        if row >= 0:
+            self.entries[row][2].setVisible(on)
+
+    def isRowVisible(self, which):
+        row = self._row(which)
+        return row >= 0 and not self.entries[row][2].isHidden()
 
 
 # ---------- messages

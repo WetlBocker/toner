@@ -4,14 +4,15 @@ import sys
 from datetime import datetime
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QLabel, QMenu, QMessageBox, QPushButton, QTableWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QMenu, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem)
 
 from core import audit, datakey, db, helperclient, osstore, passvault, passwords, perms, quiet, roles, session
 from ui.directorydlg import service_key
 from ui.widgets import CentredCheck, waiting
 from ui.identitywizard import IdentityWizard
-from ui.settings_base import Page, compact_row, note, offer, spin
+from ui.kit import CommandBar, Switch, when_empty
+from ui.settings_base import Page, note, offer, spin
 from ui.setupdlg import RecoveryDialog, _CardDialog
 from ui.signinwindow import MISMATCH, error_label, field, primary, say
 from ui.testlogindlg import TestLoginDialog
@@ -155,6 +156,7 @@ class RoleDialog(_CardDialog):
 
 class AccountsPage(Page):
     title = "Accounts"
+    acts = "Accounts, identities and roles change right away; Signing in waits for Save changes."
 
     def __init__(self):
         super().__init__()
@@ -213,26 +215,30 @@ class AccountsPage(Page):
         self._shown = {}
         self.idle = offer(spin(1, 240, " minute without use"), (5, 10, 15, 30, 60), lambda n: f"{n} minutes without use")     # (it starts at 1)
         self.idle.valueChanged.connect(lambda n: self.idle.setSuffix(" minute without use" if n == 1 else " minutes without use"))
-        self.form.addRow("Lock after", self.idle)
         self.session = spin(1, 72, "", choices=(8, 12, 24, 72))
-        self.form.addRow("Session length (hours)", self.session)
-        self.helper = QCheckBox(SWITCH)
-        self.helper.setToolTip(SWITCH_TIP)
+        self.helper = Switch(SWITCH)
         self.helper.setProperty("notSetting", True)                     # it acts at once, through its own confirmation
         self.helper.toggled.connect(self._helper_toggled)
         self.helper_note = note("")
-        self.require = QCheckBox(REQUIRE)                               # the signed rules' state, acted on at once like the switch below
+        self.require = Switch(REQUIRE)                                  # the signed rules' state, acted on at once like the switch below
         self.require.setProperty("notSetting", True)
         self.require.toggled.connect(self._require_toggled)
-        self.form.addRow(self.helper)
-        self.form.addRow(self.helper_note)
-        self.form.addRow(self.require)
         self._helper_state = None
-        for i, w in enumerate((self.banner, QLabel("<b>Accounts</b>"), note("Changes to accounts take effect right away."), self.table,
-                               compact_row(self.add, self.change, self.reset, self.remove, self.remove_keys), compact_row(self.recovery),
-                               QLabel("<b>External Identities</b>"), self.idents, compact_row(self.add_ident, self.edit_ident, self.remove_ident),
-                               QLabel("<b>Roles</b>"), note(ROLES_NOTE), self.perm_table, compact_row(self.save_roles))):
-            self.lay.insertWidget(i, w)
+        when_empty(self.idents, "No external identities", "Press Add to let people sign in with AD, LDAP or SSO")
+        form = self.form
+        form.section("Signing in")
+        form.add("Lock after", self.idle)
+        form.add("Session length (hours)", self.session)
+        form.add("", self.helper, SWITCH_TIP)
+        form.addRow(self.helper_note)
+        form.add("", self.require)
+        form.add("Recovery key", self.recovery, "Signs in when nobody can. The one you have stops working when you make a new one.")
+        self.lay.insertWidget(0, self.banner)
+        self.lay.removeWidget(form)                                      # (last on the page, under the accounts it is about)
+        self.put(CommandBar().add(self.add, self.change, self.reset, self.remove, self.remove_keys, main=True), self.table, title="Accounts")
+        self.put(CommandBar().add(self.add_ident, self.edit_ident, self.remove_ident), self.idents, title="External Identities")
+        self.put(note(ROLES_NOTE), self.perm_table, CommandBar().add(self.save_roles), title="Roles")
+        self.put(form)
 
     def load(self):
         self.idle.setValue(int(db.get_setting("signin_idle_minutes") or 15))

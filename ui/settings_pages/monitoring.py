@@ -2,11 +2,12 @@
 a device it applies to follows it instead of Settings > Checks and Settings > Thresholds (core/db.py profile_for)."""
 import copy
 
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QMessageBox,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QMessageBox,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout)
 from core import checks, db, display
 from ui.devicechecks import DeviceChecks
-from ui.settings_base import Page, note
+from ui.kit import when_empty
+from ui.settings_base import Page, actions, note
 from ui.widgets import GroupPicker
 
 
@@ -94,16 +95,10 @@ class MonitoringProfilesPage(Page):
         self.table.setShowGrid(False)
         self.table.setMinimumHeight(220)
         self.table.doubleClicked.connect(lambda *_: self.edit())
-        bar = QHBoxLayout()
-        for text, fn in (("Add...", self.add), ("Edit...", self.edit), ("Duplicate", self.duplicate), ("Remove", self.remove)):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False, fn=fn: fn())
-            bar.addWidget(b)
-        bar.addStretch()
-        self.form.addRow(self.table)
-        self.form.addRow(bar)
-        self.lay.insertWidget(0, note("A monitoring profile is a set of checks and limits for one vendor. Assign it to a group, a tag or "
-                                      "single devices. Devices without one use Settings > Checks and Settings > Thresholds."))
+        self.put(note("A monitoring profile is a set of checks and limits for one vendor. Assign it to a group, a tag or "
+                      "single devices. Devices without one use Settings > Checks and Settings > Thresholds."),
+                 actions(("Add...", self.add), ("Edit...", self.edit), ("Duplicate", self.duplicate), ("Remove", self.remove)), self.table, stretch=1)
+        when_empty(self.table, "No monitoring profiles yet", "Press Add... to give a group of devices its own checks and limits")
 
     @staticmethod
     def _check_names(p):

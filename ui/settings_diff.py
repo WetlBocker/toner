@@ -6,6 +6,7 @@ import re
 
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractButton, QAbstractSpinBox, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QLabel, QLineEdit, QPlainTextEdit, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from ui.kit import CardForm
 from ui.widgets import layout_at, widget_at
 
 
@@ -93,7 +94,7 @@ def snapshot(page):
             n += 1
         out[name] = " / ".join(_value(w) for w in widgets)
 
-    forms = [f for f in ([getattr(page, "form", None)] + page.findChildren(QFormLayout)) if f is not None]
+    forms = [f for f in ([getattr(page, "form", None)] + page.findChildren(QFormLayout) + page.findChildren(CardForm)) if f is not None]
     done = set()
     for form in forms:
         if id(form) in done:

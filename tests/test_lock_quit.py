@@ -30,7 +30,7 @@ from core import datakey, db, session
 PW = "correct horse battery 42"
 datakey.create("Admin", PW); db.init()
 session.sign_out(); session.sign_in("admin", PW)
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 app = QApplication([])
 import app as A
@@ -115,4 +115,7 @@ elif case == "update":
     w.settings.unsaved_count = lambda: 1
     w.about.quit_requested.emit(); spin(300)
     check("update path quits though the close was refused", bool(quits), str(quits))
+# What deleteLater() queued goes now. Left in the queue, Windows deletes it while the process ends, after Python is gone: the cases crashed there,
+# and now and then the crash became the exit code.
+QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 os._exit(0)
