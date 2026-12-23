@@ -1,4 +1,4 @@
-# Dependabot opens a pull request when a pinned package or a GitHub Action has a newer version. Each one runs the tests.
+# Dependabot opens a pull request when a GitHub Action has a newer version, or a package has one requirements.txt doesn't allow. Each one runs the tests.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -6,6 +6,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Only when requirements.txt doesn't allow the new version (a new major version of a capped package, say). Dependabot edits
+    # requirements.txt alone, but CI and the builds install requirements.lock: move the two together, by hand.
+    versioning-strategy: increase-if-necessary
   - package-ecosystem: github-actions
     directory: /
     schedule:
