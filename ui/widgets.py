@@ -36,7 +36,7 @@ class FlowLayout(QLayout):
     """A row of controls that wraps onto more lines when the window is too narrow, instead of squeezing or overlapping.
     On a wide window it looks like an ordinary row: boxes that can grow (text fields) share the spare width."""
 
-    def __init__(self, hspacing=8, vspacing=6, even=False):
+    def __init__(self, hspacing=8, vspacing=8, even=False):
         super().__init__()
         self._items, self._h, self._v, self._even = [], hspacing, vspacing, even      # even: tiles wrap 3 + 2, not 4 + 1
         self.setContentsMargins(0, 0, 0, 0)
@@ -91,12 +91,12 @@ class FlowLayout(QLayout):
         policy = w.sizePolicy().expandingDirections() if w is not None else item.expandingDirections()
         return bool(policy & Qt.Orientation.Horizontal)
 
-    def _arrange(self, rect, test):
+    def _arrange(self, rect, test, items=None):
         m = self.contentsMargins()
         eff = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
         avail = max(1, eff.width())
         lines, line, used = [], [], 0
-        for it in self._items:
+        for it in self._items if items is None else items:
             if it.isEmpty():
                 continue
             w = max(min(it.sizeHint().width(), avail), min(it.minimumSize().width(), avail))
@@ -582,7 +582,7 @@ class filling:
 class EmptyHint(QWidget):
     """A centred message laid over an empty list or table, with optional buttons for the next step. Show or hide it as the view fills."""
 
-    def __init__(self, view, title, detail="", actions=(), wrap=False):
+    def __init__(self, view, title, detail="", actions=(), wrap=True):
         super().__init__(view.viewport())
         self.view = view
         lay = QVBoxLayout(self)
@@ -590,7 +590,7 @@ class EmptyHint(QWidget):
         self.head = QLabel(title)
         self.head.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.head.setWordWrap(wrap)                          # in a narrow list the title wraps instead of being cut off
-        self.head.setStyleSheet("font-size: 13pt; font-weight: 600; background: transparent;")
+        self.head.setProperty("hint", True)
         self.sub = QLabel(detail)
         self.sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.sub.setProperty("muted", True)

@@ -3,7 +3,7 @@
 The colours and the maths on them live in ui/themes.py. This module adds what Qt needs: the derived colours (hover row, selected row,
 soft accent), the shapes, spacing and type sizes (SHAPE, TYPE), the palette and the stylesheet, and `current()` for widgets that
 paint themselves."""
-import gc, json, os
+import gc, json, math, os
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainterPath, QPalette, QRegion
 from PySide6.QtWidgets import QApplication, QMenu, QProxyStyle
@@ -46,10 +46,12 @@ class RoundedMenus(QProxyStyle):
 
 # ---- shape and spacing, on a 4 px grid: controls have 4 px corners and are 32 px high; cards, lists, menus have 8 px corners
 SHAPE = dict(r_btn=4, r_input=4, r_nav=4, r_item=4, r_check=4, r_card=8, r_list=8, r_menu=8, r_chip=11, r_bar=4,
-             pad_btn="5px 12px", min_btn=20, pad_input="5px 10px", min_input=20, pad_text="8px", pad_row="8px 8px", pad_cell="6px 8px",
+             pad_btn="5px 12px", pad_input="5px 10px", pad_text="8px", pad_row="8px 8px", pad_cell="6px 8px",
              pad_header="8px 8px", pad_menu="7px 24px 7px 12px", pad_tab="8px 12px", check_px=16, radio_px=16)
+# ---- the grid everything is laid out on (ui/kit.py): around a page, between and inside cards, between lines and between controls
+SPACE = dict(page=24, gap=16, card=16, row=12, control=8, half=4, list_row=36)
 # ---- type: each size as a share of the body text, so Text size moves them all (at 14 px: title 20, brand 16, caption 12)
-TYPE = dict(title_pt=20 / 14, brand_pt=16 / 14, caption_pt=12 / 14)
+TYPE = dict(title_pt=20 / 14, brand_pt=16 / 14, hint_pt=16 / 14, caption_pt=12 / 14)
 
 
 def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
@@ -72,7 +74,9 @@ def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
     t["nav_hover"] = themes.mix(t["bg"], t["text"], 0.05)             # rows that lie on the page itself (the sidebar, a page list)
     t["nav_on"] = themes.mix(t["bg"], t["text"], 0.09)
     t["pressed"] = themes.mix(t["surface"], t["surface2"], 0.6)
-    t["fail_soft"] = themes.mix(t["surface"], t["fail"], 0.10)
+    for kind, ink in (("info", "accent"), ("ok", "ok"), ("warn", "warn"), ("fail", "fail")):      # a message bar's ground, and a danger button's under the mouse
+        t[kind + "_soft"] = themes.mix(t["surface"], t[ink], 0.10)
+        t[kind + "_line"] = themes.mix(t["surface"], t[ink], 0.35)
     t["fail_text"] = max(("#ffffff", "#000000"), key=lambda c: themes.contrast(c, t["fail"]))
     t["fail_hover"] = themes.mix(t["fail"], "#ffffff" if dark else "#000000", 0.12)
     t["chev_down"] = icons.png_path("chev-down", t["muted"])
@@ -80,6 +84,8 @@ def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
     t["chev_up"] = icons.png_path("chev-up", t["muted"])
     t.update(SHAPE)
     t.update({k: round(points * share, 1) for k, share in TYPE.items()})
+    t["ctl"] = max(20, math.ceil(points * 96 / 72 * 1.4))              # the inside of a button or box: 20 px (32 with its edges), more when large text needs it
+    t["ctl_less"], t["ctl_spin"] = t["ctl"] - 3, t["ctl"] - 1
     return t
 
 
@@ -119,8 +125,9 @@ QToolTip { background: %(surface2)s; color: %(text)s; border: 1px solid %(border
 /* ---- buttons: main (primary, or a dialog's default), standard, quiet (ghost, flat), danger ---- */
 QPushButton, QToolButton {
     background: %(surface)s; color: %(text)s; border: 1px solid %(border)s; border-radius: %(r_btn)spx;
-    padding: %(pad_btn)s; min-height: %(min_btn)spx;
+    padding: %(pad_btn)s; min-height: %(ctl)spx;
 }
+QToolButton { min-height: %(ctl_less)spx; }                 /* (Qt gives it 3 px more than the rest) */
 QPushButton:hover, QToolButton:hover { background: %(hover)s; }
 QPushButton:pressed, QToolButton:pressed { background: %(pressed)s; color: %(muted)s; }
 QPushButton:disabled, QToolButton:disabled { color: %(muted)s; background: transparent; border-color: %(border)s; }
@@ -157,7 +164,7 @@ QToolButton::menu-indicator { image: url(%(chev_down)s); subcontrol-origin: padd
 /* ---- inputs ---- */
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QAbstractSpinBox {
     background: %(input)s; color: %(text)s; border: 1px solid %(edge)s; border-radius: %(r_input)spx;
-    padding: %(pad_input)s; min-height: %(min_input)spx; selection-background-color: %(accent)s; selection-color: %(accent_text)s;
+    padding: %(pad_input)s; min-height: %(ctl)spx; selection-background-color: %(accent)s; selection-color: %(accent_text)s;
 }
 QLineEdit QToolButton { background: transparent; border: 0; padding: 0; margin: 0; min-height: 0; }     /* the clear "X": sized to its icon, so it centres */
 QPlainTextEdit, QTextEdit { padding: %(pad_text)s; }
@@ -174,6 +181,9 @@ QComboBox QAbstractItemView {
     background: %(surface)s; border: 1px solid %(border)s; border-radius: %(r_menu)spx; padding: 4px;
     selection-background-color: %(accent_soft)s; selection-color: %(text)s; outline: 0;
 }
+/* (Qt gives a number box 2 px more than the rest: off its padding. No max-height here: a table takes that for the most its row may be) */
+QAbstractSpinBox { padding-top: 4px; padding-bottom: 4px; min-height: %(ctl_spin)spx; }
+QAbstractSpinBox:focus { padding-top: 3px; padding-bottom: 3px; }
 QSpinBox, QDoubleSpinBox { padding-right: 24px; min-width: 70px; max-width: 170px; }
 QSpinBox:focus, QDoubleSpinBox:focus { padding-right: 23px; }
 QSpinBox[incell="true"], QDoubleSpinBox[incell="true"] { padding-left: 6px; padding-right: 3px; }
@@ -248,6 +258,24 @@ QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color:
 QLabel[muted="true"] { color: %(muted)s; }
 QLabel[title="true"] { font-size: %(title_pt)spt; font-weight: 600; }
 QLabel[caption="true"] { font-size: %(caption_pt)spt; color: %(muted)s; }
+QLabel[caption="true"][error="true"] { color: %(fail)s; }
+QLabel[heading="true"] { font-weight: 600; }
+QLabel[hint="true"] { font-size: %(hint_pt)spt; font-weight: 600; background: transparent; }
+QFrame[divider="true"] { background: %(border)s; border: 0; }
+
+/* ---- a message on the page (ui/kit.py InlineMessage) and one over it that goes by itself (ui/toast.py) ---- */
+QFrame#message { background: %(info_soft)s; border: 1px solid %(info_line)s; border-radius: %(r_btn)spx; }
+QFrame#message[kind="ok"] { background: %(ok_soft)s; border-color: %(ok_line)s; }
+QFrame#message[kind="warn"] { background: %(warn_soft)s; border-color: %(warn_line)s; }
+QFrame#message[kind="fail"] { background: %(fail_soft)s; border-color: %(fail_line)s; }
+QFrame#message QLabel { background: transparent; }
+QToolButton[quiet="true"] { background: transparent; border: 1px solid transparent; padding: 5px; }
+QToolButton[quiet="true"]:hover { background: %(hover)s; }
+QToolButton[quiet="true"]:pressed { background: %(pressed)s; }
+QToolButton[quiet="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 4px; }
+QToolButton[expander="true"] { background: transparent; border: 0; font-weight: 600; padding: 4px; }
+QToolButton[expander="true"]:hover { background: %(nav_hover)s; }
+QToolButton[expander="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 2px; }
 
 /* ---- scrollbars ---- */
 QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; }
@@ -400,6 +428,14 @@ def apply(app: QApplication, look=None, font_size=0, ctx=None):
 def current():
     """The colour tokens in use (for widgets that paint themselves)."""
     return dict(_current)
+
+
+def now():
+    """The tokens for a widget that paints itself: those in use, or the default look's when none has been applied yet. An error raised while
+    Qt paints leaves its painter open, which can end the program, so a widget must never miss a colour there."""
+    if not _current:
+        _current.update(tokens())
+    return _current
 
 
 def muted(html):
