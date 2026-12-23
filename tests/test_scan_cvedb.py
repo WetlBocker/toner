@@ -44,6 +44,9 @@ CVES = [
     {"cve": "CVE-2025-0040", "product": CX, "start": "10.13.0000", "end": "10.13.1161", "cvss": 5.0, "title": "AOS-CX: limited",
      "condition": ", ".join(f"arubanetworks:cx_{i}" for i in range(8000, 8300))},
     {"cve": "CVE-2025-0041", "product": CX, "start": "10.13.0000", "end": "10.13.1161", "cvss": 5.0, "title": "AOS-CX: one long name", "condition": "HPE Aruba\n Networking switches " + "with a very long description " * 180},
+    {"cve": "CVE-2025-0044", "product": CX, "start": "10.13.0000", "end": "10.13.1161", "cvss": 5.0, "title": "AOS-CX: as NVD writes models",
+     "condition": r"hpe:aruba_cx_10000-48y6c_\(r8p13a\), hpe:aruba_cx_10000-48y6c_\(r8p14a\), arubanetworks:2530_10\/100_port"},
+    {"cve": "CVE-2025-0045", "product": CX, "start": "10.13.0000", "end": "10.13.1161", "cvss": 5.0, "title": "AOS-CX: as HPE writes models", "condition": "Aruba CX 6200F Switch Series; Aruba 6300 Switch Series;"},
     {"cve": "CVE-2023-39266", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "fixed": ["16.11.0013"], "cvss": 8.3, "title": "AOS-S: Stored XSS", "condition": "KB/WC"},
     {"cve": "CVE-2025-0042", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "cvss": 5.0, "title": "AOS-S: a model", "condition": "WC: 2930F Switch Series"},
     {"cve": "CVE-2025-0043", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "cvss": 5.0, "title": "AOS-S: another line", "condition": "RA: 2620 Series Network Switches"},
@@ -123,6 +126,8 @@ check("...from the database, not NVD", got[0].message.startswith("AOS-CX FL.10.1
 check("a CVE for hundreds of models names three", by["CVE-2025-0040"].message == "AOS-CX: limited. Only on cx 8000, cx 8001, cx 8002 and 297 more.", by["CVE-2025-0040"].message)
 check("...and a limit that is one very long text is cut", by["CVE-2025-0041"].message.startswith("AOS-CX: one long name. Only on HPE Aruba Networking switches with") and by["CVE-2025-0041"].message.endswith("….")
       and len(by["CVE-2025-0041"].message) < 150, by["CVE-2025-0041"].message)
+check("NVD's backslashes are not shown, and a model with several part numbers is named once", by["CVE-2025-0044"].message == "AOS-CX: as NVD writes models. Only on aruba cx 10000-48y6c, 2530 10/100 port.", by["CVE-2025-0044"].message)
+check("models with semicolons between them are read as a list too", by["CVE-2025-0045"].message == "AOS-CX: as HPE writes models. Only on Aruba CX 6200F Switch Series, Aruba 6300 Switch Series.", by["CVE-2025-0045"].message)
 got, by = rows(oss)
 check("AOS-S: a CVE for this switch's own line is shown, without repeating the line; one for some models of the line names them; one for another line is left out",
       by["CVE-2023-39266"].message == "AOS-S: Stored XSS Fixed in 16.11.0013." and by["CVE-2025-0042"].message == "AOS-S: a model. Only on 2930F Switch Series." and "CVE-2025-0043" not in by, [(r.check, *line(r)) for r in got])
