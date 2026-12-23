@@ -4,11 +4,12 @@ with them."""
 import threading
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton
+from PySide6.QtWidgets import QComboBox, QLineEdit, QListWidget, QListWidgetItem, QPushButton
 
 from core import advisories, db, hardening, periods
 from ui.cvedata import EVERY, CveDatabase
-from ui.settings_base import Page, compact_row, note
+from ui.kit import Switch
+from ui.settings_base import Page, result_line
 from ui.widgets import GroupPicker
 
 DATABASE_NOTE = ("Versions are looked up in this copy, on this computer, for every vendor and without an account. It is built every two hours from NIST's "
@@ -29,9 +30,8 @@ class ScanningPage(Page):
 
     def __init__(self):
         super().__init__()
-        self.enabled = QCheckBox("Look up known vulnerabilities for each device's software version")
+        self.enabled = Switch("Look up known vulnerabilities for each device's software version")
         self.cisco_id = QLineEdit()
-        self.cisco_id.setMinimumWidth(360)
         self.cisco_secret = QLineEdit()
         self.cisco_secret.setEchoMode(QLineEdit.EchoMode.Password)
         self.nvd_key = QLineEdit()
@@ -39,31 +39,28 @@ class ScanningPage(Page):
         self.test_btn = QPushButton("Test")
         self.test_btn.setProperty("notSetting", True)
         self.test_btn.setAutoDefault(False)
-        self.result = QLabel("")
-        self.result.setWordWrap(True)
-        self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.form.addRow("", self.enabled)
+        self.result = result_line()
+        form = self.form
+        form.section("Vulnerabilities")
+        form.add("", self.enabled)
         self.database = CveDatabase()
         self.cve_update = QComboBox()
         for kind, label in EVERY:
             self.cve_update.addItem(label, kind)
-        self.form.addRow("CVE database", self.database)
-        self.form.addRow("Look for a newer one", self.cve_update)
-        self.form.addRow("", note(DATABASE_NOTE))
+        form.add("CVE database", self.database, DATABASE_NOTE, wide=True)
+        form.add("Look for a newer one", self.cve_update)
         self.schedule = QComboBox()
         for kind in ("", "daily", "weekly", "biweekly", "monthly"):
             self.schedule.addItem(periods.LABELS[kind], kind)
         self.groups = GroupPicker()
-        self.form.addRow("Scan automatically", self.schedule)
-        self.form.addRow("Devices", self.groups)
-        self.form.addRow("", note(SCHEDULE_NOTE))
-        self.form.addRow("Cisco PSIRT client ID", self.cisco_id)
-        self.form.addRow("Cisco PSIRT client secret", self.cisco_secret)
-        self.form.addRow("", note(CISCO_NOTE))
-        self.form.addRow("NVD API key", self.nvd_key)
-        self.form.addRow("", note(NVD_NOTE))
-        self.form.addRow("", compact_row(self.test_btn))
-        self.form.addRow("", self.result)
+        form.section("Schedule")
+        form.add("Scan automatically", self.schedule, SCHEDULE_NOTE)
+        form.add("Devices", self.groups)
+        form.section("Vendor accounts", CISCO_NOTE)
+        form.add("Cisco PSIRT client ID", self.cisco_id)
+        form.add("Cisco PSIRT client secret", self.cisco_secret)
+        form.add("NVD API key", self.nvd_key, NVD_NOTE)
+        form.add("Test these accounts", self.test_btn, self.result)
         self.rules = QListWidget()
         for _vendor, heading, _fmt, _parse, rules in hardening.GROUPS:
             head = QListWidgetItem(heading)
@@ -75,8 +72,8 @@ class ScanningPage(Page):
                 it.setData(Qt.ItemDataRole.UserRole, key)
                 self.rules.addItem(it)
         self.rules.setMinimumHeight(self.rules.sizeHintForRow(0) * 12 + 8)
-        self.form.addRow("Configuration hardening", self.rules)
-        self.form.addRow("", note(RULES_NOTE))
+        form.section("Configuration hardening")
+        form.add("Rules", self.rules, RULES_NOTE, wide=True)
         self.test_btn.clicked.connect(self.test)
         self.tested.connect(self._tested)
         self._testing = False

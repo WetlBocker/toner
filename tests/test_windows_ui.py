@@ -135,7 +135,7 @@ check("tokens can be set to be replaced, and it is saved", db.get_setting("agent
 pg.token_days.setValue(0); pg.save()
 check("the page shows how long the certificate has left, in plain text when it is healthy", "more days" in pg.cert_note.text())
 real_left = agents.cert_days_left; agents.cert_days_left = lambda: 12; pg.refresh()
-check("and in red with advice when it is close to the end", "expires in 12 days" in pg.cert_note.text() and "d32f2f" in pg.cert_note.styleSheet()); agents.cert_days_left = real_left; pg.refresh()
+check("and in red with advice when it is close to the end", "expires in 12 days" in pg.cert_note.text() and pg.cert_note.property("error") is True); agents.cert_days_left = real_left; pg.refresh()
 check("the page is named Agents and says so in its status", pg.title == "Agents")
 pkg = os.path.join(SP, "Toner-Agent.zip"); QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (pkg, ""))
 pg.enroll.setChecked(True); infos.clear(); pg.minutes.setValue(9); pg._download()

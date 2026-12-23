@@ -3,11 +3,12 @@ monthly spend limit across every organization, whether it may run show commands 
 internet. Test reaches the provider with the key and fills the model list."""
 import threading
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QPushButton
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
 
 from core import assistant as AI
-from ui.settings_base import Page, TrimSpin, compact_row, note
+from ui.kit import Switch
+from ui.settings_base import Page, TrimSpin, note, result_line
 
 INTRO = ("The Assistant answers questions about the organization you are looking at from Toner's own data: devices, check results, "
          "configuration backups (passwords masked), logs and what is on screen. It only reads, and runs show commands on devices only "
@@ -38,11 +39,9 @@ class AiPage(Page):
             self.provider.addItem(info["label"], pid)
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key.setMinimumWidth(360)
         self.model = QComboBox()
         self.model.setEditable(True)
         self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.model.setMinimumWidth(300)
         self.depth = QComboBox()
         for key, label in AI.DEPTHS:
             self.depth.addItem(label, key)
@@ -52,24 +51,21 @@ class AiPage(Page):
         self.test_btn = QPushButton("Test")
         self.test_btn.setProperty("notSetting", True)
         self.test_btn.setAutoDefault(False)
-        self.result = QLabel("")
-        self.result.setWordWrap(True)
-        self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.run_cmds = QCheckBox("Let the Assistant run show commands on devices")
-        self.run_cmds.setToolTip(RUN_NOTE)
-        self.search = QCheckBox("Let the Assistant search the internet")
-        self.search.setToolTip(SEARCH_NOTE)
-        self.form.addRow("Provider", self.provider)
-        self.form.addRow("API key", self.key)
-        self.form.addRow("Model", self.model)
-        self.form.addRow("Depth", self.depth)
-        self.form.addRow("Monthly spend limit (USD)", self.limit)
-        self.form.addRow("", compact_row(self.test_btn))
-        self.form.addRow("", self.result)
-        self.form.addRow("", self.run_cmds)
-        self.form.addRow("", note(RUN_NOTE))
-        self.form.addRow("", self.search)
-        self.form.addRow("", note(SEARCH_NOTE))
+        self.result = result_line()
+        self.run_cmds = Switch("Let the Assistant run show commands on devices")
+        self.search = Switch("Let the Assistant search the internet")
+        form = self.form
+        form.section("Provider")
+        form.add("Provider", self.provider)
+        form.add("API key", self.key, "Kept in Toner's vault.")
+        form.add("Model", self.model)
+        form.add("Depth", self.depth, "How long it thinks before it answers.")
+        form.add("Test the connection", self.test_btn, self.result)
+        form.section("Limits")
+        form.add("Monthly spend limit (USD)", self.limit, "Across every organization.")
+        form.section("What it may do")
+        form.add("", self.run_cmds, RUN_NOTE)
+        form.add("", self.search, SEARCH_NOTE)
         self.provider.currentIndexChanged.connect(self._provider_changed)
         self.test_btn.clicked.connect(self.test)
         self.tested.connect(self._tested)

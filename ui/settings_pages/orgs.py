@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QColorDialog, QC
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 from core import audit, db, orgs
+from ui.kit import CommandBar, when_empty
 from ui.settings_base import Page, note
 from ui.toast import toast
 
@@ -139,14 +140,12 @@ class RemoveDialog(QDialog):
 
 class OrganizationsPage(Page):
     title = "Organizations"
+    acts = Page.NOW
     track = False                                  # nothing here waits for Save changes
     changed_orgs = Signal()
 
     def __init__(self):
         super().__init__()
-        self.lay.insertWidget(0, note("Each organization keeps its own devices, checks, results, sessions and settings. Global lists "
-                                      "them all. Changes on this page happen right away. Select several (Ctrl or Shift) to archive, "
-                                      "restore or remove them together."))
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Name", "Code", "Colour", "Devices", "Status"])
         self.table.horizontalHeader().setStretchLastSection(True)
@@ -166,12 +165,10 @@ class OrganizationsPage(Page):
         self.rename_btn.clicked.connect(self.rename)
         self.archive_btn.clicked.connect(self.toggle_archive)
         self.remove_btn.clicked.connect(self.remove)
-        bar = QHBoxLayout()
-        for b in (self.new_btn, self.rename_btn, self.archive_btn, self.remove_btn):
-            bar.addWidget(b)
-        bar.addStretch(1)
-        self.lay.insertWidget(1, self.table)
-        self.lay.insertLayout(2, bar)
+        when_empty(self.table, "No organizations yet", "Everything is in Global until you make one")
+        self.put(note("Each organization keeps its own devices, checks, results, sessions and settings. Global lists them all. Select several (Ctrl or "
+                      "Shift) to archive, restore or remove them together."),
+                 CommandBar().add(self.new_btn, self.rename_btn, self.archive_btn, self.remove_btn, main=True), self.table, stretch=1)
         self.load()
 
     def load(self):

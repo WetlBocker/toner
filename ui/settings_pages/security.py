@@ -9,10 +9,11 @@ from datetime import datetime
 
 from PySide6.QtCore import QStandardPaths, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QInputDialog, QLabel, QLineEdit, QMessageBox,
-                               QPushButton, QTableWidget, QTableWidgetItem, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QInputDialog, QLineEdit, QMessageBox,
+                               QPushButton, QTableWidget, QTableWidgetItem)
 from core import audit, db, passwords, display, legacyssh, nettools, passvault, session, sessionlog, vault
-from ui.settings_base import Page, compact_row, note, row_of
+from ui.kit import CommandBar, Switch
+from ui.settings_base import Page, note
 from ui.toast import toast
 from ui.widgets import EmptyHint, while_alive
 
@@ -20,35 +21,32 @@ from ui.widgets import EmptyHint, while_alive
 # ------------------------------------------------------------------ Security
 class SecurityPage(Page):
     title = "Security"
+    acts = "The vault, keys and passwords change right away; SSH connections wait for Save changes."
     session_changed = Signal()                  # (session callbacks may come from any thread: followed on this one)
 
     def __init__(self):
         super().__init__()
         self.mode = QComboBox()
         self.mode.addItems(nettools.HOSTKEY_MODES)
-        self.form.addRow("SSH session host keys", self.mode)
-        self.form.addRow(note(
-            "Trust on first use: remember each device's key the first time, and refuse the connection if it "
-            "ever changes (protects against a swapped or spoofed device). Always trust: accept anything, "
-            "remember nothing. Reject unknown hosts: only connect to devices already remembered. "
-            "This applies to the console and jump hosts, and to monitoring, config backups, the Command Runner and Detect Vendors. "
-            "Keys are saved on first contact and listed below."))
-        self.legacy = QCheckBox("Allow older SSH algorithms for older devices (ssh-rsa, SHA-1 key exchange)")
-        self.form.addRow("", self.legacy)
-        self.form.addRow(note(
-            "Many Cisco ASAs, older switches and other network gear only offer these, and without them the connection fails "
-            "with \"Incompatible ssh peer (no acceptable host key)\". They are tried last, so a device that offers anything "
-            "newer still uses the newer one, as OpenSSH does with +ssh-rsa."))
-
+        self.legacy = Switch("Allow older SSH algorithms for older devices (ssh-rsa, SHA-1 key exchange)")
         self.lock_now = QPushButton("Lock now")                            # acts right away
         self.lock_now.clicked.connect(self._lock)
         self.session_changed.connect(self.show_vault)
         while_alive(self, session.on_change, session.off_change, lambda _state: self.session_changed.emit())
-        self.lay.insertWidget(0, QLabel("<b>Vault</b>"))
-        self.lay.insertWidget(1, compact_row(self.lock_now))
         from ui.vaultsettings import VaultSection
         self.vault = VaultSection()                                        # Store passwords in: Toner's vault or a password manager
-        self.lay.insertWidget(2, self.vault)
+        form = self.form
+        form.section("Vault")
+        form.add("Lock Toner", self.lock_now, "Asks for your password again. Scheduled work goes on.")
+        form.addRow(self.vault)
+        form.section("SSH connections")
+        form.add("SSH session host keys", self.mode, "Trust on first use: remember each device's key the first time, and refuse the connection if it "
+                 "ever changes (protects against a swapped or spoofed device). Always trust: accept anything, "
+                 "remember nothing. Reject unknown hosts: only connect to devices already remembered. "
+                 "This applies to the console and jump hosts, and to monitoring, config backups, the Command Runner and Detect Vendors.")
+        form.add("", self.legacy, "Many Cisco ASAs, older switches and other network gear only offer these, and without them the connection fails "
+                 "with \"Incompatible ssh peer (no acceptable host key)\". They are tried last, so a device that offers anything "
+                 "newer still uses the newer one, as OpenSSH does with +ssh-rsa.")
 
         self.keys = QTableWidget(0, 3)
         self.keys.setHorizontalHeaderLabels(["Host", "Type", "Fingerprint"])
@@ -60,9 +58,7 @@ class SecurityPage(Page):
         forget, forget_all = QPushButton("Forget selected key"), QPushButton("Forget all keys")
         forget.clicked.connect(self.forget_one)
         forget_all.clicked.connect(self.forget_all)
-        self.lay.insertWidget(4, QLabel("<b>Remembered host keys</b>  (these actions take effect immediately)"))
-        self.lay.insertWidget(5, self.keys)
-        self.lay.insertWidget(6, row_of(forget, forget_all, QWidget()))
+        self.put(CommandBar().add(forget, forget_all), self.keys, title="Remembered host keys")
 
         self.creds = QTableWidget(0, 3)
         self.creds.setHorizontalHeaderLabels(["Device", "Vendor", "Stored in the vault"])
@@ -73,10 +69,7 @@ class SecurityPage(Page):
         self.creds_hint = EmptyHint(self.creds, "No stored passwords or tokens", "They are saved in Toner's vault when you add a device")
         clear = QPushButton("Delete stored secret for selected device")
         clear.clicked.connect(self.clear_secret)
-        self.lay.insertWidget(7, QLabel("<b>Stored credentials</b>  (passwords and API tokens; "
-                                        "re-enter them in Inventory > Edit)"))
-        self.lay.insertWidget(8, self.creds)
-        self.lay.insertWidget(9, row_of(clear, QWidget()))
+        self.put(note("Passwords and API tokens. Enter one again in Inventory > Edit."), CommandBar().add(clear), self.creds, title="Stored credentials")
 
     def load(self):
         self.mode.setCurrentText(db.get_setting("hostkey_mode"))
@@ -153,28 +146,42 @@ class SecurityPage(Page):
 # ------------------------------------------------------------------ Data & logs
 class DataPage(Page):
     title = "Data and logs"
+    acts = Page.NOW
     reset_requested = Signal()                     # Reset Toner to factory settings (the window does it: ui/factoryreset.py)
 
     def __init__(self, on_imported):
         super().__init__()
         self.on_imported = on_imported
-        self.info = QLabel()
-        self.info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.info.setWordWrap(True)
-        self.lay.insertWidget(0, self.info)
-        self.lay.insertWidget(1, note("The buttons on this page act immediately."))
-        for text, fn in (("Open data folder", self.open_folder), ("Back up database...", self.backup),
-                         ("Export settings...", self.export_settings), ("Import settings...", self.import_settings),
-                         ("Export saved passwords...", self.export_passwords), ("Import saved passwords...", self.import_passwords),
-                         ("Clear run history...", self.clear_history),
-                         ("Delete all SSH session logs...", self.delete_logs)):
+        self.facts = {}
+        form = self.form
+
+        def fact(name, title, control=None):
+            """A row that says where something is and how much there is of it."""
+            self.facts[name] = note()
+            self.facts[name].setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form.add(title, control, self.facts[name])
+
+        def button(text, fn):
             b = QPushButton(text)
-            b.clicked.connect(fn)
-            self.lay.insertWidget(self.lay.count() - 1, b, 0, Qt.AlignmentFlag.AlignLeft)
+            b.clicked.connect(lambda _=False: fn())
+            return b
+        form.section("Stored on this computer")
+        fact("database", "Database", button("Open data folder", self.open_folder))
+        fact("runs", "Run history", button("Clear run history...", self.clear_history))
+        fact("sessions", "Session logs", button("Delete all SSH session logs...", self.delete_logs))
+        fact("hosts", "Saved host keys")
+        fact("vault", "Vault")
+        form.section("Copies")
+        form.add("Back up the database", button("Back up database...", self.backup), "Devices, history and settings, encrypted with a password you choose.")
+        form.add("Save the settings to a file", button("Export settings...", self.export_settings), "Without devices and passwords.")
+        form.add("Load settings from a file", button("Import settings...", self.import_settings))
+        form.add("Save the passwords to a file", button("Export saved passwords...", self.export_passwords), "One encrypted file, to move them to another computer.")
+        form.add("Load passwords from a file", button("Import saved passwords...", self.import_passwords))
         self.reset_btn = QPushButton("Reset Toner to factory settings...")        # Global only: it takes every organization with it
         self.reset_btn.setProperty("danger", True)
         self.reset_btn.clicked.connect(self.reset_requested)
-        self.lay.insertWidget(self.lay.count() - 1, self.reset_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        form.section("Reset")
+        form.add("Start over", self.reset_btn, "Deletes everything Toner keeps on this computer and closes it. Toner asks first.")
         self.reset_btn.setVisible(db.home() == db.GLOBAL)
 
     def refresh(self):
@@ -185,12 +192,10 @@ class DataPage(Page):
             rows = c.execute("SELECT COUNT(*) FROM results").fetchone()[0]
             sessions = c.execute("SELECT COUNT(*) FROM ssh_sessions").fetchone()[0]
         size = path.stat().st_size / 1_048_576 if path.exists() else 0
-        self.info.setText(
-            f"<b>Database</b>: {path} ({size:.1f} MB)<br>"
-            f"<b>Run history</b>: {runs:,} runs, {rows:,} results<br>"
-            f"<b>Session logs</b>: {sessions:,} sessions in {sessionlog.log_dir()}<br>"
-            f"<b>Saved host keys</b>: {nettools.known_hosts_path()}<br>"
-            f"<b>Vault</b>: {passvault.path()}")
+        for name, text in (("database", f"{path} ({size:.1f} MB)"), ("runs", f"{runs:,} runs, {rows:,} results"),
+                           ("sessions", f"{sessions:,} sessions in {sessionlog.log_dir()}"), ("hosts", str(nettools.known_hosts_path())),
+                           ("vault", str(passvault.path()))):
+            self.facts[name].setText(text)
 
     load = refresh
 

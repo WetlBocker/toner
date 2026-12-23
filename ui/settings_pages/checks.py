@@ -5,7 +5,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableWidgetItem, QVBoxLayout)
 from core import audit, custom, db
 from ui.widgets import EmptyHint, GroupPicker
-from ui.settings_base import Page, note, spin
+from ui.kit import CommandBar, Switch, when_empty
+from ui.settings_base import Page, actions, note, spin
+from ui.theme import SPACE
 
 
 # ------------------------------------------------------------------ Custom checks
@@ -226,18 +228,11 @@ class CustomChecksPage(Page):
         self.table.setMinimumHeight(240)
         self.table.doubleClicked.connect(lambda *_: self.edit())
         self.hint = EmptyHint(self.table, "No custom checks yet", "Press New... to add one")
-        bar = QHBoxLayout()
-        for text, fn in (("New...", self.add), ("Edit...", self.edit), ("Delete", self.delete)):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False, fn=fn: fn())
-            bar.addWidget(b)
-        bar.addStretch()
-        self.form.addRow(self.table)
-        self.form.addRow(bar)
-        self.lay.insertWidget(0, note(
-            "Add your own checks without writing code: run a command over SSH, read an SNMP object, fetch a web "
-            "page, test a TCP port, count the days left on a certificate, or ping. Each one gets a result row "
-            "named after it, with history and alerts like the built-in checks. Changes here apply immediately."))
+        self.put(note("Add your own checks without writing code: run a command over SSH, read an SNMP object, fetch a web "
+                      "page, test a TCP port, count the days left on a certificate, or ping. Each one gets a result row "
+                      "named after it, with history and alerts like the built-in checks. Changes here happen right away."),
+                 actions(("New...", self.add), ("Edit...", self.edit), ("Delete", self.delete)), self.table, stretch=1)
+        self.lay.setContentsMargins(0, SPACE["row"], 0, 0)
         self.rows = []
 
     def refresh(self):
@@ -308,26 +303,25 @@ class BackupsPage(Page):
 
     def __init__(self):
         super().__init__()
-        self.enabled = QCheckBox("Back up configurations automatically (while Toner is open, or with the background service)")
+        self.enabled = Switch("Back up configurations automatically")
         self.hours = spin(1, 720, " hours", choices=(6, 12, 24, 168))
-        self.on_start = QCheckBox("Also back up shortly after Toner starts")
+        self.on_start = Switch("Also back up shortly after Toner starts")
         self.groups = GroupPicker()
         self.groups.set_labels(db.group_labels()[1:])
         self.keep = spin(0, 1000, " versions", choices=(0, 5, 10, 30, 90))
         self.keep.setSpecialValueText("keep everything")
-        self.mask = QCheckBox("Mask passwords, keys and SNMP communities in stored copies")
-        self.form.addRow("", self.enabled)
-        self.form.addRow("Every", self.hours)
-        self.form.addRow("", self.on_start)
-        self.form.addRow("Devices", self.groups)
-        self.form.addRow("Keep per device", self.keep)
-        self.form.addRow("", self.mask)
-        self.lay.insertWidget(1, note(
-            "A new version is stored only when the configuration really changed: timestamps and counters that "
-            "change on every read are ignored. A change shows up as a WARN on the device's 'config backup' check, "
-            "so your notification channels can announce it. Stored copies live in Toner's database on this "
-            "computer, which is not encrypted; keep masking on unless you need exact copies. Masking is a "
-            "best effort for common password and key lines, so review a stored copy before sharing it."))
+        self.mask = Switch("Mask passwords, keys and SNMP communities in stored copies")
+        form = self.form
+        form.section("Schedule")
+        form.add("", self.enabled, "While Toner is open, or with the background service.")
+        form.add("Every", self.hours)
+        form.add("", self.on_start)
+        form.add("Devices", self.groups)
+        form.section("Stored copies")
+        form.add("Keep per device", self.keep, "A new version is stored only when the configuration really changed: timestamps and counters that change on every read are "
+                 "ignored. A change shows up as a WARN on the device's 'config backup' check, so your notification channels can announce it.")
+        form.add("", self.mask, "Stored copies live in Toner's database on this computer; keep masking on unless you need exact copies. Masking is "
+                 "a best effort for common password and key lines, so review a stored copy before sharing it.")
 
     def load(self):
         self.enabled.setChecked(bool(db.get_setting("backup_enabled")))
@@ -355,6 +349,7 @@ class BackupsPage(Page):
 # ------------------------------------------------------------------ Audit log
 class AuditPage(Page):
     title = "Audit log"
+    acts = "A record of what was changed, by whom and when."
     track = False                                  # its filter box is not a setting
 
     def __init__(self):
@@ -370,19 +365,15 @@ class AuditPage(Page):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setMinimumHeight(340)
         self.info = note("")
-        bar = QHBoxLayout()
         refresh, export = QPushButton("Refresh"), QPushButton("Export CSV...")
         refresh.clicked.connect(self.refresh)
         export.clicked.connect(self.export)
-        bar.addWidget(refresh)
-        bar.addWidget(export)
-        bar.addStretch(1)
-        bar.addWidget(self.search, 1)                     # on the right, as on Inventory
-        self.form.addRow(bar)
-        self.form.addRow(self.table)
-        self.form.addRow(self.info)
-        self.lay.insertWidget(0, note("A record of changes made in Toner: devices, credentials, custom checks, "
-                                      "backups, commands run, discovery scans and settings. Entries are kept for a year."))
+        self.search.setMaximumWidth(320)
+        self.put(note("Changes made in Toner: devices, credentials, custom checks, backups, commands run, discovery scans and settings. Entries are kept for a year."),
+                 CommandBar().add(refresh, export).add_right(self.search), self.table)
+        self.lay.setStretchFactor(self.table, 1)
+        self.put(self.info)
+        when_empty(self.table, "Nothing to show", "No entry matches, or nothing was recorded yet")
         self.search.textChanged.connect(self.refresh)
         self.rows = []
 

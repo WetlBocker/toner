@@ -245,7 +245,7 @@ print("== Settings: Cancel, and leaving with unsaved changes")
 gen = next(p for p in S.pages if p.title == "General")
 spin = [w for w in gen.findChildren(ST.QSpinBox)][0]
 was = spin.value()
-check("the button is called Cancel", S.cancel_btn.text() == "Cancel")
+check("the button is called Discard", S.cancel_btn.text() == "Discard")
 S.select_page("General"); spin.setValue(was + 3)
 asked = []
 QMessageBox.question = staticmethod(lambda *a, **k: asked.append(a) or QMessageBox.StandardButton.Yes)

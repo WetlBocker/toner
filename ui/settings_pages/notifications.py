@@ -6,11 +6,13 @@ from datetime import datetime, timedelta
 from PySide6.QtCore import QObject, QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox, QTableWidget,
-                               QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QToolButton, QVBoxLayout)
 from core import alerts, audit, db, mailauth, notify, oidc, passvault, quiet
 from core.dirsignin import SSO_TEXT, sso_said
 from ui.brandicons import channel_icon
+from ui import status
+from ui.kit import CommandBar, Switch, when_empty
 from ui.settings_base import Page, note, row_of, spin
 from ui.toast import toast
 from ui.widgets import EmptyHint, filling
@@ -394,40 +396,30 @@ class ChannelDialog(QDialog):
 
 class NotificationsPage(Page):
     title = "Notifications"
+    acts = "Channels and Snooze change right away; the rest waits for Save changes."
     desktop_cb = None                       # set by the main window: shows a tray pop-up
     popup = Signal(str, str)                # a desktop channel's test pop-up, from the worker to the window's thread
 
     def __init__(self):
         super().__init__()
-        self.enabled = QCheckBox("Send notifications")
+        self.enabled = Switch("Send notifications")
         self.consecutive = spin(1, 10, " run(s) in a row", choices=(1, 2, 3, 5))
         self.remind = spin(0, 168, " hours", choices=(0, 4, 8, 24))
         self.remind.setSpecialValueText("never")
-        self.manual = QCheckBox("Also notify after runs I start by hand")
-        self.snooze_label = QLabel("")
-        snooze = QHBoxLayout()
-        for text, hours in (("Snooze 1 hour", 1), ("4 hours", 4), ("24 hours", 24)):
+        self.manual = Switch("Also notify after runs I start by hand")
+        self.snooze_label = note()
+        snooze = []
+        for text, hours in (("1 hour", 1), ("4 hours", 4), ("24 hours", 24), ("Resume now", 0)):
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, h=hours: self.snooze(h))
-            snooze.addWidget(b)
-        resume = QPushButton("Resume now")
-        resume.clicked.connect(lambda: self.snooze(0))
-        snooze.addWidget(resume)
-        snooze.addStretch()
-        snooze_w = QWidget()
-        snooze_w.setLayout(snooze)
-        snooze.setContentsMargins(0, 0, 0, 0)
-
-        self.form.addRow("", self.enabled)
-        self.form.addRow("Alert after", self.consecutive)
-        self.form.addRow("Remind me every", self.remind)
-        self.form.addRow("", self.manual)
-        self.form.addRow("Snooze", snooze_w)
-        self.form.addRow("", self.snooze_label)
-        self.lay.insertWidget(1, note(
-            "You are told when a check turns bad, gets worse, or recovers, not on every run. One message per "
-            "run per channel. 'Alert after' waits for a problem to last several runs before telling you, "
-            "which filters out one-off blips. Snooze and these buttons act immediately; the rest needs Save."))
+            snooze.append(b)
+        form = self.form
+        form.section("Alerts", "You are told when a check turns bad, gets worse, or recovers, not on every run. One message per run per channel.")
+        form.add("", self.enabled)
+        form.add("Alert after", self.consecutive, "Waits for a problem to last several runs before telling you, which filters out one-off blips.")
+        form.add("Remind me every", self.remind, "While a problem lasts.")
+        form.add("", self.manual)
+        form.add("Snooze", row_of(*snooze), self.snooze_label)
 
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["On", "Name", "Type", "Sends"])
@@ -445,26 +437,18 @@ class NotificationsPage(Page):
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.doubleClicked.connect(lambda *_: self.edit())
         add = QToolButton()
+        add.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         add.setText("Add channel")
         add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(add)
         for t, spec in notify.CHANNEL_TYPES.items():
             menu.addAction(channel_icon(t), spec["label"], lambda t=t: self.add_channel(t))
-        menu.setStyleSheet("QMenu::icon { padding-left: 6px; }")
         add.setMenu(menu)
         edit, remove, self.test_btn = QPushButton("Edit"), QPushButton("Remove"), QPushButton("Send test")
         edit.clicked.connect(self.edit)
         remove.clicked.connect(self.remove)
         self.test_btn.clicked.connect(self.test)
         self.popup.connect(self._popup)
-        bar = QHBoxLayout()
-        for w in (add, edit, remove, self.test_btn):
-            bar.addWidget(w)
-        bar.addStretch()
-        bar_w = QWidget()
-        bar_w.setLayout(bar)
-        bar.setContentsMargins(0, 0, 0, 0)
-
         self.log = QTableWidget(0, 4)
         self.log.setHorizontalHeaderLabels(["When", "Channel", "Result", "Details"])
         self.log.horizontalHeader().setStretchLastSection(True)
@@ -475,13 +459,9 @@ class NotificationsPage(Page):
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(self.refresh_log)
 
-        self.lay.insertWidget(2, QLabel("<b>Channels</b>  (add, edit and remove take effect immediately; "
-                                        "you can use as many as you like)"))
-        self.lay.insertWidget(3, self.table)
-        self.lay.insertWidget(4, bar_w)
-        self.lay.insertWidget(5, QLabel("<b>Recent deliveries</b>"))
-        self.lay.insertWidget(6, self.log)
-        self.lay.insertWidget(7, refresh, 0, Qt.AlignmentFlag.AlignLeft)
+        when_empty(self.table, "No channels yet", "Press Add channel to choose where alerts go")
+        self.put(CommandBar().add(add, edit, remove, self.test_btn, main=True), self.table, title="Channels")
+        self.put(CommandBar().add(refresh), self.log, title="Recent deliveries")
 
     # ---------- channels ----------
     def selected_channel(self):
@@ -571,7 +551,7 @@ class NotificationsPage(Page):
             for j, v in enumerate((r["at"], r["channel"], "sent" if r["ok"] else "FAILED", r["detail"] or "")):
                 it = QTableWidgetItem(v)
                 if not r["ok"]:
-                    it.setForeground(QColor("#d32f2f"))
+                    it.setForeground(QColor(status.ink("FAIL")))
                 self.log.setItem(i, j, it)
         self.log.resizeColumnsToContents()
 

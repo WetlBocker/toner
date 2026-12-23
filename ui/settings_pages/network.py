@@ -8,11 +8,13 @@ from datetime import datetime
 from PySide6.QtCore import QDateTime, QTime
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox,
-                               QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
+                               QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QTimeEdit, QVBoxLayout, QWidget)
 from core import agents, audit, db, maintenance, orgs, proxy, tunnel
+from ui import status
 from ui.widgets import GroupPicker
-from ui.settings_base import Collapsible, Page, compact_row, note, row_of, spin
+from ui.kit import CardForm, InlineMessage, Switch, when_empty
+from ui.settings_base import Collapsible, Page, actions, note, result_line, row_of, spin
 
 
 # ------------------------------------------------------------------ Proxy
@@ -45,34 +47,30 @@ class ProxyPage(Page):
         self.otp, self.otp_key = QComboBox(), QLineEdit()
         for k, label in proxy.OTP_MODES:
             self.otp.addItem(label, k)
-        self.otp.setToolTip("For a proxy with two-step sign-in: the current code from an authenticator app is added to the end of the password.")
         self.otp_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.otp_note = note("")
         self.test_to = QLineEdit("www.githubstatus.com:443")
         self.test_btn = QPushButton("Test")
-        self.test_out = QLabel("")
-        self.test_out.setWordWrap(True)
+        self.test_out = result_line()
         self._forget = False
         self._have_key = False
         self.manual = [self.kind, self.host, self.port, self.user, self.password, self.forget, self.bypass, self.otp, self.otp_key]
-        self.form.addRow("Connections Go", self.mode)
-        self.form.addRow("Proxy Type", self.kind)
-        self.form.addRow("Address", self.host)
-        self.form.addRow("Port", self.port)
-        self.form.addRow("User Name", self.user)
-        self.form.addRow("Password", self.password)
-        self.forget_row = row_of(self.forget)
-        self.form.addRow("", self.forget_row)
-        self.form.addRow("", self.pw_note)
-        self.form.addRow("One-Time Code", self.otp)
-        self.form.addRow("Secret Key", self.otp_key)
-        self.form.addRow("", self.otp_note)
-        self.form.addRow("Do Not Use It For", self.bypass)
-        self.form.addRow("Try a Connection To", row_of(self.test_to, self.test_btn))
-        self.form.addRow("", self.test_out)
+        form = self.form
+        self.proxy_box = form.section("Proxy")
+        form.add("Connections Go", self.mode, "This is the setting for every device; a device can override it in its own Access tab.")
+        form.add("Proxy Type", self.kind)
+        form.add("Address", self.host)
+        form.add("Port", self.port)
+        form.add("User Name", self.user)
+        form.add("Password", row_of(self.password, self.forget), self.pw_note)
+        form.add("One-Time Code", self.otp, "For a proxy with two-step sign-in: the current code from an authenticator app is added to the end of the password.")
+        form.add("Secret Key", self.otp_key)
+        form.addRow("", self.otp_note)
+        form.add("Do Not Use It For", self.bypass)
+        form.add("Try a Connection To", row_of(self.test_to, self.test_btn), self.test_out)
 
         # ---------------------------------------------------------------- the SSH tunnel
-        self.t_enabled = QCheckBox("Use an SSH tunnel (like PuTTY's Dynamic port forwarding)")
+        self.t_enabled = Switch("Use an SSH tunnel (like PuTTY's Dynamic port forwarding)")
         self.t_host, self.t_user, self.t_key = QLineEdit(), QLineEdit(), QLineEdit()
         self.t_host.setPlaceholderText("the SSH server, e.g. bastion.example.com")
         self.t_user.setPlaceholderText("as in PuTTY's 'login as'")
@@ -93,55 +91,35 @@ class ProxyPage(Page):
         self.t_otp_note = note("")
         self.t_local = spin(1, 65535)
         self.t_local.setValue(1080)
-        self.t_autostart = QCheckBox("Connect when Toner starts")
+        self.t_autostart = Switch("Connect when Toner starts")
         self.t_connect, self.t_disconnect, self.t_use = QPushButton("Connect"), QPushButton("Disconnect"), QPushButton("Use it for the proxy above")
         for b in (self.t_connect, self.t_disconnect, self.t_use):
             b.setAutoDefault(False)
-        self.t_use.setToolTip("Sets the proxy above to SOCKS5 127.0.0.1 and this Local SOCKS Port")
-        self.t_status = QLabel("")
-        self.t_status.setWordWrap(True)
+        self.t_status = result_line()
         self._t_forget = False
         self._t_have_pw = self._t_have_key = False
-        self.tform = QFormLayout()
-        self.tform.addRow("", self.t_enabled)
-        self.tform.addRow("Server", self.t_host)
-        self.tform.addRow("Port", self.t_port)
-        self.tform.addRow("User Name", self.t_user)
-        self.tform.addRow("Key File", self.t_key_row)
-        self.tform.addRow("Password", self.t_password)
-        self.t_forget_row = row_of(self.t_forget)
-        self.tform.addRow("", self.t_forget_row)
-        self.tform.addRow("", self.t_pw_note)
-        self.tform.addRow("Second Step", self.t_otp)
-        self.tform.addRow("Secret Key", self.t_otp_key)
-        self.tform.addRow("", self.t_otp_note)
-        self.tform.addRow("Local SOCKS Port", self.t_local)
-        self.tform.addRow("", self.t_autostart)
-        self.t_buttons = row_of(self.t_connect, self.t_disconnect, self.t_use)
-        self.tform.addRow("", self.t_buttons)
-        self.tform.addRow("Status", self.t_status)
+        form = self.tform = CardForm()
+        self.tunnel_box = form.section("SSH Tunnel", "Sign in to an SSH server and open a SOCKS5 port on this computer, as PuTTY's Dynamic port forwarding does (no "
+                                       "PuTTY needed). Then point the proxy above at it, or set it on just the devices that need it in their Access tab.")
+        form.add("", self.t_enabled)
+        form.add("Server", self.t_host, "The same server, user name and password as with PuTTY.")
+        form.add("Port", self.t_port)
+        form.add("User Name", self.t_user)
+        form.add("Key File", self.t_key_row)
+        form.add("Password", row_of(self.t_password, self.t_forget), self.t_pw_note)
+        form.add("Second Step", self.t_otp, self.t_otp_note)
+        form.add("Secret Key", self.t_otp_key)
+        form.add("Local SOCKS Port", self.t_local, "Like PuTTY's, the port is on this computer only. A connection through it while the tunnel is closed signs in first.")
+        form.add("", self.t_autostart)
+        form.add("Status", row_of(self.t_connect, self.t_disconnect), self.t_status)
+        form.add("Point the proxy at the tunnel", self.t_use, "Sets the proxy above to SOCKS5 127.0.0.1 and this Local SOCKS Port.")
         self.t_fields = [self.t_host, self.t_port, self.t_user, self.t_key, self.t_browse, self.t_password, self.t_forget, self.t_otp,
                          self.t_otp_key, self.t_local, self.t_autostart, self.t_connect, self.t_disconnect, self.t_use]
 
-        # ---------------------------------------------------------------- the two sections
-        self.lay.removeItem(self.form)
-        self.proxy_box, self.tunnel_box = QGroupBox("Proxy"), QGroupBox("SSH Tunnel")
-        self.proxy_box.setLayout(self.form)
-        tl = QVBoxLayout(self.tunnel_box)
-        tl.addWidget(note(
-            "Sign in to an SSH server and open a SOCKS5 port on this computer, as PuTTY's Dynamic port forwarding does (no PuTTY "
-            "needed). Then point the proxy above at it: SOCKS5, address 127.0.0.1, port 1080 (the button below fills that in), "
-            "or set it on just the devices that need it in their Access tab. Use the same server, user name and password as with "
-            "PuTTY. When the server asks for a Duo option (type 1 for a push, then approve it), a code or a YubiKey touch, a box "
-            "appears. A connection through the port while the tunnel is closed signs in first. Like PuTTY's, the port is on this "
-            "computer only."))
-        tl.addLayout(self.tform)
-        self.lay.insertWidget(0, self.proxy_box)
-        self.lay.insertWidget(1, self.tunnel_box)
+        self.put(self.tform)
         self.lay.insertWidget(0, note(
             "Send Toner's SSH, Telnet and TCP connections through a proxy: the checks, backups, sessions, the Command Runner, "
-            "port and reachability checks. This is the setting for every device; a device can override it in its own Access "
-            "tab. Web connections never use it: the vendor APIs, the Scanning lookups, the AI providers, notifications, web "
+            "port and reachability checks. Web connections never use it: the vendor APIs, the Scanning lookups, the AI providers, notifications, web "
             "and certificate checks and Demarc connect directly, as do SNMP, ping, traceroute and the listeners."))
 
         self.mode.currentIndexChanged.connect(self.adapt)
@@ -184,7 +162,7 @@ class ProxyPage(Page):
             "Toner works out the code from the secret key and answers the server's question with it, so the tunnel can sign in "
             "again by itself." + (" A key is saved; leave the box empty to keep it." if self._t_have_key else "")
             if self.t_otp.currentData() == "totp" else
-            "A box appears for the server's question. A Duo push or a YubiKey touch needs you, so checks that run by themselves "
+            "A box appears for the server's question (for Duo, type 1 for a push, then approve it). A Duo push or a YubiKey touch needs you, so checks that run by themselves "
             "use the tunnel while it is open and cannot sign it in again.")
         self.refresh_tunnel()
 
@@ -195,7 +173,7 @@ class ProxyPage(Page):
             text = f"Connected to {s['label'].replace('SSH tunnel ', '')} since {since}; SOCKS5 is on 127.0.0.1:{s['port']}."
         else:
             text = "Not connected." + ("" if s["enabled"] else " Save to set it up (Connect tries it now)." if self.t_enabled.isChecked()
-                                       else " Tick 'Use an SSH tunnel' to set it up.")
+                                       else " Turn on 'Use an SSH tunnel' to set it up.")
         self.t_status.setText((message + " " if message else "") + text)
         self.t_connect.setEnabled(self.t_enabled.isChecked() and not s["open"])
         self.t_disconnect.setEnabled(s["open"])
@@ -218,13 +196,11 @@ class ProxyPage(Page):
         self._forget = True
         self.password.clear()
         self.pw_note.setText("The saved password will be removed when you save.")
-        self.form.setRowVisible(self.pw_note, True)
 
     def _clear_tunnel_password(self):
         self._t_forget = True
         self.t_password.clear()
         self.t_pw_note.setText("The saved password will be removed when you save.")
-        self.tform.setRowVisible(self.t_pw_note, True)
 
     # ---------------------------------------------------------------- the tunnel's buttons
     def _tunnel_values(self):
@@ -278,8 +254,7 @@ class ProxyPage(Page):
         self._forget = False
         have = bool(keyring.get_password(db.SERVICE, proxy.GLOBAL_SECRET))
         self.pw_note.setText("A password is saved in the vault. Leave the box empty to keep it." if have else "")
-        self.form.setRowVisible(self.forget_row, have)                    # no empty rows when nothing is saved
-        self.form.setRowVisible(self.pw_note, have)
+        self.forget.setVisible(have)
         self.otp.setCurrentIndex(max(0, self.otp.findData(s.get("otp") or "")))
         self.otp_key.clear()
         self._have_key = bool(keyring.get_password(db.SERVICE, proxy.GLOBAL_OTP))
@@ -299,8 +274,7 @@ class ProxyPage(Page):
         self._t_have_pw = bool(keyring.get_password(db.SERVICE, tunnel.SECRET))
         self._t_have_key = bool(keyring.get_password(db.SERVICE, tunnel.OTP_SECRET))
         self.t_pw_note.setText("A password is saved in the vault. Leave the box empty to keep it." if self._t_have_pw else "")
-        self.tform.setRowVisible(self.t_forget_row, self._t_have_pw)
-        self.tform.setRowVisible(self.t_pw_note, self._t_have_pw)
+        self.t_forget.setVisible(self._t_have_pw)
         self.adapt()
 
     def validate(self):
@@ -316,7 +290,7 @@ class ProxyPage(Page):
                     return [f"Proxy: {e}."]
         if self.t_enabled.isChecked():
             if not self.t_host.text().strip():
-                return ["SSH Tunnel: enter the SSH server, or untick 'Use an SSH tunnel'."]
+                return ["SSH Tunnel: enter the SSH server, or turn off 'Use an SSH tunnel'."]
             key = os.path.expandvars(os.path.expanduser(self.t_key.text().strip().strip('"')))
             if key and not os.path.isfile(key):
                 return [f"SSH Tunnel: the key file {key} was not found."]
@@ -393,18 +367,15 @@ class AgentsPage(Page):
 
     def __init__(self):
         super().__init__()
-        self.enabled = QCheckBox("Receive reports from agents")
-        self.enroll = QCheckBox("Let computers sign themselves up with the agent package")
-        self.enroll.setToolTip("Anyone holding the package can add a computer to Toner while this is on. Turn it off when you have installed what you need.")
+        self.enabled = Switch("Receive reports from agents")
+        self.enroll = Switch("Let computers sign themselves up with the agent package")
         self.key = QLineEdit()
         self.key.setReadOnly(True)
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         self.newkey = QPushButton("New key...")
         self.minutes = spin(1, 60, " minutes", choices=(1, 5, 15, 30, 60))
         self.minutes.setValue(5)
-        self.push = QCheckBox("Also change computers that already have the agent")
-        self.push.setToolTip("Toner tells each installed agent this interval in its next report, and the agent changes its own schedule. "
-                             "Leave it off to keep each computer as it was installed. Only agents from this version of Toner on take it.")
+        self.push = Switch("Also change computers that already have the agent")
         self.download = QPushButton("Download agent package...")
         self.download.setProperty("primary", True)
         have = agents.agent_binaries()
@@ -424,53 +395,45 @@ class AgentsPage(Page):
         self.print.setReadOnly(True)
         self.print.setToolTip("SHA-256 fingerprint of Toner's agent certificate. Every agent script has it built in.")
         self.renew = QPushButton("New certificate...")
-        self.status = QLabel("")
-        self.status.setWordWrap(True)
+        self.status = result_line()
         self.firewall = QLineEdit()
         self.firewall.setReadOnly(True)
-        self.computers = QLabel("")
-        self.computers.setWordWrap(True)
-        self.computers.setProperty("muted", True)
+        self.computers = note()
         self.token_days = spin(0, 3650, " days", choices=(0, 30, 90, 180, 365))
         self.token_days.setSpecialValueText("never")
-        self.token_days.setToolTip("Computers that installed the package are given a new token this often. The old one still works for a week.")
-        self.cert_note = QLabel("")
-        self.cert_note.setWordWrap(True)
-        self.banner = QLabel("")                                          # one line that says whether this works, before any of the settings
-        self.banner.setWordWrap(True)
-        self.banner.setStyleSheet("font-weight: 600; padding: 6px 0;")
+        self.cert_note = note()
+        self.banner = InlineMessage()                                     # one line that says whether this works, before any of the settings
         self.copy_fw = QPushButton("Copy")
         self.copy_fw.setAutoDefault(False)
         self.copy_fw.clicked.connect(lambda: QApplication.clipboard().setText(self.firewall.text()))
-        self.form.addRow("", self.enabled)
-        self.form.addRow("", self.enroll)
-        self.form.addRow("Sign-up key", row_of(self.key, self.newkey))
-        self.form.addRow("Report every", self.minutes)
-        self.form.addRow("", self.push)
-        self.form.addRow("Package", compact_row(self.download, self.dest_label, self.dest))
-        self.form.addRow("Computers", self.computers)
-        adv = QWidget()                                                   # what most people never change
-        af = QFormLayout(adv)
-        af.setContentsMargins(0, 0, 0, 0)
-        af.addRow("Port", self.port)
-        af.addRow("Listen on", self.bind)
-        af.addRow("Toner's address", self.address)
-        af.addRow("Certificate", row_of(self.print, self.renew))
-        af.addRow("", self.cert_note)
-        af.addRow("Replace tokens every", self.token_days)
-        af.addRow("", self.status)
-        af.addRow("Windows Firewall", row_of(self.firewall, self.copy_fw))
+        form = self.form
+        form.section("Receiver")
+        form.add("", self.enabled, "Toner only receives reports while it is running (in the tray is fine).")
+        form.add("Report every", self.minutes)
+        form.add("", self.push, "Toner tells each installed agent this interval in its next report, and the agent changes its own schedule. Leave it off to keep each "
+                 "computer as it was installed. Only agents from this version of Toner on take it.")
+        form.section("Sign-up")
+        form.add("", self.enroll, "Anyone holding the package can add a computer to Toner while this is on. Turn it off when you have installed what you need.")
+        form.add("Sign-up key", row_of(self.key, self.newkey))
+        form.add("Package", row_of(self.dest_label, self.dest, self.download), self.computers)
+        adv = CardForm()                                                  # what most people never change
+        adv.add("Port", self.port, self.status)
+        adv.add("Listen on", self.bind)
+        adv.add("Toner's address", self.address)
+        adv.add("Certificate", row_of(self.print, self.renew), self.cert_note)
+        adv.add("Replace tokens every", self.token_days, "Computers that installed the package are given a new token this often. The old one still works for a week.")
+        adv.add("Windows Firewall", row_of(self.firewall, self.copy_fw), "The command that lets reports through, for PowerShell as an administrator.")
         self.advanced = Collapsible("Advanced: port, address, certificate, tokens, firewall", adv)
-        self.lay.insertWidget(1, self.advanced)
-        self.lay.insertWidget(0, self.banner)
         self.intro = note(
             "An agent is a small program on a Windows computer that reports to Toner on a schedule. Nothing connects to the computer, so it "
             "suits laptops, computers outside the domain and anything behind a firewall. Download the package below, copy it to the computer "
             "and double-click Install-TonerAgent.cmd: the computer signs itself up and appears in the Inventory. Reports arrive over HTTPS, "
             "one token per computer, pinned to the certificate below. To set up one computer by hand instead, add a Windows device with "
-            "How to monitor: Agent, then use its Windows tab > Get agent script. Toner only receives reports while it is running (in the tray "
-            "is fine). Windows may ask whether to allow Toner through its firewall the first time; allow it on the networks the agents are on.")
+            "How to monitor: Agent, then use its Windows tab > Get agent script. Windows may ask whether to allow Toner through its firewall "
+            "the first time; allow it on the networks the agents are on.")
+        self.lay.insertWidget(0, self.banner)
         self.lay.insertWidget(1, Collapsible("How agents work", self.intro))
+        self.put(self.advanced)
         for w in (self.enabled, self.port, self.bind, self.address, self.renew, self.token_days):
             w.setProperty("globalOnly", True)                             # one receiver for every organization
         self.renew.clicked.connect(self._renew)
@@ -521,8 +484,9 @@ class AgentsPage(Page):
             left = agents.cert_days_left()
             self.cert_note.setText(f"The certificate is good for {left} more days." if left >= 90 else
                                    f"The certificate expires in {left} days. Renew it, then give every computer a new package or script.")
-            self.cert_note.setProperty("muted", left >= 90)
-            self.cert_note.setStyleSheet("" if left >= 90 else "color: #d32f2f; font-weight: bold;")
+            self.cert_note.setProperty("error", left < 90)
+            self.cert_note.style().unpolish(self.cert_note)
+            self.cert_note.style().polish(self.cert_note)
         except Exception:
             self.cert_note.setText("")
         rows = agents.overview()
@@ -532,15 +496,14 @@ class AgentsPage(Page):
                                "No computer reports through an agent yet. ")
         self.computers.setText(self.computers.text() + "They are listed under Inventory > Agents, where you can revoke or remove one.")
         if s["running"]:
-            self.banner.setText(f"Receiving reports on port {s['port']}  -  " + (f"{len(rows)} computer{'s' if len(rows) != 1 else ''} reporting"
-                                                                                  + (f", {silent} silent" if silent else "") if rows else "no computer has reported yet"))
-            self.banner.setStyleSheet("font-weight: 600; padding: 6px 0; color: #2e9e5b;")
+            said = ("ok", f"Receiving reports on port {s['port']}. " + (f"{len(rows)} computer{'s' if len(rows) != 1 else ''} reporting"
+                                                                       + (f", {silent} silent." if silent else ".") if rows else "No computer has reported yet."))
         elif s["error"]:
-            self.banner.setText("The receiver could not start: " + s["error"])
-            self.banner.setStyleSheet("font-weight: 600; padding: 6px 0; color: #d32f2f;")
+            said = ("fail", "The receiver could not start: " + s["error"])
         else:
-            self.banner.setText("The receiver is off  -  tick 'Receive reports from agents' and save to start it")
-            self.banner.setStyleSheet("font-weight: 600; padding: 6px 0;")
+            said = ("info", "The receiver is off. Turn on 'Receive reports from agents' and save to start it.")
+        if said != (self.banner.kind, self.banner.text.text()):              # (said once, not at every look)
+            self.banner.say(*said, closable=False)
 
     def validate(self):
         bind = self.bind.text().strip()
@@ -727,6 +690,7 @@ class MaintenanceDialog(QDialog):
 
 class MaintenancePage(Page):
     title = "Maintenance"
+    acts = Page.NOW
 
     def __init__(self):
         super().__init__()
@@ -741,19 +705,12 @@ class MaintenancePage(Page):
         self.table.setMinimumHeight(240)
         self.table.doubleClicked.connect(lambda *_: self.edit())
         self.info = note("")
-        bar = QHBoxLayout()
-        for text, fn in (("New...", self.add), ("Edit...", self.edit), ("Delete", self.delete)):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False, fn=fn: fn())
-            bar.addWidget(b)
-        bar.addStretch()
-        self.form.addRow(self.table)
-        self.form.addRow(bar)
-        self.form.addRow(self.info)
-        self.lay.insertWidget(0, note(
-            "Planned work (patching, an upgrade, a power test) should not page anyone. During a maintenance window the "
-            "devices it covers keep being checked and recorded, but their alerts are held back. Changes here apply "
-            "immediately."))
+        when_empty(self.table, "No maintenance windows", "Press New... to plan one")
+        self.put(note("Planned work (patching, an upgrade, a power test) should not page anyone. During a maintenance window the "
+                      "devices it covers keep being checked and recorded, but their alerts are held back."),
+                 actions(("New...", self.add), ("Edit...", self.edit), ("Delete", self.delete)), self.table)
+        self.lay.setStretchFactor(self.table, 1)
+        self.put(self.info)
         self.rows = []
 
     def refresh(self):
@@ -771,7 +728,7 @@ class MaintenancePage(Page):
                                    w.get("note") or "", db.org_name(w["org"]) + ("  (Shared)" if w.get("shared") else "")]):
                 it = QTableWidgetItem(v)
                 if on and j == 3:
-                    it.setForeground(QColor("#e6a100"))
+                    it.setForeground(QColor(status.ink("WARN")))
                 self.table.setItem(i, j, it)
         self.table.resizeColumnsToContents()
         held = maintenance.devices_in_maintenance(now)

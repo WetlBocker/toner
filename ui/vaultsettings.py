@@ -7,8 +7,8 @@ import os
 
 from PySide6.QtCore import QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QStackedWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+                               QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from core import audit, db, extstore, extvault, orgs, passvault
@@ -16,6 +16,7 @@ from core.platforms import exe as platform_exe
 from ui import theme
 from ui.apitool import CellEditDelegate
 from ui.brandicons import vault_icon
+from ui.kit import CommandBar, StatusText, Switch, heading
 
 KEPT = "saved in the vault - leave blank to keep it"
 
@@ -227,6 +228,7 @@ class _Fields(QWidget):
 
 class VaultSection(QWidget):
     """Store passwords in: the drop-down, the chosen manager's boxes, the collections, Test connection and Use this vault."""
+    ROWS = 8                                                            # organizations shown before their table scrolls
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -239,7 +241,7 @@ class VaultSection(QWidget):
         self.stack.addWidget(QWidget())                                 # Toner's vault: nothing to fill in
         for f in self.fields.values():
             self.stack.addWidget(f)
-        self.where = QLabel("<b>Where each organization's passwords go</b>")
+        self.where = heading("Where each organization's passwords go")
         self.table = QTableWidget(0, 2)
         self.table.setProperty("notSetting", True)
         self.table.verticalHeader().setVisible(False)
@@ -248,7 +250,6 @@ class VaultSection(QWidget):
                                    | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.table.setItemDelegateForColumn(1, _CollectionDelegate(self.table))
         self.table.itemChanged.connect(lambda it: it.column() == 1 and it.setData(Qt.ItemDataRole.UserRole, None))   # typed: no longer a default
-        self.table.setMinimumHeight(110)
         self.test_btn, self.use_btn = QPushButton("Test connection"), QPushButton("Use this vault")
         self.test_btn.clicked.connect(self.test)
         self.use_btn.clicked.connect(self.use)
@@ -256,23 +257,18 @@ class VaultSection(QWidget):
         self.orphans_btn.setToolTip("An organization removed from Toner leaves its collection and items behind in the password manager; list them and delete the ones you tick")
         self.orphans_btn.clicked.connect(self.orphans)
         self.lister = None
-        self.status = QLabel("")
-        self.status.setWordWrap(True)
-        self.copies = _quiet(QCheckBox("Keep a copy of each password in Toner's vault"))
+        self.status = StatusText()
+        self.copies = _quiet(Switch("Keep a copy of each password in Toner's vault"))
         self.copies.toggled.connect(self._copies)
         self.copies_note = QLabel("Checks keep working when the password manager can't be reached. Without copies, Toner reads "
                                   "passwords from the password manager each time it starts and keeps them only in memory.")
         self.copies_note.setWordWrap(True)
-        self.copies_note.setProperty("muted", True)
-        self.copies_note.setContentsMargins(26, 0, 0, 0)
+        self.copies_note.setProperty("caption", True)
         top = QFormLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.addRow("Store passwords in", self.kind)
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.test_btn)
-        buttons.addWidget(self.use_btn)
-        buttons.addWidget(self.orphans_btn)
-        buttons.addStretch(1)
+        self.forms = [top, *(f.form for f in self.fields.values())]
+        buttons = CommandBar().add(self.test_btn, self.use_btn, self.orphans_btn)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addLayout(top)
@@ -281,8 +277,10 @@ class VaultSection(QWidget):
         lay.addWidget(self.table)
         lay.addWidget(self.copies)
         lay.addWidget(self.copies_note)
-        lay.addLayout(buttons)
+        lay.addWidget(buttons)
         lay.addWidget(self.status)
+        for w in (self.stack, self.where, self.table, self.test_btn, self.copies, self.copies_note, self.orphans_btn):
+            w.hide()                                                    # (Toner's vault, until load() says otherwise)
         self.tester = None
         self.watch = QTimer(self)                                       # the status line follows the background sync
         self.watch.setInterval(2000)
@@ -293,10 +291,19 @@ class VaultSection(QWidget):
     def load(self):
         for f in self.fields.values():
             f.load()
+        self._line_up()
         self.kind.blockSignals(True)
         self.kind.setCurrentIndex(max(0, self.kind.findData(extstore.active())))
         self.kind.blockSignals(False)
         self._show()
+
+    def _line_up(self):
+        """The boxes of every manager start under the drop-down: one width for the words before them all."""
+        items = [form.itemAt(row, QFormLayout.ItemRole.LabelRole) for form in self.forms for row in range(form.rowCount())]
+        words = [it.widget() for it in items if it is not None and it.widget() is not None]          # (a row without words has none)
+        widest = max(w.sizeHint().width() for w in words)
+        for w in words:
+            w.setMinimumWidth(widest)
 
     def chosen(self):
         return self.kind.currentData()
@@ -305,6 +312,9 @@ class VaultSection(QWidget):
         kind = self.chosen()
         manager = kind in extvault.CONNECTORS
         self.stack.setCurrentIndex(0 if not manager else 1 + list(extvault.CONNECTORS).index(kind))
+        for i in range(self.stack.count()):                             # as tall as the manager shown, not as the longest
+            across = QSizePolicy.Policy.Preferred
+            self.stack.widget(i).setSizePolicy(across, across if i == self.stack.currentIndex() else QSizePolicy.Policy.Ignored)
         self.stack.setVisible(manager)
         for w in (self.where, self.table, self.test_btn):
             w.setVisible(manager)
@@ -336,6 +346,8 @@ class VaultSection(QWidget):
             self.table.setItem(i, 1, cell)
         self.table.blockSignals(False)
         self.table.resizeColumnToContents(0)
+        shown = sum(self.table.rowHeight(i) for i in range(min(len(rows), self.ROWS)))        # (more than that scroll)
+        self.table.setFixedHeight(self.table.horizontalHeader().sizeHint().height() + shown + 2 * self.table.frameWidth() + 2)
 
     def show_status(self):
         if self.tester is not None:

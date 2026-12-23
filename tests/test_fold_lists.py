@@ -23,7 +23,7 @@ app = QApplication([])
 import app as A
 A.apply_look(app)
 from ui import nav
-from ui.settings import SettingsTab
+from ui.settings import LIST_WIDTH, SettingsTab
 from ui.automation import AutomationTab
 
 print("== Settings")
@@ -41,7 +41,7 @@ check("a new window opens it as it was left", not s2.list_shown() and s2.left.wi
 s2._focus_search(); app.processEvents()
 check("Ctrl+F brings the list back to search it", s2.list_shown() and s2.search.isVisible() and db.get_setting("settings_list_hidden") is False)
 s.fold.click(); app.processEvents()
-check("a second click shows it again", s.list_shown() and s.left.width() == 200 and s.fold.toolTip() == "Hide the page list")
+check("a second click shows it again", s.list_shown() and s.left.width() == LIST_WIDTH and s.fold.toolTip() == "Hide the page list")
 
 print("== Automation")
 for name, make, attr, key, width in (("Automation", AutomationTab, "pages", "automation_list_hidden", 200),):

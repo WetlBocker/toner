@@ -185,8 +185,8 @@ check("switched off between questions, the tool is withdrawn and the instruction
 print("== Settings > AI and the overview page")
 tab = S.SettingsTab(); tab.resize(1100, 700); tab.show(); settle()
 pg = {p.title: p for p in tab.pages}["AI"]
-check("the box, unticked, with its note", pg.run_cmds.text() == "Let the Assistant run show commands on devices" and not pg.run_cmds.isChecked() and pg.run_cmds.toolTip().startswith("Off by default.")
-      and "Sessions > Session logs" in pg.run_cmds.toolTip())
+check("the box, unticked, with its note", pg.run_cmds.text() == "Let the Assistant run show commands on devices" and not pg.run_cmds.isChecked() and pg.run_cmds.accessibleDescription().startswith("Off by default.")
+      and "Sessions > Session logs" in pg.run_cmds.accessibleDescription())
 pg.run_cmds.setChecked(True)
 AI.check_in_background = lambda done=None: None
 tab.save()

@@ -25,7 +25,7 @@ def undone(box):
     mode = box.echoMode(); box.setEchoMode(box.EchoMode.Normal); box.undo(); text = box.text(); box.setEchoMode(mode)
     return text
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 app = QApplication([])
 from ui import setupdlg
 from ui.settings_pages import accounts as A
@@ -343,7 +343,7 @@ check("External Identities: columns", [page.idents.horizontalHeaderItem(j).text(
 check("AD with Duo on", [cell(0, j) for j in range(3)] == ["ACME", "Active Directory", "On"], [cell(0, j) for j in range(3)])
 check("LDAP with Duo off", [cell(1, j) for j in range(3)] == ["Corp LDAP", "LDAP", "Off"], [cell(1, j) for j in range(3)])
 check("buttons", (page.add_ident.text(), page.edit_ident.text(), page.remove_ident.text()) == ("Add", "Edit...", "Remove"))
-check("heading", any(l.text() == "<b>External Identities</b>" for l in page.findChildren(A.QLabel)))
+check("heading", any(l.text() == "External Identities" and l.property("heading") for l in page.findChildren(QLabel)))
 check("no selection: Edit and Remove off", not page.edit_ident.isEnabled() and not page.remove_ident.isEnabled())
 from PySide6.QtCore import QPoint
 row_at = lambda r: page.idents.visualRect(page.idents.model().index(r, 0)).center()

@@ -311,9 +311,9 @@ S.save()
 check("saving writes the choices", db.get_setting("ansible_backend") == "server" and db.get_setting("ansible_server") == {"host": "ansible.corp", "port": 2222, "user": "svc", "key_file": r"C:\keys\id"}
       and db.get_setting("ansible_command") == "/opt/ansible/bin/ansible-playbook" and db.get_setting("ansible_playbooks") == os.path.join(SP, "mine") and db.get_setting("ansible_check_default") is False and db.get_setting("ansible_keep_runs") == 50 and db.get_setting("ansible_server_device") == "")
 check("the password went to Credential Manager, not the database", STORE.get((db.SERVICE, AN.SERVER_SECRET)) == "s3cret!" and "s3cret!" not in json.dumps(db.get_setting("ansible_server")) and page.password.text() == "")
-check("the page says one is saved, and offers to remove it", "saved in the vault" in page.pw_note.text() and page.forget.parentWidget().isVisible())
+check("the page says one is saved, and offers to remove it", "saved in the vault" in page.pw_note.text() and page.forget.isVisible())
 page.forget.click(); S.save()
-check("Remove saved password removes it", (db.SERVICE, AN.SERVER_SECRET) not in STORE and not page.forget.parentWidget().isVisible())
+check("Remove saved password removes it", (db.SERVICE, AN.SERVER_SECRET) not in STORE and not page.forget.isVisible())
 AN.backend = REAL_BACKEND; w.automation.playbooks.refresh(); AN.backend = lambda: FB
 check("Automation follows the saved settings (a server over SSH now)", "server ansible.corp" in w.automation.playbooks.where.text(), w.automation.playbooks.where.text())
 page.login.setCurrentIndex(0); page.device.setCurrentIndex(page.device.findData("sw2")); S.save()

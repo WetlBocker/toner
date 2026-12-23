@@ -1,7 +1,10 @@
 """What every Settings page shares: the page base class and a few small helpers."""
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QMenu, QSpinBox, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget
+
+from ui.kit import CardForm, CommandBar, StatusText, heading
+from ui.theme import SPACE
 
 CHOICE_ARROW = 24                     # the drop-down arrow of a number box with common values, as wide as a drop-down's (ui/theme.py)
 
@@ -50,6 +53,9 @@ class Choices(QObject):
 
     def eventFilter(self, obj, e):
         kind = e.type()
+        if self.words and kind in (QEvent.Type.Polish, QEvent.Type.StyleChange):       # wide enough for its longest words
+            longest = max(obj.fontMetrics().horizontalAdvance(self.words(v)) for v in (*self.values, obj.maximum()))
+            obj.setMinimumWidth(longest + CHOICE_ARROW + 2 * SPACE["control"] + 8)
         on_arrow = kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick) and e.position().x() >= obj.width() - CHOICE_ARROW
         by_key = kind == QEvent.Type.KeyPress and (e.key() == Qt.Key.Key_F4 or (e.key() == Qt.Key.Key_Down and e.modifiers() & Qt.KeyboardModifier.AltModifier))
         if on_arrow or by_key:                                # (F4 and Alt+Down: as on a drop-down)
@@ -78,10 +84,25 @@ def spin(lo, hi, suffix="", choices=()):
 
 
 
-def note(text):
-    lab = QLabel(text)
-    lab.setWordWrap(True)
-    lab.setProperty("muted", True)
+def note(text=""):
+    """Words that explain; they take no room while there are none (a result that is still to come)."""
+    return StatusText(text)
+
+
+def actions(*pairs, main=True):
+    """A row of buttons, the first one the main one: actions(("New...", self.add), ("Delete", self.delete))."""
+    made = []
+    for text, fn in pairs:
+        b = QPushButton(text)
+        b.clicked.connect(lambda _=False, fn=fn: fn())
+        made.append(b)
+    return CommandBar().add(*made, main=main)
+
+
+def result_line():
+    """Where a page says how a test went: like a note, and its words can be copied."""
+    lab = StatusText()
+    lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return lab
 
 
@@ -111,8 +132,8 @@ def tidy(page, combo_min=360):
     """Stop buttons and boxes from stretching across a wide window: a drop-down, a number box or a button is only as wide as what it says.
     Text boxes and tables are left alone, so they still take the room."""
     from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QPushButton, QToolButton
-    from ui.kit import Field, Joined
-    free = lambda w: not isinstance(w.parentWidget(), (Field, Joined))      # (in a FormGrid the columns say how wide)
+    from ui.kit import Field, Joined, SettingRow
+    free = lambda w: not isinstance(w.parentWidget(), (Field, Joined, SettingRow))      # (those say how wide themselves)
     for w in filter(free, page.findChildren(QComboBox)):
         w.setMaximumWidth(max(combo_min, w.sizeHint().width() + 40))
     for w in filter(free, page.findChildren(QSpinBox) + page.findChildren(QDoubleSpinBox)):
@@ -155,14 +176,30 @@ class Collapsible(QWidget):
 
 class Page(QWidget):
     title = ""
+    acts = "Nothing changes until you press Save changes."        # said beside the page's title
+    NOW = "Changes here happen right away."                       # (acts, for a page whose buttons change things themselves)
     track = True                                  # False: the boxes on this page are not settings, so Save and the unsaved marks ignore them
 
     def __init__(self):
         super().__init__()
-        self.form = QFormLayout()
+        self.form = CardForm()
         self.lay = QVBoxLayout(self)
-        self.lay.addLayout(self.form)
+        self.lay.setContentsMargins(0, 0, SPACE["row"], 0)             # (the room the scroll bar takes)
+        self.lay.setSpacing(SPACE["row"])
+        self.lay.addWidget(self.form)
+        self.form.hide()                                              # (shown with its first setting)
         self.lay.addStretch()
+
+    def put(self, *widgets, title="", stretch=0):
+        """Add to the page, under what it has: a table with its buttons over it. title: a heading first. stretch: the last one takes the
+        room that is left."""
+        at = self.lay.count() - 1                                     # (the empty room at the end stays last)
+        head = [heading(title)] if title else []
+        for lab in head:
+            lab.setContentsMargins(0, SPACE["row"], 0, 0)             # (as far from what is above it as two cards are)
+        for w in head + list(widgets):
+            self.lay.insertWidget(at, w, stretch if w is widgets[-1] else 0)
+            at += 1
 
     def load(self):
         """Show the stored values."""

@@ -5,10 +5,11 @@ import os
 import keyring
 from PySide6.QtCore import QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QLabel, QLineEdit, QPushButton
+from PySide6.QtWidgets import QComboBox, QFileDialog, QLineEdit, QPushButton
 
 from core import ansible as AN, audit, db
-from ui.settings_base import Page, compact_row, note, row_of, spin
+from ui.kit import Switch
+from ui.settings_base import Page, note, result_line, row_of, spin
 
 
 class _Worker(QThread):
@@ -72,35 +73,31 @@ class AnsiblePage(Page):
         self.folder = QLineEdit()
         self.folder.setPlaceholderText(str(AN.default_dir()))
         self.browse_folder, self.open_folder = QPushButton("Browse..."), QPushButton("Open folder")
-        self.check_default = QCheckBox("Start every run as a check (nothing is changed)")
-        self.check_default.setToolTip("A check runs the playbook with --check --diff: it shows what would change. You can switch it off for a single run.")
+        self.check_default = Switch("Start every run as a check (nothing is changed)")
         self.keep = spin(10, 5000, choices=(50, 100, 500, 1000))
         self.test_btn = QPushButton("Test")
         from ui import installdlg
         self.install_btn = installdlg.button("ansible", self, done=lambda: self.test())
         self.install_btn.hide()                                    # shown when the test finds Ansible missing here
-        self.test_out = QLabel("")
-        self.test_out.setWordWrap(True)
-        self.test_out.setTextInteractionFlags(self.test_out.textInteractionFlags() | self.test_out.textInteractionFlags().TextSelectableByMouse)
+        self.test_out = result_line()
 
-        self.form.addRow("Run Ansible on", self.where)
-        self.form.addRow("Distribution", compact_row(self.distro, self.find_distro))
-        self.form.addRow("Sign in with", self.login)
-        self.form.addRow("Server", self.device)
-        self.form.addRow("", self.device_note)
-        self.form.addRow("Address", self.host)
-        self.form.addRow("Port", self.port)
-        self.form.addRow("User name", self.user)
-        self.form.addRow("Key file", row_of(self.key_file, self.browse_key))
-        self.form.addRow("Password", self.password)
-        self.form.addRow("", compact_row(self.forget))
-        self.form.addRow("", self.pw_note)
-        self.form.addRow("Command", self.command)
-        self.form.addRow("Try it", compact_row(self.test_btn, self.install_btn))
-        self.form.addRow("", self.test_out)
-        self.form.addRow("Playbook folder", row_of(self.folder, self.browse_folder, self.open_folder))
-        self.form.addRow("", self.check_default)
-        self.form.addRow("Keep the last", row_of(self.keep, QLabel("runs in the history")))
+        form = self.form
+        form.section("Where Ansible runs")
+        form.add("Run Ansible on", self.where)
+        form.add("Distribution", row_of(self.distro, self.find_distro), "Which Linux installed in WSL runs Ansible.")
+        form.add("Sign in with", self.login)
+        form.add("Server", self.device, self.device_note)
+        form.add("Address", self.host)
+        form.add("Port", self.port)
+        form.add("User name", self.user)
+        form.add("Key file", row_of(self.key_file, self.browse_key))
+        form.add("Password", row_of(self.password, self.forget), self.pw_note)
+        form.add("Command", self.command, "The command that runs a playbook, if it is not on the path as ansible-playbook.")
+        form.add("Try it", row_of(self.test_btn, self.install_btn), self.test_out)
+        form.section("Playbooks and runs")
+        form.add("Playbook folder", row_of(self.folder, self.browse_folder, self.open_folder))
+        form.add("", self.check_default, "A check runs the playbook with --check --diff: it shows what would change. You can switch it off for a single run.")
+        form.add("Runs kept in the history", self.keep)
         self.lay.insertWidget(0, note(
             ("Toner writes, checks and runs Ansible playbooks. Ansible itself needs Linux, so a run happens in WSL on this PC or on a Linux server you "
              "already have. " if WINDOWS else
@@ -123,11 +120,10 @@ class AnsiblePage(Page):
         device = self.login.currentData() == "device"
         self.form.setRowVisible(self.distro.parentWidget(), wsl and WINDOWS)
         self.form.setRowVisible(self.login, not wsl)
-        for w in (self.device, self.device_note):
-            self.form.setRowVisible(w, not wsl and device)
-        for w in (self.host, self.port, self.user, self.key_file.parentWidget(), self.password, self.pw_note):
+        self.form.setRowVisible(self.device, not wsl and device)
+        for w in (self.host, self.port, self.user, self.key_file.parentWidget(), self.password.parentWidget()):
             self.form.setRowVisible(w, not wsl and not device)
-        self.form.setRowVisible(self.forget.parentWidget(), not wsl and not device and self._have_password)
+        self.forget.setVisible(self._have_password)
 
     # ---- values
     def _fill_devices(self, keep=""):

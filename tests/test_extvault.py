@@ -451,7 +451,7 @@ f = v.fields["bitwarden"]
 labels = [lab.text() for i in range(f.form.rowCount()) for lab in [f.form.labelForField(widget_at(f.form, i, f.form.ItemRole.FieldRole))] if lab and lab.text()]
 check("Bitwarden asks for its region, API key, master password, organization and CLI", labels == ["Region", "Client ID", "Client secret", "Master password", "Organization", "Bitwarden CLI"], labels)
 check("the table: an organization per row, its collection named after it", v.table.horizontalHeaderItem(1).text() == "Collection" and v.table.item(1, 1).text() == "Acme" and v.table.item(0, 1).text() == "Global"
-      and v.where.text() == "<b>Where each organization's passwords go</b>")
+      and v.where.text() == "Where each organization's passwords go")
 from ui.apitool import CellEditDelegate
 v.resize(700, 500); v.show(); app.processEvents()
 dlg = v.table.itemDelegateForColumn(1)

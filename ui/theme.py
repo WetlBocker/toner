@@ -273,6 +273,8 @@ QFrame[flyout="true"] { background: %(surface)s; border: 1px solid %(border)s; b
 QLabel[caption="true"] { font-size: %(caption_pt)spt; color: %(muted)s; }
 QLabel[caption="true"][error="true"] { color: %(fail)s; }
 QLabel[heading="true"] { font-weight: 600; }
+QLabel:disabled { color: %(muted)s; }
+QLabel[banner="true"] { background: %(surface)s; border: 1px solid %(border)s; border-radius: %(r_card)spx; padding: 8px 12px; }
 QLabel[hint="true"] { font-size: %(hint_pt)spt; font-weight: 600; background: transparent; }
 QFrame[divider="true"] { background: %(border)s; border: 0; }
 
