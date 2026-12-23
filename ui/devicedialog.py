@@ -3,16 +3,18 @@ import json
 
 import keyring
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout,
                                QWidget)
 from core import audit, db, display, nettools, orgs, perms, profiles, proxy, vendors, winmon
 from core.runner import run_one
 from ui import status as st
 from ui.devicechecks import DeviceChecks
+from ui.kit import dialog_body, label_form
 from ui.orgfield import choice_file, org_choices, SHARED_CHOICE
 from ui.servicepicker import ServicePicker
 from ui.snmpfields import SnmpFields
+from ui.theme import SPACE
 from ui.toast import toast
 from ui.widgets import gate_push
 
@@ -32,7 +34,6 @@ class DeviceDialog(QDialog):
         self.dev = dev or {}
         self.setWindowTitle("Edit device" if dev else "Add device")
         self._keep = "leave blank to keep the stored value" if dev else ""     # a new device has nothing stored yet
-        self.setMinimumWidth(460)
         self.name, self.host, self.username = QLineEdit(), QLineEdit(), QLineEdit()
         self.ssh_pw = QLineEdit()                                  # a firewall's SSH password, for the Command Runner, and for the checks to fill CPU, memory and uptime the API and SNMP did not give (Fortinet, Palo Alto)
         self.ssh_pw.setEchoMode(QLineEdit.EchoMode.Password)
@@ -61,6 +62,7 @@ class DeviceDialog(QDialog):
         self.port = QSpinBox()
         self.port.setRange(0, 65535)
         self.port.setSpecialValueText("default")
+        self.port.setMaximumWidth(140)
         self.site = QLineEdit("default")
         self.sites = QListWidget()                               # Site Manager, when the account is added: tick the sites to add (_fetch_sites)
         self.sites.setMaximumHeight(140)
@@ -171,7 +173,7 @@ class DeviceDialog(QDialog):
 
         def page(rows):
             w = QWidget()
-            f = QFormLayout(w)
+            f = label_form(w)
             for label, widget in rows:
                 f.addRow(label, widget)
             return w, f
@@ -196,6 +198,8 @@ class DeviceDialog(QDialog):
                                               ("", self.verify), ("", self.ha)))
         self.page_snmp = QWidget()
         sl = QVBoxLayout(self.page_snmp)
+        sl.setContentsMargins(0, SPACE["gap"], 0, 0)
+        sl.setSpacing(SPACE["gap"])
         sl.addWidget(self.use_snmp)
         sl.addWidget(self.snmp)
         sl.addStretch()
@@ -217,7 +221,7 @@ class DeviceDialog(QDialog):
         self.tabs.addTab(self.checks_tab, "Checks")
         self.tabs.setUsesScrollButtons(False)                    # every tab stays in view; the window is made wide enough for all six
         self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
-        self.setMinimumWidth(max(460, self.tabs.tabBar().sizeHint().width() + 56))
+        self.setMinimumWidth(max(560, self.tabs.tabBar().sizeHint().width() + 2 * SPACE["page"] + 8))
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
                                    QDialogButtonBox.StandardButton.Cancel)
@@ -225,9 +229,7 @@ class DeviceDialog(QDialog):
         test.clicked.connect(self.test)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        lay = QVBoxLayout(self)
-        lay.addWidget(self.tabs)
-        lay.addWidget(buttons)
+        dialog_body(self, buttons).addWidget(self.tabs)
 
         snmp_have = {}
         if dev:
@@ -836,12 +838,19 @@ class BulkEditDialog(QDialog):
     def __init__(self, count, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Edit {count} device(s)")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(480)
         self.rows = {}
-        form = QFormLayout()
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Save")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        fields = QWidget()
+        dialog_body(self, buttons, "Tick what to change; everything else stays as it is.").addWidget(fields)
+        form = label_form(fields, top=0)
 
         def row(key, label, widget):
             box = QCheckBox(label)
+            box.setMinimumHeight(32)                         # as high as the box beside it, so their words line up
             widget.setEnabled(False)
             box.toggled.connect(widget.setEnabled)
             self.rows[key] = (box, widget)
@@ -877,13 +886,6 @@ class BulkEditDialog(QDialog):
         row("profile_id", "Credential profile", self.profile)
         row("jump", "Jump host", self.jump)
         row("enabled", "Checks", self.enabled)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Tick what to change; everything else stays as it is."))
-        lay.addLayout(form)
-        lay.addWidget(buttons)
 
     def operations(self):
         ops = {}

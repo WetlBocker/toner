@@ -8,7 +8,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QHBox
 from PySide6.QtWidgets import QMessageBox, QStyledItemDelegate
 from core import checks, db, ifaces
 from ui.interfacepicker import InterfacePicker
+from ui.kit import heading
 from ui.settings_base import TrimSpin, note
+from ui.theme import SPACE
 
 KEY = Qt.ItemDataRole.UserRole
 
@@ -39,7 +41,7 @@ class DeviceChecks(QWidget):
         self.own = QCheckBox("Choose which checks run on this device")
         self.own.setToolTip("Off: the list in Settings > Checks decides, like every other device of this type.")
         self.listing = QListWidget()
-        self.listing.setMinimumHeight(120)
+        self.listing.setMinimumHeight(136)
         self.listing.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.state = QLabel("")
         self.state.setProperty("muted", True)
@@ -53,7 +55,7 @@ class DeviceChecks(QWidget):
         self.if_summary.setProperty("muted", True)
         self.if_box = QWidget()
         ib = QVBoxLayout(self.if_box)
-        ib.setContentsMargins(0, 6, 0, 10)
+        ib.setContentsMargins(0, SPACE["control"], 0, SPACE["control"])
         row = QHBoxLayout()
         row.addWidget(self.pick_ifs)
         row.addWidget(self.if_choose)
@@ -100,12 +102,13 @@ class DeviceChecks(QWidget):
         self.follows = note("")
         self.follows.hide()
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0 if for_profile else SPACE["gap"], 0, 0)
+        lay.setSpacing(SPACE["control"])
         if for_profile:
-            lay.setContentsMargins(0, 0, 0, 0)
             self.own.setChecked(True)                      # a profile always has its own list
             for w in (self.own, self.if_box, reset):
                 w.hide()
-            lay.addWidget(QLabel("<b>Checks that run</b>"))
+            lay.addWidget(heading("Checks that run"))
         else:
             lay.addWidget(note("A device with nothing chosen here uses the global checks and thresholds (Settings > Checks and "
                                "Settings > Thresholds). What you set here applies to this device only."))
@@ -114,8 +117,9 @@ class DeviceChecks(QWidget):
         lay.addWidget(self.listing, 1 if for_profile else 0)      # in a profile's dialog the list is the main thing: it takes the room
         lay.addWidget(self.state)
         lay.addWidget(self.if_box)
-        lay.addWidget(QLabel("<b>Limits</b>" if for_profile else
-                             "<b>Thresholds</b>  (tick a row to give this device its own limits; the others stay global)"))
+        lay.addWidget(heading("Limits" if for_profile else "Thresholds"))
+        if not for_profile:
+            lay.addWidget(note("Tick a row to give this device its own limits; the others stay global."))
         lay.addWidget(self.limits, 1)
         bar = QHBoxLayout()
         bar.addWidget(reset)
@@ -126,6 +130,12 @@ class DeviceChecks(QWidget):
         self.if_choose.clicked.connect(self.choose_interfaces)
         self._refresh_globals()
         self._show_ifs()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        need = self.layout().minimumHeightForWidth(self.width())          # (Qt does not count words that wrap: the last button ended up over the table)
+        if need > 0:
+            self.setMinimumHeight(need)
 
     def showEvent(self, e):
         super().showEvent(e)

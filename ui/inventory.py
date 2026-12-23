@@ -2,7 +2,7 @@
 from core.sqldb import sqlite3
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QSplitter, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
 from core import agents, audit, bulk, db, display, orgs, perms, profiles, scope, unifikids, vendors
 from ui import icons, motion, status as st, theme
@@ -11,7 +11,7 @@ from ui.columns import ColumnChooser
 from ui.devicedialog import BulkEditDialog, DeviceDialog
 from ui.devicepane import DetailsPane
 from ui.inventoryfiles import InventoryFiles
-from ui.kit import CommandBar
+from ui.kit import CommandBar, ViewSwitch
 from ui.orgfield import GLOBAL_ONLY_CHOICE
 from ui.orgpick import OrgPicker
 from ui.pingpop import ping_popup
@@ -98,14 +98,15 @@ class InventoryTab(InventoryFiles, QWidget):
         self.filter_btn = QToolButton()
         self.filter_btn.setIcon(self._filter_icon())
         self.filter_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.filter_btn.setStyleSheet("QToolButton::menu-indicator { image: none; }")
+        self.filter_btn.setProperty("funnel", True)
+        self.filter_btn.setAccessibleName("Filter")
         self.filter_menu = QMenu(self.filter_btn)
         self.filter_menu.aboutToShow.connect(self._build_filter_menu)
         self.filter_btn.setMenu(self.filter_menu)
         self._update_filter_btn()
 
         self.table = DeviceTree(self)           # (named 'table' for older callers)
-        self.table.fit_keep = (0,)              # ten headings would leave a narrow window no room for the names (ui.tablefit)
+        self.table.fit_keep = (0, self.STATUS)  # ten headings would leave a narrow window no room for the names (ui.tablefit)
         self.table.setColumnCount(len(self.COLS))
         self.table.setHeaderLabels(self.COLS)
         self.table.header().setStretchLastSection(True)
@@ -167,20 +168,10 @@ class InventoryTab(InventoryFiles, QWidget):
         self.stack.addWidget(self.table)
         self.stack.addWidget(self.fleet)
         self.view_devices, self.view_agents = QPushButton("Devices"), QPushButton("Agents")
-        for b in (self.view_devices, self.view_agents):
-            b.setCheckable(True)
-            b.setAutoExclusive(True)
+        self.views_w = ViewSwitch(self.view_devices, self.view_agents)
         self.view_devices.setChecked(True)
         self.view_devices.clicked.connect(lambda: self.show_view("devices"))
         self.view_agents.clicked.connect(lambda: self.show_view("agents"))
-        views = QHBoxLayout()
-        views.setSpacing(0)
-        views.addWidget(self.view_devices)
-        views.addWidget(self.view_agents)
-        views.addStretch()
-        self.views_w = QWidget()
-        self.views_w.setLayout(views)
-        views.setContentsMargins(0, 0, 0, 0)
         self.bar_w = bar
         self.no_vendor = QLabel()                        # how many devices the checks skip because they have no vendor yet
         self.no_vendor.setProperty("muted", True)
@@ -192,6 +183,8 @@ class InventoryTab(InventoryFiles, QWidget):
         self.pane.connect_requested.connect(lambda d: self.open_rdp_tab.emit(d) if d["vendor"] == "windows" else self.open_ssh.emit(d))
         self.pane.details_requested.connect(self.open_details)
         self.pane.edit_requested.connect(lambda _d: self.edit())
+        self.pane.run_all.connect(self.run_checks)
+        self.pane.edit_all.connect(self.bulk_edit)
         self.split = QSplitter(Qt.Orientation.Horizontal)
         self.split.setChildrenCollapsible(False)
         self.split.setHandleWidth(1)
@@ -217,8 +210,11 @@ class InventoryTab(InventoryFiles, QWidget):
         return not db.get_setting("inventory_details_hidden") and self.stack.currentWidget() is self.table
 
     def _show_details(self):
-        """The pane follows the selection: one device shows its details; none or several show the placeholder."""
+        """The pane follows the selection: one device shows its details, several how many they are and what can be done with all of them."""
         self.pane.set_device(self.selected())
+        if self.pane.dev is None:
+            org = self.selected_org()
+            self.pane.set_many(self.selected_devices(), org is not None and self.editable(org))
         self._place_pane()
 
     def _place_pane(self):
@@ -614,6 +610,7 @@ class InventoryTab(InventoryFiles, QWidget):
             self.health = db.device_health()
         except Exception:
             self.health = {}
+        self.pane.show_icons()
         self._building = True
         self.table.blockSignals(True)            # clearing announces 'selection changed' for rows being deleted
         self.table.clear()

@@ -82,6 +82,8 @@ def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
     t["chev_down"] = icons.png_path("chev-down", t["muted"])
     t["chev_on"] = icons.png_path("chev-down", t["accent_text"])
     t["check"] = icons.png_path("check", t["accent_text"])
+    t["chev_right"] = icons.png_path("chev-right", t["muted"], 12)      # (12: a tree draws them at their own size)
+    t["chev_open"] = icons.png_path("chev-down", t["muted"], 12)
     t["chev_up"] = icons.png_path("chev-up", t["muted"])
     t.update(SHAPE)
     t.update({k: round(points * share, 1) for k, share in TYPE.items()})
@@ -160,6 +162,9 @@ QPushButton[flat="true"][kbfocus="true"], QPushButton[outline="true"][kbfocus="t
 QToolButton[kbfocus="true"], QToolButton[primary="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: %(pad_ring)s; }
 QPushButton[segment="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 0 8px; }
 QToolButton[popupMode="2"][kbfocus="true"] { padding-right: 25px; }
+/* the funnel that filters a list: its icon says it opens a menu, so it has no arrow and is as wide as it is high */
+QToolButton[funnel="true"], QToolButton[funnel="true"][kbfocus="true"] { padding-left: 7px; padding-right: 7px; min-width: 16px; }
+QToolButton[funnel="true"]::menu-indicator { image: none; width: 0; }
 QToolButton[primary="true"]::menu-indicator, QPushButton[primary="true"]::menu-indicator { image: url(%(chev_on)s); }
 QToolButton::menu-indicator { image: url(%(chev_down)s); subcontrol-origin: padding; subcontrol-position: center right; right: 8px; width: 12px; height: 12px; }
 
@@ -230,6 +235,12 @@ QTreeView, QTableView, QListView, QTreeWidget, QTableWidget, QListWidget {
 QTreeView:focus, QTableView:focus, QListView:focus { border-color: %(ring)s; }
 QTreeView::item, QTableView::item, QListView::item { padding: %(pad_cell)s; border: 0; }
 QTreeView::item, QTableView::item { padding: %(pad_row)s; border-bottom: 1px solid %(border)s; }
+/* (a tree's own margin before the names: the same line under each row, and arrows like a drop-down's) */
+QTreeView::branch { border-bottom: 1px solid %(border)s; }
+QTreeView::branch:hover { background: %(row_hover)s; }
+QTreeView::branch:selected { background: %(select)s; }
+QTreeView::branch:has-children:closed { image: url(%(chev_right)s); }
+QTreeView::branch:has-children:open { image: url(%(chev_open)s); }
 QTableView[cellWidgets="true"]::item { padding: 1px 8px; }       /* a box or button in a cell gets what the padding leaves of the row */
 QTreeView::item:hover, QTableView::item:hover, QListView::item:hover { background: %(row_hover)s; }
 QTreeView::item:selected, QTableView::item:selected, QListView::item:selected {
@@ -255,11 +266,21 @@ QTabBar::tab:hover { color: %(text)s; }
 QTabBar::tab:focus { color: %(accent_ink)s; }
 QTabBar::tab:selected { color: %(text)s; border-bottom: 2px solid %(accent)s; font-weight: 600; }
 
+/* views of one page that are not tabs of one widget (kit.ViewSwitch): they look like tabs */
+QPushButton[view="true"] {
+    background: transparent; color: %(muted)s; padding: %(pad_tab)s; margin-right: 2px; border: 0; border-radius: 0;
+    border-bottom: 2px solid transparent;
+}
+QPushButton[view="true"]:hover { color: %(text)s; }
+QPushButton[view="true"]:checked { color: %(text)s; border-bottom: 2px solid %(accent)s; font-weight: 600; }
+QPushButton[view="true"][kbfocus="true"] { color: %(accent_ink)s; }
+
 /* ---- group boxes, labels ---- */
 QGroupBox { border: 1px solid %(border)s; border-radius: %(r_card)spx; margin-top: 16px; padding: 16px 12px 8px 12px; background: transparent; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: %(muted)s; font-weight: 600; }
 QLabel[muted="true"] { color: %(muted)s; }
 QLabel[title="true"] { font-size: %(title_pt)spt; font-weight: 600; }
+QLabel[subtitle="true"] { font-size: %(hint_pt)spt; font-weight: 600; }
 QLabel[crumb="true"] { font-size: %(title_pt)spt; color: %(muted)s; }
 QPushButton[crumb="true"] { font-size: %(title_pt)spt; color: %(muted)s; background: transparent; border: 0; padding: 0; min-height: 0; text-align: left; }
 QPushButton[crumb="true"]:hover:enabled { color: %(text)s; text-decoration: underline; }

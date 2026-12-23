@@ -1,7 +1,7 @@
 import time
 
 from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 from core import db, display, reports, scope
 from core.alerts import base as device_of
@@ -12,7 +12,7 @@ from ui import status as st
 from ui import motion
 from ui import theme
 from ui.kit import CommandBar
-from ui.widgets import EmptyHint, RefreshButton, SectionHeader, StatChips, StatusDelegate
+from ui.widgets import EmptyHint, RefreshButton, SectionHeader, StatChips, StatusChip, StatusDelegate
 from ui.panels import fit_rows
 
 
@@ -33,12 +33,7 @@ class ResultDelegate(StatusDelegate):
 
     def _chip_width(self, option, index):
         status = index.data(Qt.ItemDataRole.DisplayRole)
-        font = QFont(option.font)
-        font.setBold(True)
-        font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
-        from PySide6.QtGui import QFontMetrics
-        pad, gap = 9, 5
-        return QFontMetrics(font).horizontalAdvance(status) + pad * 2 + self.GLYPH + gap
+        return StatusChip.size_of(QFontMetrics(StatusChip.font_of(option.font)), status).width()
 
     def sizeHint(self, option, index):
         s = super().sizeHint(option, index)

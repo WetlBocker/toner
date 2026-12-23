@@ -161,6 +161,57 @@ class CommandBar(QWidget):
         return self
 
 
+class ViewSwitch(QWidget):
+    """Two or more views of one page, side by side as tabs: ViewSwitch(devices_button, agents_button)."""
+
+    def __init__(self, *buttons):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        for b in buttons:
+            b.setCheckable(True)
+            b.setAutoExclusive(True)
+            b.setProperty("view", True)
+            row.addWidget(b)
+        row.addStretch()
+
+
+# ---------- windows of their own
+def dialog_body(dialog, buttons=None, intro=""):
+    """The frame every dialog shares: the page's margins, an optional line that says what it is for, the content, and its buttons at the
+    end. Returns the layout the content goes in."""
+    lay = QVBoxLayout(dialog)
+    lay.setContentsMargins(SPACE["page"], SPACE["gap"], SPACE["page"], SPACE["gap"])
+    lay.setSpacing(SPACE["gap"])
+    if intro:
+        words = QLabel(intro)
+        words.setWordWrap(True)
+        words.setProperty("muted", True)
+        lay.addWidget(words)
+    body = QVBoxLayout()
+    body.setSpacing(SPACE["control"])
+    lay.addLayout(body, 1)
+    if buttons is not None:
+        lay.addWidget(buttons)
+    return body
+
+
+def label_form(widget, top=SPACE["gap"]):
+    """Labels beside their boxes, as dialogs have them, kept at the top of `widget` however tall it is. Returns the QFormLayout."""
+    outer = QVBoxLayout(widget)
+    outer.setContentsMargins(0, top, 0, 0)
+    form = QFormLayout()
+    outer.addLayout(form)                                  # (before it is filled: PySide would keep its items otherwise)
+    outer.addStretch(1)
+    form.setContentsMargins(0, 0, 0, 0)
+    form.setHorizontalSpacing(SPACE["gap"])
+    form.setVerticalSpacing(SPACE["control"])
+    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    return form
+
+
 # ---------- forms
 class _GridLayout(QLayout):
     """Equal columns, as many as fit at `column` px (up to `most`) and never wider than `widest` (0: no limit); each item spans some of

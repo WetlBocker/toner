@@ -1,5 +1,5 @@
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QIconEngine, QPainter, QPalette, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QIconEngine, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLayout, QLineEdit,
                                QAbstractItemView, QFormLayout, QMenu, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton,
                                QVBoxLayout, QWidget, QWidgetAction)
@@ -214,7 +214,7 @@ class FunnelButton(QToolButton):
         self.tip = tip
         self.setIcon(filter_icon())
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.setStyleSheet("QToolButton::menu-indicator { image: none; }")
+        self.setProperty("funnel", True)
         self.menu = QMenu(self)
         self.menu.aboutToShow.connect(self.build)
         self.setMenu(self.menu)
@@ -373,10 +373,59 @@ class CentredCheck(QStyledItemDelegate):
         return model.setData(index, Qt.CheckState.Unchecked if now else Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
 
 
+class StatusChip(QLabel):
+    """A status word as a soft chip: a faint tint of the status colour behind a small icon and the word in the readable ink. Every
+    list draws the same one (StatusDelegate); this is the chip on its own. text() is the status."""
+    GLYPH, PAD, GAP = 10, 9, 5
+
+    @staticmethod
+    def font_of(font):
+        font = QFont(font)
+        font.setBold(True)
+        font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
+        return font
+
+    @classmethod
+    def size_of(cls, fm, status):
+        return QSize(fm.horizontalAdvance(status) + cls.PAD * 2 + cls.GLYPH + cls.GAP, fm.height() + 4)
+
+    @classmethod
+    def draw(cls, painter, left, middle, status, font):
+        """Draw it with its left edge at `left`, centred on `middle`."""
+        painter.save()
+        painter.setFont(cls.font_of(font))
+        size = cls.size_of(painter.fontMetrics(), status)
+        w, h = size.width(), size.height()
+        r = QRect(left, middle - h // 2, w, h)
+        bg, ink = st.chip(status)
+        rad = min(st.radius(), h / 2)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(bg)
+        painter.drawRoundedRect(r, rad, rad)
+        pm = st.glyph(status, cls.GLYPH, ink.name())
+        if pm:
+            painter.drawPixmap(r.left() + cls.PAD, r.center().y() - cls.GLYPH // 2 + 1, pm)
+        painter.setPen(ink)
+        word = cls.PAD + cls.GLYPH + cls.GAP
+        painter.drawText(QRect(r.left() + word, r.top(), w - word - cls.PAD, h), Qt.AlignmentFlag.AlignCenter, status)
+        painter.restore()
+
+    def sizeHint(self):
+        return self.size_of(QFontMetrics(self.font_of(self.font())), self.text())
+
+    minimumSizeHint = sizeHint
+
+    def paintEvent(self, _e):
+        if self.text():
+            p = QPainter(self)
+            self.draw(p, 0, self.rect().center().y(), self.text(), self.font())
+            p.end()
+
+
 class StatusDelegate(QStyledItemDelegate):
-    """Draws a status word (OK / WARN / FAIL / ERROR) as a soft chip: a faint tint of the status colour behind a small icon and the word
-    in the readable ink. Colours are looked up when painting, so a change in Settings > Appearance shows immediately."""
-    GLYPH = 10
+    """Draws a status word (OK / WARN / FAIL / ERROR) as a soft chip (StatusChip). Colours are looked up when painting, so a change in
+    Settings > Appearance shows immediately."""
 
     def paint(self, painter, option, index):
         status = index.data(Qt.ItemDataRole.DisplayRole)
@@ -387,27 +436,7 @@ class StatusDelegate(QStyledItemDelegate):
         opt.text = ""
         style = opt.widget.style() if opt.widget else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
-        font = QFont(option.font)
-        font.setBold(True)
-        font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
-        painter.save()
-        painter.setFont(font)
-        fm = painter.fontMetrics()
-        pad, gap = 9, 5
-        w, h = fm.horizontalAdvance(status) + pad * 2 + self.GLYPH + gap, fm.height() + 4
-        r = QRect(option.rect.left() + 6, option.rect.center().y() - h // 2, w, h)
-        bg, ink = st.chip(status)
-        rad = min(st.radius(), h / 2)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(bg)
-        painter.drawRoundedRect(r, rad, rad)
-        pm = st.glyph(status, self.GLYPH, ink.name())
-        if pm:
-            painter.drawPixmap(r.left() + pad, r.center().y() - self.GLYPH // 2 + 1, pm)
-        painter.setPen(ink)
-        painter.drawText(QRect(r.left() + pad + self.GLYPH + gap, r.top(), w - pad * 2 - self.GLYPH - gap, h), Qt.AlignmentFlag.AlignCenter, status)
-        painter.restore()
+        StatusChip.draw(painter, option.rect.left() + 6, option.rect.center().y(), status, option.font)
 
     def sizeHint(self, option, index):
         s = super().sizeHint(option, index)

@@ -56,7 +56,7 @@ kinds = [d.vendor.itemData(i) for i in range(d.vendor.count())]
 check("the vendors are the kinds of device Settings > Checks lists, by the same names", kinds == [v for v in checks.CATALOG if v != "all"]
       and [d.vendor.itemText(i) for i in range(d.vendor.count())] == [display.type_name(v) for v in kinds], kinds)
 d.vendor.setCurrentIndex(d.vendor.findData("cisco"))
-check("then the checks that run, the limits, and where it applies", all(t in texts(d) for t in ("<b>Checks that run</b>", "<b>Limits</b>")) and d.below.labelForField(d.scope).text() == "Applies to", texts(d))
+check("then the checks that run, the limits, and where it applies", all(t in texts(d) for t in ("Checks that run", "Limits")) and d.below.labelForField(d.scope).text() == "Applies to", texts(d))
 check("the list of checks starts from the global one for that vendor", ticked(d.checks) == [k for k in CISCO if k != "memory"], ticked(d.checks))
 check("and can be ticked straight away", all(d.checks.listing.item(i).flags() & Qt.ItemFlag.ItemIsUserCheckable for i in range(d.checks.listing.count())))
 check("what belongs to one device is not shown (its own-list box, its interfaces, the reset button)",
