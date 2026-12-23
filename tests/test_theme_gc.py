@@ -6,6 +6,7 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import gc, os, subprocess, sys, time
+from _leave import leave
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = SP + (r"\tg%d.db").replace("\\", os.sep) % int(time.time()); os.environ["APPDATA"] = SP
 from PySide6.QtWidgets import QApplication, QLabel, QMenu
 app = QApplication([])
@@ -34,7 +35,7 @@ if "--child" in sys.argv:                            # the crash itself, in a pr
     theme.apply(app, theme.plain_look())
     gc.set_threshold(700, 10, 10); gc.collect()
     print("leftovers deleted afterwards:", before - len(app.allWidgets()) >= 60 * 7)
-    sys.stdout.flush(); os._exit(0)
+    leave(0)
 
 ok = bad = 0
 def check(name, cond, extra=""):
@@ -62,4 +63,4 @@ theme.stylesheet = sheet
 check("on again also when applying fails", raised and gc.isenabled(), (raised, gc.isenabled()))
 
 print(f"\n{ok} passed, {bad} failed")
-sys.stdout.flush(); os._exit(1 if bad else 0)
+leave(1 if bad else 0)
