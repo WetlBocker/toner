@@ -84,6 +84,8 @@ def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
     t["check"] = icons.png_path("check", t["accent_text"])
     t["chev_right"] = icons.png_path("chev-right", t["muted"], 12)      # (12: a tree draws them at their own size)
     t["chev_open"] = icons.png_path("chev-down", t["muted"], 12)
+    t["tab_close"] = icons.png_path("close", t["muted"], 20)
+    t["tab_close_on"] = icons.png_path("close", t["text"], 20)
     t["chev_up"] = icons.png_path("chev-up", t["muted"])
     t.update(SHAPE)
     t.update({k: round(points * share, 1) for k, share in TYPE.items()})
@@ -148,6 +150,9 @@ QPushButton[segment="true"]:checked { background: %(surface)s; color: %(text)s; 
 QPushButton[flat="true"], QPushButton[ghost="true"] { background: transparent; border-color: transparent; color: %(muted)s; }
 QPushButton[ghost="true"]:hover { background: %(hover)s; color: %(text)s; }
 QPushButton[ghost="true"]:pressed { background: %(pressed)s; }
+/* the buttons on a row of a list */
+QPushButton[inrow="true"], QPushButton[inrow="true"][kbfocus="true"] { padding: 0 7px; min-height: 0; }
+QPushButton[inrow="true"][ghost="true"] { padding: 0 2px; font-weight: 700; }
 QPushButton[outline="true"] { background: transparent; }
 QPushButton[danger="true"] { background: %(surface)s; color: %(fail)s; border: 1px solid %(fail)s; }
 QPushButton[danger="true"]:hover { background: %(fail_soft)s; color: %(fail)s; border-color: %(fail)s; }
@@ -180,6 +185,7 @@ QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover { backgro
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { background: %(input)s; border: 2px solid %(ring)s; padding: %(pad_input_ring)s; }
 /* text to read, not to type in, is framed as a card is */
 QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { border-color: %(border)s; }
+QTextEdit[bare="true"], QTextEdit[bare="true"]:focus { background: transparent; border: 0; padding: 0; }      /* (it stands in a card) */
 QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid %(ring)s; padding: %(pad_text_ring)s; }
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: %(muted)s; background: %(bg)s; border-color: %(border)s; }
 QComboBox { padding-right: 26px; }
@@ -267,6 +273,9 @@ QTabBar::tab {
 QTabBar::tab:hover { color: %(text)s; }
 QTabBar::tab:focus { color: %(accent_ink)s; }
 QTabBar::tab:selected { color: %(text)s; border-bottom: 2px solid %(accent)s; font-weight: 600; }
+QTabBar::close-button { image: url(%(tab_close)s); subcontrol-position: right; border-radius: %(r_input)spx; width: 20px; height: 20px; margin: 0 4px 0 0; }
+QTabBar::close-button:hover { image: url(%(tab_close_on)s); background: %(hover)s; }
+QTabBar::close-button:pressed { background: %(pressed)s; }
 
 /* views of one page that are not tabs of one widget (kit.ViewSwitch): they look like tabs */
 QPushButton[view="true"] {

@@ -3,13 +3,14 @@ import math
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox, QSplitter,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+                               QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from core import audit, db, nettools, profiles, serialconn, sessionlog, sessions, vendors
 from core.telnet import TelnetSession
 from ui.terminal import TerminalView
-from ui.kit import CommandBar
+from ui.kit import CommandBar, InlineMessage
+from ui.theme import SPACE
 from ui.widgets import remember_sizes
 
 KIND_TEXT = {k: label for k, label, _, _ in sessions.KINDS}
@@ -394,6 +395,8 @@ class SessionPane(QWidget):
         self.browser = None
         for b in (self.reconnect_btn, self.disconnect_btn, self.break_btn, self.pop_btn, self.files_btn):
             b.setAutoDefault(False)
+        self.status.setMinimumWidth(80)
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)      # the buttons are read in full, the words give way
         bar = QHBoxLayout()
         bar.addWidget(self.status, 1)
         for b in (self.leave_out, self.break_btn, self.files_btn, self.reconnect_btn, self.disconnect_btn, self.pop_btn):
@@ -403,7 +406,7 @@ class SessionPane(QWidget):
         self.vsplit.addWidget(self.term)
         self.vsplit.setChildrenCollapsible(False)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setContentsMargins(0, SPACE["control"], 0, 0)
         lay.addLayout(bar)
         lay.addWidget(self.vsplit, 1)
         self.term.data_out.connect(self._to_session)
@@ -415,6 +418,17 @@ class SessionPane(QWidget):
         self.pop_btn.clicked.connect(lambda: self.owner and self.owner.pop_out(self))
         self.files_btn.toggled.connect(self._files_toggled)
         self._set_connected(False)
+
+    def actions(self):
+        """The buttons over the terminal that apply to this kind of session (Split view has them in a menu)."""
+        kind = self.spec["kind"]
+        return [b for b in (self.files_btn if kind == "ssh" else None, self.break_btn if kind == "serial" else None,
+                            self.reconnect_btn, self.disconnect_btn, self.pop_btn) if b is not None]
+
+    def set_compact(self, on):
+        """In Split view there is no room for a row of buttons: they are in the menu on the session's header."""
+        for b in self.actions():
+            b.setVisible(not on)
 
     def _files_toggled(self, on):
         """Files: the two-sided file browser under the terminal, made on first use and kept (hidden) after."""
@@ -631,31 +645,49 @@ def grid_shape(n):
     return (math.ceil(n / cols), cols)
 
 
-class GridCell(QWidget):
+class GridCell(QFrame):
     """One session in Split view: a header line with the connection dot, the session's name and a Close button, then the pane."""
 
     def __init__(self, pane, owner):
         super().__init__()
         self.pane = pane
         self.title = QLabel()
-        self.title.setStyleSheet("font-weight: 600;")
+        self.title.setProperty("heading", True)
+        self.more_btn = QPushButton("Actions")
+        self.more_btn.setAutoDefault(False)
+        self.more_menu = QMenu(self.more_btn)
+        self.more_menu.aboutToShow.connect(self._fill_more)
+        self.more_btn.setMenu(self.more_menu)
+        self.more_btn.setVisible(hasattr(pane, "actions"))
         self.close_btn = QPushButton("Close")
         self.close_btn.setAutoDefault(False)
         self.close_btn.setToolTip("Close this session (asks first while it is connected)")
         self.close_btn.clicked.connect(lambda: owner.close_pane(pane))
         head = QHBoxLayout()
-        head.setContentsMargins(4, 0, 4, 0)
+        head.setContentsMargins(0, 0, 0, 0)
+        self.title.setMinimumWidth(40)
         head.addWidget(self.title, 1)
+        head.addWidget(self.more_btn)
         head.addWidget(self.close_btn)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(SPACE["row"], SPACE["control"], SPACE["row"], SPACE["row"])
         lay.setSpacing(0)
         lay.addLayout(head)
         lay.addWidget(pane, 1)
         pane.show()                                       # (a page taken out of the tabs is left hidden)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet("GridCell { border: 1px solid palette(mid); }")
+        if hasattr(pane, "set_compact"):
+            pane.set_compact(True)
+        self.setProperty("card", True)
         self.retitle()
+
+    def _fill_more(self):
+        """What the buttons over the terminal do in a tab."""
+        self.more_menu.clear()
+        for b in self.pane.actions():
+            act = self.more_menu.addAction(b.text(), b.click)
+            act.setEnabled(b.isEnabled())
+            act.setCheckable(b.isCheckable())
+            act.setChecked(b.isChecked())
 
     def retitle(self):
         self.title.setText(("● " if self.pane.connected() else "") + self.pane.spec["name"])
@@ -664,6 +696,8 @@ class GridCell(QWidget):
         """Take the pane out, so it can go back to a tab; the cell is then thrown away."""
         self.layout().removeWidget(self.pane)
         self.pane.setParent(None)
+        if hasattr(self.pane, "set_compact"):
+            self.pane.set_compact(False)
         self.hide()
         self.deleteLater()
         return self.pane
@@ -689,7 +723,7 @@ class PoppedWindow(QWidget):
         bar.addWidget(self.full_btn)
         bar.addWidget(self.back_btn)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 4, 8, 8)
+        lay.setContentsMargins(SPACE["gap"], SPACE["control"], SPACE["gap"], SPACE["gap"])
         lay.addLayout(bar)
         lay.addWidget(pane, 1)
         pane.show()
@@ -752,6 +786,7 @@ class SessionsTab(QWidget):
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree.header().setStretchLastSection(True)                  # the host column takes what is left
         self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.tree.fit_keep = (0,)                                       # (ui.tablefit) the session's name is read first
         from ui.widgets import EmptyHint
         self.tree_hint = EmptyHint(self.tree, "No saved sessions", "A saved session reopens with one double-click", wrap=True,
                                    actions=[("New SSH session", lambda: self.new_session("ssh"))])
@@ -773,13 +808,12 @@ class SessionsTab(QWidget):
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
-        self.tabs.setDocumentMode(True)
         self.welcome = QWidget()                                          # nothing open: say so, and offer the usual first steps
         wl = QVBoxLayout(self.welcome)
         wl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         head = QLabel("No session is open")
         head.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        head.setStyleSheet("font-size: 13pt; font-weight: 600;")
+        head.setProperty("hint", True)                                    # (as an empty list says it)
         sub = QLabel("Double-click a saved session on the left, or start a new one.")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setProperty("muted", True)
@@ -801,7 +835,7 @@ class SessionsTab(QWidget):
         self.grid = QWidget()                                             # Split view: every open session at once
         self.grid_lay = QGridLayout(self.grid)
         self.grid_lay.setContentsMargins(0, 0, 0, 0)
-        self.grid_lay.setSpacing(4)
+        self.grid_lay.setSpacing(SPACE["control"])
         self.stack = QStackedWidget()
         self.stack.addWidget(self.welcome)
         self.stack.addWidget(self.tabs)
@@ -822,10 +856,7 @@ class SessionsTab(QWidget):
                                   "Tick Leave out on a session to keep it out.")
         for b in (self.list_btn, self.split_btn, self.multi_btn):
             b.setAutoDefault(False)
-        self.multi_banner = QLabel("Type in all sessions is on: keys and pastes go to every connected session except those marked Leave out.")
-        self.multi_banner.setWordWrap(True)
-        self.multi_banner.setVisible(False)
-        self.multi_banner.setStyleSheet("QLabel { background: #b8860b; color: #ffffff; padding: 4px 8px; border-radius: 4px; }")
+        self.multi_banner = InlineMessage()
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
@@ -834,7 +865,7 @@ class SessionsTab(QWidget):
 
         left = self.left = QWidget()
         ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 8, 0)
+        ll.setContentsMargins(0, 0, 0, 0)
         finder = QHBoxLayout()
         finder.addWidget(self.search, 1)
         finder.addWidget(self.funnel)
@@ -1673,8 +1704,13 @@ class SessionsTab(QWidget):
     def typing_everywhere(self):
         return self.multi_btn.isChecked()
 
+    EVERYWHERE = "Type in all sessions is on: keys and pastes go to every connected session except those marked Leave out."
+
     def _multi_toggled(self, on):
-        self.multi_banner.setVisible(on)
+        if on:
+            self.multi_banner.say("warn", self.EVERYWHERE, closable=False)
+        else:
+            self.multi_banner.clear()
         for p in self.panes():
             if isinstance(p, SessionPane):
                 p.leave_out.setVisible(on)

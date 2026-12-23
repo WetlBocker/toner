@@ -14,7 +14,10 @@ from core import db
 from core import assistant as AI
 from core.assistant import agent, store, tools as T
 from ui import brandicons, motion, theme
-from ui.widgets import EmptyHint, filling, flow
+from ui.kit import CommandBar, heading
+from ui.panels import fit_rows
+from ui.theme import SPACE
+from ui.widgets import EmptyHint, filling
 
 BUTTON = 44                     # the round button's size
 PANEL_WIDTH = 420               # the panel's width the first time it opens
@@ -214,7 +217,7 @@ class AssistantPanel(QWidget):
         self.org = db.home()
         self.current = {}                           # organization -> the conversation open in it
         self.mark = QLabel()                                 # the provider's mark beside the title
-        self.mark.setFixedSize(22, 22)
+        self.mark.setFixedSize(24, 24)
         self.title = QLabel("Assistant")
         self.title.setProperty("title", True)
         self.model_line = QLabel("")
@@ -227,7 +230,7 @@ class AssistantPanel(QWidget):
         self.view.setReadOnly(True)
         self.view.setAcceptRichText(True)
         self.view.setFrameShape(QTextEdit.Shape.NoFrame)
-        self.view.setStyleSheet("QTextBrowser { background: transparent; }")
+        self.view.setProperty("bare", True)                  # (its card frames it)
         self.view.viewport().setAutoFillBackground(False)
         self.hint = EmptyHint(self.view, "Ask a question", "The Assistant reads this organization's devices, results, backups and logs, and what is on screen.", wrap=True)
         self.input = QPlainTextEdit()
@@ -244,7 +247,7 @@ class AssistantPanel(QWidget):
         self.status = QLabel("")
         self.status.setWordWrap(True)
         self.status.setProperty("muted", True)
-        buttons = flow(self.new_btn, self.stop_btn, self.send_btn)        # wraps onto a second row when the panel is narrow
+        buttons = CommandBar().add(self.new_btn).add_right(self.stop_btn, self.send_btn)        # wraps onto a second row when the panel is narrow
         head = QHBoxLayout()
         head.setSpacing(8)
         head.addWidget(self.mark)
@@ -253,16 +256,16 @@ class AssistantPanel(QWidget):
         self.transcript = QFrame()                           # the conversation in a card, like the rest of the app's panels
         self.transcript.setProperty("card", True)
         tl = QVBoxLayout(self.transcript)
-        tl.setContentsMargins(10, 8, 10, 8)
+        tl.setContentsMargins(SPACE["row"], SPACE["row"], SPACE["row"], SPACE["row"])
         tl.addWidget(self.view)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 14, 14, 14)
-        lay.setSpacing(8)
+        lay.setContentsMargins(SPACE["gap"], SPACE["gap"], SPACE["gap"], SPACE["gap"])
+        lay.setSpacing(SPACE["control"])
         lay.addLayout(head)
         lay.addWidget(self.transcript, 1)
         lay.addWidget(self.status)
         lay.addWidget(self.input)
-        lay.addLayout(buttons)
+        lay.addWidget(buttons)
         self.setMinimumWidth(MIN_WIDTH)
         self.send_btn.clicked.connect(self.send)
         self.stop_btn.clicked.connect(self.stop)
@@ -330,7 +333,7 @@ class AssistantPanel(QWidget):
     def show_model(self):
         s = AI.state()
         self.model_line.setText(f"{AI.PROVIDERS[AI.provider_id()]['label']}, {s.get('model') or AI.model_for()}" if s.get("connected") else "")
-        self.mark.setPixmap(brandicons.provider_icon(AI.provider_id()).pixmap(QSize(*brandicons.mark_size(AI.provider_id(), 22))))
+        self.mark.setPixmap(brandicons.provider_icon(AI.provider_id()).pixmap(24, 24))
 
     # ---- the transcript
     def _color(self, what):
@@ -541,19 +544,23 @@ class AssistantOverviewPage(QWidget):
         self.hint = EmptyHint(self.table, "No conversations yet", "Open the Assistant from the round button at the right edge of the window", wrap=True)
         self.open_btn, self.delete_btn, self.settings_btn = QPushButton("Open"), QPushButton("Delete"), QPushButton("AI settings")
         self.open_btn.setProperty("primary", True)
+        about = QFrame()
+        about.setProperty("card", True)
+        al = QVBoxLayout(about)
+        al.setContentsMargins(SPACE["card"], SPACE["row"], SPACE["card"], SPACE["row"])
+        al.setSpacing(SPACE["control"])
+        for lab in (self.provider, self.connection, self.here, self.everywhere, self.sees):
+            al.addWidget(lab)
         lay = QVBoxLayout(self)
-        lay.addWidget(self.provider)
-        lay.addWidget(self.connection)
-        lay.addWidget(self.here)
-        lay.addWidget(self.everywhere)
+        lay.setSpacing(SPACE["control"])
+        lay.addWidget(CommandBar().add(heading("The Assistant")).add_right(self.settings_btn))
+        lay.addWidget(about)
+        lay.addSpacing(SPACE["control"])
+        self.orgs_head = heading("This month, by organization")
+        lay.addWidget(self.orgs_head)
         lay.addWidget(self.orgs_table)
-        lay.addWidget(self.sees)
-        bar = QHBoxLayout()
-        bar.addWidget(self.settings_btn)
-        bar.addStretch(1)
-        bar.addWidget(self.delete_btn)
-        bar.addWidget(self.open_btn)
-        lay.addLayout(bar)
+        lay.addSpacing(SPACE["control"])
+        lay.addWidget(CommandBar().add(heading("Conversations")).add_right(self.delete_btn, self.open_btn))
         lay.addWidget(self.table, 1)
         self.rows = []
         self.open_btn.clicked.connect(self._open)
@@ -588,6 +595,7 @@ class AssistantOverviewPage(QWidget):
         in_global = db.everything()
         self.here.setVisible(not in_global)
         self.orgs_table.setVisible(in_global)
+        self.orgs_head.setVisible(in_global)
         if in_global:
             with filling(self.orgs_table):
                 self.orgs_table.setRowCount(len(every) + 1)
@@ -601,6 +609,7 @@ class AssistantOverviewPage(QWidget):
                     it.setFont(f)
                     self.orgs_table.setItem(len(every), j, it)
             self.orgs_table.resizeColumnsToContents()
+            fit_rows(self.orgs_table)                         # (it ends under its last row: the conversations get the rest)
         n = len(db.list_devices())
         name = "Global (every organization)" if in_global else db.org_name(db.home())
         self.sees.setText(f"<b>What it can see:</b> {name}, {n} device{'s' if n != 1 else ''}. It reads " + "; ".join(T.what_it_sees()) +

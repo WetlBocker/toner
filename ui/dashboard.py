@@ -9,7 +9,8 @@ import html
 
 from core import acks, audit, backup, db, display, fleet, maintenance, notify, perms, scope, vendors
 from ui import icons, theme
-from ui.kit import CommandBar
+from ui.kit import CommandBar, heading
+from ui.theme import SPACE
 from ui.widgets import EmptyHint, FlowLayout, RefreshButton, SectionHeader, StatusDelegate, add_tools_menu, can_connect, filling
 from ui import status as st
 from ui import motion
@@ -31,6 +32,7 @@ ATTENTION_WORDS = 170       # the least "What is wrong" may have beside the row 
 
 class Card(Panel):
     clicked = Signal()
+    INSIDE = (SPACE["card"], SPACE["row"], SPACE["card"], SPACE["row"])         # the room between the card's edge and its words
     ICONS = {"OK": "check", "WARN": "warn-fill", "FAIL": "fail-fill", "devices": "inventory", "changes": "configs"}
 
     def __init__(self, title, color_key=None, caption=""):
@@ -58,10 +60,10 @@ class Card(Panel):
         self.sub.setWordWrap(True)                      # a long caption wraps instead of making the card wider
         self.title.setWordWrap(True)
         self.lay = lay = QVBoxLayout(self.card)
-        lay.setContentsMargins(18, 12, 18, 12)
-        lay.setSpacing(2)
+        lay.setContentsMargins(*self.INSIDE)
+        lay.setSpacing(SPACE["half"])
         top = QHBoxLayout()
-        top.setSpacing(6)
+        top.setSpacing(SPACE["control"])
         top.addWidget(self.mark)
         top.addWidget(self.title, 1)
         lay.addLayout(top)
@@ -106,13 +108,14 @@ class Card(Panel):
         super().enterEvent(e)
         if motion.lively() and not self._lifted:
             self._lifted = True
-            self.lay.setContentsMargins(18, 10, 18, 14)
+            left, top, right, bottom = self.INSIDE
+            self.lay.setContentsMargins(left, top - 2, right, bottom + 2)
 
     def leaveEvent(self, e):
         super().leaveEvent(e)
         if self._lifted:
             self._lifted = False
-            self.lay.setContentsMargins(18, 12, 18, 12)
+            self.lay.setContentsMargins(*self.INSIDE)
 
     def mousePressEvent(self, e):
         self.clicked.emit()
@@ -285,7 +288,7 @@ class DashboardTab(QWidget):
         self.cards = {"devices": Card("Devices", "devices", "Open the Inventory"), "ok": Card("Healthy", "OK", "Show OK results"),
                       "warn": Card("Warnings", "WARN", "Show warnings"), "fail": Card("Failing", "FAIL", "Show FAIL and ERROR"),
                       "changes": Card("Config changes", "changes", "Open Configs")}
-        grid = FlowLayout(12, 12, even=True)                            # five tiles sharing the width; a narrow window wraps them 3 + 2
+        grid = FlowLayout(SPACE["gap"], SPACE["gap"], even=True)                            # five tiles sharing the width; a narrow window wraps them 3 + 2
         for c in self.cards.values():
             c.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             grid.addWidget(c)
@@ -351,7 +354,7 @@ class DashboardTab(QWidget):
         self.act_ack.setAutoDefault(False)
         self.act_ack.clicked.connect(self._ack_clicked)
         self.attention_bar = QHBoxLayout()
-        self.attention_bar.setSpacing(6)
+        self.attention_bar.setSpacing(SPACE["control"])
         for w in (self.act_ack, self.act_snooze):
             self.attention_bar.addWidget(w)
         self.attention_bar.addStretch()
@@ -376,11 +379,10 @@ class DashboardTab(QWidget):
         def panel(title, widget, extra=None):
             f = Panel()
             lay = QVBoxLayout(f.card)
-            lay.setContentsMargins(16, 12, 16, 12)
+            lay.setContentsMargins(SPACE["card"], SPACE["row"], SPACE["card"], SPACE["card"])
+            lay.setSpacing(SPACE["row"])
             row = QHBoxLayout()
-            lab = QLabel(title)
-            lab.setStyleSheet("font-weight: 600;")
-            row.addWidget(lab)
+            row.addWidget(heading(title))
             f.count = QLabel("")                                        # "3 devices" after the title, where a panel counts
             f.count.setProperty("muted", True)
             row.addWidget(f.count)
@@ -398,7 +400,7 @@ class DashboardTab(QWidget):
         left = self.attention_panel = panel("Needs attention", self.attention)
         left.card.layout().addLayout(self.attention_bar)
         right = QVBoxLayout()
-        right.setSpacing(12)
+        right.setSpacing(SPACE["gap"])
         self.map_panel = panel("Network at a glance", self.map, self.map_summary)
         right.addWidget(self.map_panel)
         self.org_board = orgboard.OrgBoard(self)                       # Global with organizations: one row each, under Needs attention
@@ -409,9 +411,9 @@ class DashboardTab(QWidget):
         right.addWidget(panel("Availability", self.bars, self.period))
         right.addWidget(self.fleet_panel)
         cols = self.cols = QHBoxLayout()
-        cols.setSpacing(12)
+        cols.setSpacing(SPACE["gap"])
         left_col = QVBoxLayout()                                       # each panel ends under its last row, not level with the right column
-        left_col.setSpacing(12)
+        left_col.setSpacing(SPACE["gap"])
         left_col.addWidget(left)
         left_col.addWidget(self.org_panel)
         left_col.addStretch(1)
@@ -422,7 +424,7 @@ class DashboardTab(QWidget):
         body = QWidget()
         bl = QVBoxLayout(body)
         bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(14)
+        bl.setSpacing(SPACE["gap"])
         bl.addWidget(self.start)
         bl.addWidget(self.moved)
         bl.addLayout(grid)
@@ -496,13 +498,12 @@ class DashboardTab(QWidget):
     def _build_start(self):
         """A short list for a new installation: add devices, run the checks, set up alerts. Each step ticks itself off."""
         f = Panel()
-        row = FlowLayout(8, 6)
-        row.setContentsMargins(16, 8, 10, 8)
+        row = FlowLayout()
+        row.setContentsMargins(SPACE["card"], SPACE["control"], SPACE["control"], SPACE["control"])
         f.card.setLayout(row)
         self.start_dots = QLabel("")                                    # one dash per step, filled as they are done
         self.start_dots.setTextFormat(Qt.TextFormat.RichText)
-        self.start_title = QLabel("Getting started")
-        self.start_title.setStyleSheet("font-weight: 600;")
+        self.start_title = heading("Getting started")
         self.start_next = QLabel("")                                    # the next step to take
         self.start_next.setProperty("muted", True)
         row.addWidget(self.start_dots)
@@ -687,7 +688,7 @@ class DashboardTab(QWidget):
             b.setAutoDefault(False)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFixedHeight(28)
-            b.setStyleSheet("padding: 0 7px; min-height: 0;")
+            b.setProperty("inrow", True)
             b.setFixedWidth(b.fontMetrics().horizontalAdvance("Open") + 18)
             b.setToolTip(f"Switch Toner to {name}")
             b.clicked.connect(lambda _=False, o=oid: self.open_org.emit(o))
@@ -722,7 +723,7 @@ class DashboardTab(QWidget):
         self._paint_cell(cell, False)                                 # would keep every earlier paint of its buttons
         lay = QHBoxLayout(cell)
         lay.setContentsMargins(2, 2, 2, 2)
-        lay.setSpacing(3)
+        lay.setSpacing(SPACE["half"])
         cell.buttons = {}
         dev = self._device(name)
         kind = self._connect_kind(dev)
@@ -739,7 +740,7 @@ class DashboardTab(QWidget):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFixedHeight(28)
-            b.setStyleSheet("padding: 0 7px; min-height: 0;" + (" font-weight: 700; padding: 0 2px;" if key == "more" else ""))
+            b.setProperty("inrow", True)
             b.setFixedWidth(24 if key == "more" else b.fontMetrics().horizontalAdvance(caption) + 18)   # as wide as its word (a button's own hint is wider)
             if key == "more":
                 b.setToolTip("More: open, run checks, connect, ping, acknowledge or snooze")
