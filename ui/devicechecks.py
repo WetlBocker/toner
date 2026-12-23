@@ -1,16 +1,28 @@
 """Edit device > Checks: this device's own list of checks and its own thresholds. Anything left alone follows Settings > Checks and
 Settings > Thresholds, so a device with nothing set here behaves exactly as before. A monitoring profile's dialog uses the same list
 and table for the profile's checks and limits (for_profile)."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMessageBox, QStyledItemDelegate
 from core import checks, db, ifaces
 from ui.interfacepicker import InterfacePicker
 from ui.settings_base import TrimSpin, note
 
 KEY = Qt.ItemDataRole.UserRole
+
+
+class _WrappedName(QStyledItemDelegate):
+    """A name in a narrow column, on as many lines as it needs: Qt works a row's height out for a slightly wider text than it then draws,
+    so a name that just wraps lost its last line."""
+    ROOM = 16                                              # the cell's padding and the text's own margins, both sides
+
+    def sizeHint(self, option, index):
+        s = super().sizeHint(option, index)
+        width = max(40, self.parent().columnWidth(index.column()) - self.ROOM)
+        text = option.fontMetrics.boundingRect(QRect(0, 0, width, 10000), Qt.TextFlag.TextWordWrap, str(index.data()))
+        return QSize(s.width(), max(s.height(), text.height() + 8))
 
 
 class DeviceChecks(QWidget):
@@ -49,7 +61,8 @@ class DeviceChecks(QWidget):
         ib.addLayout(row)
         ib.addWidget(self.if_summary)
         self.limits = QTableWidget(0, 4)
-        self.limits.setHorizontalHeaderLabels(["Own limits", "Check", "WARN", "FAIL"])
+        self.limits.setHorizontalHeaderLabels(["Own", "Check", "WARN", "FAIL"])
+        self.limits.horizontalHeaderItem(0).setToolTip("Ticked: this row has its own limits. Clear: it follows the ones set above it.")
         self.limits.verticalHeader().setVisible(False)
         self.limits.setProperty("fitSkip", True)                     # its columns are sized in _fit_limits (ui/tablefit.py leaves it alone)
         self.limits.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -69,11 +82,13 @@ class DeviceChecks(QWidget):
                 s.setRange(0, 1_000_000)
                 s.setDecimals(0 if key == "port_errors" else 2)
                 s.setEnabled(False)
+                s.setProperty("incell", True)                      # (less padding: the names beside them need the width)
             self.spins[key] = (warn, fail)
             for col, w in ((0, box), (1, label)):
                 self.limits.setItem(r, col, w)
             self.limits.setCellWidget(r, 2, warn)
             self.limits.setCellWidget(r, 3, fail)
+        self.limits.setItemDelegateForColumn(1, _WrappedName(self.limits))
         self.limits.itemChanged.connect(self._tick)
         reset = QPushButton("Use Global Settings")
         reset.setAutoDefault(False)
@@ -121,7 +136,7 @@ class DeviceChecks(QWidget):
         box.resize(200, box.sizeHint().height())                          # (any width: it lays the number field out, so the chrome round it can be read)
         QApplication.sendEvent(box, QResizeEvent(box.size(), box.size()))
         chrome = box.width() - box.lineEdit().width()                     # padding, border and arrows: what the theme puts round the number
-        widest = box.fontMetrics().horizontalAdvance(f"{box.maximum():.{box.decimals()}f}")      # the largest value it allows, in full
+        widest = box.fontMetrics().horizontalAdvance(f"{box.maximum():.{box.decimals()}f}") + 8      # the largest value it allows, in full, and the number field's own margins
         v = self.limits.verticalHeader()
         v.setMinimumSectionSize(box.sizeHint().height() + 2 * pad + 1)    # (+1: the grid line)
         v.setSectionResizeMode(v.ResizeMode.ResizeToContents)            # a name that wraps (wider fonts, a narrow window) gets the lines it needs

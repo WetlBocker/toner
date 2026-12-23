@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from shiboken6 import Shiboken
 from core import db, perms, quiet, reports
-from ui import status as st, theme
+from ui import status as st, theme, winlook
 
 
 def while_alive(owner, register, unregister, fn):
@@ -387,15 +387,14 @@ class StatusDelegate(QStyledItemDelegate):
         opt.text = ""
         style = opt.widget.style() if opt.widget else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
-        terminal = theme.is_terminal()
         font = QFont(option.font)
         font.setBold(True)
-        font.setPointSizeF(max(7.0, font.pointSizeF() - (1.5 if terminal else 1)))
+        font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
         painter.save()
         painter.setFont(font)
         fm = painter.fontMetrics()
-        pad, gap = (6, 4) if terminal else (9, 5)
-        w, h = fm.horizontalAdvance(status) + pad * 2 + self.GLYPH + gap, fm.height() + (2 if terminal else 4)
+        pad, gap = 9, 5
+        w, h = fm.horizontalAdvance(status) + pad * 2 + self.GLYPH + gap, fm.height() + 4
         r = QRect(option.rect.left() + 6, option.rect.center().y() - h // 2, w, h)
         bg, ink = st.chip(status)
         rad = min(st.radius(), h / 2)
@@ -412,7 +411,7 @@ class StatusDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         s = super().sizeHint(option, index)
-        return QSize(s.width() + (28 if theme.is_terminal() else 34), s.height())
+        return QSize(s.width() + 34, s.height())
 
 
 class _Chip(QLabel):
@@ -720,10 +719,15 @@ class GroupPicker(QToolButton):
 class MenuPlacer(QObject):
     """A menu that drops down from a button (New session, More, Add channel, the filters) opens above the button when there is
     not room for it below, inside Toner's window as well as on the screen. Qt only checks the screen, and under WSLg (and some
-    Linux desktops) the screen it is told about is not the one shown, so a menu near the bottom was cut off."""
+    Linux desktops) the screen it is told about is not the one shown, so a menu near the bottom was cut off.
+    A window or dialog gets its title bar in the page's colour here too, as it first shows (Windows 11)."""
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Show and isinstance(obj, QMenu):
+        if event.type() != QEvent.Type.Show:
+            return False
+        if isinstance(obj, QWidget) and obj.isWindow() and obj.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog):
+            winlook.paint_title_bar(obj, theme.current())
+        if isinstance(obj, QMenu):
             button = obj.parentWidget()
             if isinstance(button, QAbstractButton) and button.isVisible():
                 place_menu(obj, button)
@@ -753,14 +757,31 @@ def can_connect(kind):
 class KeyboardAccess(QObject):
     """Every widget as it is first shown: Tab leaves a list that cannot be edited (Qt's tables move from cell to cell, so Tab
     never got out of Needs attention), a button that is only an icon is called by its tooltip, and a box is called by the
-    label beside it (else its placeholder). Screen readers read those names; nothing on screen changes."""
+    label beside it (else its placeholder). Screen readers read those names; nothing on screen changes.
+
+    A button, a tick box or a page list shows the focus ring only when the keyboard brought the focus there (the property kbfocus, in the stylesheet),
+    as Windows does: a click does not leave a ring behind."""
+    BY_KEYS = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason, Qt.FocusReason.ShortcutFocusReason)
 
     def eventFilter(self, obj, event):
         try:
-            self._name(obj, event.type())
+            kind = event.type()
+            if kind in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+                if isinstance(obj, QAbstractButton) or obj.objectName() in ("nav", "settingsNav"):
+                    self._ring(obj, kind == QEvent.Type.FocusIn and event.reason() in self.BY_KEYS)
+            else:
+                self._name(obj, kind)
         except RuntimeError:                       # a widget already deleted (it happens mid-teardown): an app-wide filter that
             quiet.ignored()                        # raises makes Qt report it at every later event, as a growing pop-up
         return False
+
+    @staticmethod
+    def _ring(w, on):
+        if bool(w.property("kbfocus")) != on:
+            w.setProperty("kbfocus", on)
+            w.style().unpolish(w)
+            w.style().polish(w)
+            w.update()
 
     def _name(self, obj, kind):
         if kind == QEvent.Type.Polish:

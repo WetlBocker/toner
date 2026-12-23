@@ -1,16 +1,12 @@
-"""Panels and the small moving parts the Overview uses: a card that casts a soft shadow under Panels: Raised, a thin progress line with
-a shimmer while checks run, and a progress bar for the status strip that shimmers the same way."""
+"""Panels and the small moving parts the Overview uses: a card, a thin progress line with a shimmer while
+checks run, and a progress bar for the status strip that shimmers the same way."""
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import QFrame, QProgressBar, QVBoxLayout, QWidget
 from ui import motion, theme
 
-SHADOW = 6                      # the room a raised panel keeps round itself for its shadow
-
-
 class Panel(QWidget):
-    """A card: `card` is the QFrame[card="true"] to lay things out in. When Panels is Raised, the panel keeps a margin round the card and
-    paints a soft shadow there (Qt paints a stylesheet background before paintEvent, so the shadow has to sit beside the card, not under it)."""
+    """A card: `card` is the QFrame[card="true"] to lay things out in."""
 
     def __init__(self):
         super().__init__()
@@ -20,26 +16,9 @@ class Panel(QWidget):
         self._lay.setContentsMargins(0, 0, 0, 0)
         self._lay.setSpacing(0)
         self._lay.addWidget(self.card)
-        self.restyle()
 
     def restyle(self):
-        raised = bool((theme.current() or {}).get("raised"))
-        self._lay.setContentsMargins(SHADOW, 2, SHADOW, SHADOW + 2) if raised else self._lay.setContentsMargins(0, 0, 0, 0)
         self.update()
-
-    def paintEvent(self, e):
-        t = theme.current() or {}
-        if t.get("raised"):
-            p = QPainter(self)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            dark = t.get("dark")
-            rad = int(t.get("r_card", 8)) + 2
-            p.setPen(Qt.PenStyle.NoPen)
-            for i, alpha in ((3, 0.05), (2, 0.08), (1, 0.12)) if dark else ((3, 0.03), (2, 0.045), (1, 0.07)):
-                p.setBrush(QColor(0, 0, 0, int(255 * alpha)))
-                p.drawRoundedRect(QRectF(self.card.geometry().adjusted(-i, -i + 2, i, i + 3)), rad, rad)
-            p.end()
-        super().paintEvent(e)
 
 
 EMPTY_STRIP = 18            # what a fitted list keeps under its last row (a drop or a click there still has somewhere to land)

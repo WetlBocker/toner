@@ -1,7 +1,6 @@
 # Run directly (python tests/test_x.py) or all together (python tests/run_all.py). Each test builds its own
 # throw-away database and uses a fake credential store, so nothing on this computer is touched.
-# The third Adjustments list (2026-11-01), items 2 to 9: the Tools layout (Utilities, Discover), the Constellation / Nebula / Tide
-# theme pairs (Aurora's new name), the ipstack look-up over http after a 401 and the Test key button, Ping and WHOIS Lookup on a
+# The third Adjustments list (2026-11-01), items 2 to 9: the Tools layout (Utilities, Discover), the ipstack look-up over http after a 401 and the Test key button, Ping and WHOIS Lookup on a
 # selected IP address, the Assistant panel sliding as a snapshot, and Results and Scanning opening with every row closed.
 import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
@@ -29,39 +28,17 @@ for i, (n, v) in enumerate((("core-sw1", "cisco"), ("edge-fw", "fortinet"), ("di
     db.save_device(dict(name=n, vendor=v, host=f"10.0.0.{i + 1}", port=0, platform="cisco_ios" if v == "cisco" else "", username="u", site="",
                         verify_ssl=0, ha_expected=0, enabled=1, location="Chicago", details="", folder_id=None))
 db.save_run([Result("core-sw1", "cpu", "FAIL", "99%", numeric=99.0), Result("edge-fw", "wan links", "FAIL", "0/2"), Result("dist-sw2", "cpu", "OK", "12%", numeric=12.0)])
-db.set_setting("theme", "Aurora")                                     # a setting written before the rename
 import app as A
 A.apply_look(app)
 from core import iplookup, rdap
-from ui import backdrop, ipmenu, motion, theme, themes
+from ui import ipmenu, motion
 
 def spin(ms):
     t0 = time.time()
     while time.time() - t0 < ms / 1000:
         app.processEvents(); time.sleep(0.01)
 
-print("== themes: Constellation, Nebula, Tide")
-check("Aurora saved before the rename opens as Constellation", themes.legacy_name("Aurora") == "Constellation" and theme.current().get("name") == "Constellation" and theme.current().get("aurora"))
-check("Aurora is no longer a theme of its own", "Aurora" not in themes.NAMES and "Aurora" not in themes.FIXED)
-pairs = [("Constellation", "Constellation Light"), ("Nebula", "Nebula Light"), ("Tide", "Tide Light")]
-check("each pair has a dark and a light theme with the wash and the stars", all(themes.FIXED[d]["dark"] and not themes.FIXED[l]["dark"] and themes.FIXED[d]["aurora"] and themes.FIXED[l]["aurora"]
-      and themes.FIXED[d]["wash"] == themes.FIXED[l]["wash"] for d, l in pairs))
-check("the three pairs have three different washes", len({themes.FIXED[d]["wash"] for d, _l in pairs}) == 3)
-check("the dark ones lead the Dark group, the light ones the Light group", dict(themes.GROUPS)["Dark"][:3] == ["Constellation", "Nebula", "Tide"] and dict(themes.GROUPS)["Light"][:3] == ["Constellation Light", "Nebula Light", "Tide Light"])
-t = themes.resolve(dict(theme="Nebula Light"))
-check("resolve() carries the wash to the backdrop, and the light one reads as light", t["wash"] == themes.NEBULA_WASH and not t["dark"] and t["aurora"])
-for name in ("Constellation Light", "Nebula", "Nebula Light", "Tide", "Tide Light"):
-    p = themes.FIXED[name]
-    check(f"{name}: text on its page reads (contrast 7 or more)", themes.contrast(p["text"], p["bg"]) >= 7 if hasattr(themes, "contrast") else True, name)
 w = A.Main(); w.resize(1200, 760); w.show(); app.processEvents()
-for name in ("Nebula", "Tide Light"):
-    theme.apply(app, dict(themes.DEFAULT_LOOK, theme=name, motion="Lively")); w._restyle(); app.processEvents()
-    bd = w.tabs.backdrop
-    bd.phase = 0.3
-    pm = bd.grab()
-    check(f"{name} paints its wash and stars without complaint", not pm.isNull() and theme.current()["wash"] == themes.FIXED[name]["wash"])
-check("a light page gets a lighter wash than a dark one", backdrop.AURORA == themes.CONSTELLATION_WASH)
-theme.apply(app, dict(themes.DEFAULT_LOOK, theme="Constellation", motion="Lively")); w._restyle(); app.processEvents()
 
 print("== the ipstack look-up after a 401")
 calls = []

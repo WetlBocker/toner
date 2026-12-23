@@ -170,18 +170,13 @@ On the command line, Toner asks for a username and password, and for directory a
 
 Every section has the same header: its name and a line of context. The line along the bottom of the window shows the last run (or
 the progress of the one going), the next scheduled run and backup, the agent receiver and notifications; click a part to go where it is
-set. **Themes and looks.** Settings > Appearance shows every theme as a card; click one to see it at once, Save to keep it. There are
-15 dark themes (Constellation, Nebula and Tide with their drifting three-colour wash and the stars behind the panels; Ember, Harbor,
-Moss, Slate, Dusk, Carbon, Nordic, Plum, Cocoa, Steel, Lagoon, High contrast), 8 light ones (Constellation Light, Nebula Light,
-Tide Light, Linen, Mist, Sand, Arctic, Clay), the two Toner had before 1.12 (Midnight, Daylight), **System** (Daylight or Midnight, following
-Windows) and four that change by themselves: **Your colour** (any accent, on a dark or light base), **Follows health** (the accent takes
-the colour of the worst status on the network), **Time of day** and **Follows organization** (the accent is the colour of the
-organization you are looking at). Four more settings work on any theme: **Look** (Standard; Soft rounds every corner; Sharp squares
-them; Terminal is monospace with no rounding and 22 px rows, for watching many devices at once; **Ctrl+K** > *Look* switches at once),
-**Motion** (Off, Subtle, Lively; everything is still when Windows' animation effects are turned off), **Panels** (Bordered, Flat,
-Raised) and **Contrast** (Normal, More, Most). **Panel opacity** (50 to 100 %) lets the background show through the panels, lists and
-boxes. Status colours are one set everywhere (chips, text, dots, numbers), tuned per theme to
-stay readable, and marks use shapes as well as colours (circle OK, triangle WARN, square FAIL, diamond ERROR). A device's window and the
+set. **Light and dark.** Toner looks like a Windows 11 app: Settings > Appearance > **Theme** is **System** (light or
+dark, following Windows), **Light** or **Dark**; click one to see it at once, Save to keep it, or switch from **Ctrl+K** > *Theme*. The
+accent colour is the one picked in Windows (a blue elsewhere), and on Windows 11 the title bar takes the page's colour. Two more settings
+work on either theme: **Contrast** (Normal, More, Most) and **Motion** (Off, Subtle, Lively; everything is still when Windows' animation
+effects are turned off). The themes, looks and panel styles of older versions are gone: a light one opens as Light, a dark one as Dark.
+Status colours are one set everywhere (chips, text, dots, numbers), stay readable on both themes, can be changed on the same page, and
+marks use shapes as well as colours (circle OK, triangle WARN, square FAIL, ring ERROR). A device's window and the
 Inventory's details pane show its maker's mark beside its name: your own PNG from the **Vendor icons folder** (Settings > Appearance;
 files named after the vendor, such as CISCO.png or PALO ALTO.png; Documents\Vendor Icons is used when it exists), else the mark Toner
 has built in.

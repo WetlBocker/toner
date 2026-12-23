@@ -1,7 +1,7 @@
 # Run directly (python tests/test_x.py) or all together (python tests/run_all.py). Each test builds its own
 # throw-away database and uses a fake credential store, so nothing on this computer is touched.
-# The themes themselves: every one reads, the knobs do what they say, the interactive ones follow their input, old settings migrate,
-# and motion is still when it should be.
+# The themes themselves: Light and Dark read (WCAG AA), System and the accent follow Windows, an older Toner's settings migrate, and motion is
+# still when it should be.
 import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
@@ -14,85 +14,86 @@ def check(name, cond, extra=""):
     global ok, bad
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
-from ui import themes
+from core import themenames
+from ui import themes, winlook
 
-print("== every theme reads")
+print("== both themes read")
 HEX = lambda s: isinstance(s, str) and len(s) == 7 and s[0] == "#" and all(c in "0123456789abcdef" for c in s[1:])
-for name, p in themes.FIXED.items():
-    missing = [k for k in themes.BASE_KEYS if not HEX(p.get(k, ""))]
-    check(f"{name}: every colour is there, as lower-case hex", not missing, missing)
-    check(f"{name}: dark says what the page colour says", p["dark"] == (themes.luminance(p["bg"]) < 0.3), themes.luminance(p["bg"]))
-    floor_text = 14 if name == "High contrast" else 7
-    check(f"{name}: text on the page reads easily ({floor_text}:1)", themes.contrast(p["text"], p["bg"]) >= floor_text and themes.contrast(p["text"], p["surface"]) >= floor_text,
-          (round(themes.contrast(p["text"], p["bg"]), 1), round(themes.contrast(p["text"], p["surface"]), 1)))
-    check(f"{name}: muted text reads (4:1)", themes.contrast(p["muted"], p["bg"]) >= 4 and themes.contrast(p["muted"], p["surface"]) >= 4,
-          (round(themes.contrast(p["muted"], p["bg"]), 1), round(themes.contrast(p["muted"], p["surface"]), 1)))
-    check(f"{name}: the word on a primary button reads (4.5:1)", themes.contrast(p["accent"], p["accent_text"]) >= 4.5, round(themes.contrast(p["accent"], p["accent_text"]), 1))
+check("System, Light and Dark are all there is", themes.NAMES == ["System", "Light", "Dark"] and sorted(themes.FIXED) == ["Dark", "Light"] and themes.DEFAULT_THEME == "System")
+for name in themes.FIXED:
+    for level in themes.CONTRASTS:
+        p = themes.resolve(dict(theme=name, contrast=level))
+        grounds = (p["bg"], p["surface"])
+        least = lambda key: round(min(themes.contrast(p[key], g) for g in grounds), 2)
+        label = f"{name}, contrast {level}"
+        check(f"{label}: every colour is there, as lower-case hex", all(HEX(p.get(k, "")) for k in themes.BASE_KEYS + ("accent_hover", "accent_pressed")), p)
+        check(f"{label}: dark says what the page colour says", p["dark"] == (themes.luminance(p["bg"]) < 0.3))
+        check(f"{label}: text reads at 7:1, muted text and every status at 4.5:1", least("text") >= 7 and all(least(k) >= 4.5 for k in ("muted", "ok", "warn", "fail", "error")),
+              {k: least(k) for k in ("text", "muted", "ok", "warn", "fail", "error")})
+        check(f"{label}: the word on a main button reads at 4.5:1, also under the mouse and pressed", all(themes.contrast(p[k], p["accent_text"]) >= 4.5 for k in ("accent", "accent_hover", "accent_pressed")),
+              [round(themes.contrast(p[k], p["accent_text"]), 2) for k in ("accent", "accent_hover", "accent_pressed")])
     check(f"{name}: has a one-line description", len(themes.note(name)) > 10)
-check("the groups list every fixed theme once, and the interactive ones", sorted(n for _g, ns in themes.GROUPS for n in ns) == sorted(list(themes.FIXED) + list(themes.INTERACTIVE))
-      and themes.NAMES[0] == "System" and len(themes.NAMES) == 30)
-check("kinds", themes.kind("Constellation") == "dark" and themes.kind("Nebula Light") == "light" and themes.kind("Linen") == "light" and themes.kind("Time of day") == "interactive" and themes.kind("System") == "follows Windows")
-check("old names map", themes.legacy_name("Dark") == "Midnight" and themes.legacy_name("Light") == "Daylight" and themes.legacy_name("System") == "System"
-      and themes.legacy_name("Ember") == "Ember" and themes.legacy_name("Nope") == "System")
-
-print("== the knobs")
-base = themes.resolve(dict(theme="Harbor"))
-more = themes.resolve(dict(theme="Harbor", contrast="More"))
-most = themes.resolve(dict(theme="Harbor", contrast="Most"))
+base, more, most = (themes.resolve(dict(theme="Dark", contrast=c)) for c in themes.CONTRASTS)
 check("Contrast makes muted text and borders stronger, step by step", themes.contrast(base["muted"], base["bg"]) < themes.contrast(more["muted"], more["bg"]) < themes.contrast(most["muted"], most["bg"])
       and themes.contrast(base["border"], base["bg"]) < themes.contrast(more["border"], more["bg"]) < themes.contrast(most["border"], most["bg"]))
-check("...and leaves the theme's own colours alone", most["bg"] == base["bg"] and most["accent"] == base["accent"] and most["text"] == base["text"])
-flat = themes.resolve(dict(theme="Harbor", panels="Flat"))
-check("Flat panels fade the borders toward the page", themes.contrast(flat["border"], flat["bg"]) < themes.contrast(base["border"], base["bg"]))
-check("the look, panels, motion and contrast names ride along", base["look"] == "Standard" and base["panels"] == "Bordered" and base["motion"] == "Subtle" and base["contrast"] == "Normal"
-      and themes.resolve(dict(theme="Harbor", look="Soft", motion="Lively"))["look"] == "Soft")
-check("missing colours are filled in", all(k in base for k in ("hover", "scroll", "icon", "accent_hover")))
-check("Midnight keeps every value it had", themes.resolve(dict(theme="Midnight"))["hover"] == "#163149" and themes.resolve(dict(theme="Daylight"))["accent_hover"] == "#0b5f74")
+check("...and leaves the rest alone", most["bg"] == base["bg"] and most["accent"] == base["accent"] and most["text"] == base["text"])
 
-print("== the interactive themes")
-yc = themes.resolve(dict(theme="Your colour", custom_accent="#FF00AA"))
-check("Your colour: the accent you picked, on Harbor's dark base", yc["accent"] == "#ff00aa" and yc["bg"] == themes.FIXED["Harbor"]["bg"] and yc["dark"])
-check("...white text on a deep accent, dark text on a light one", yc["accent_text"] == "#ffffff" and themes.resolve(dict(theme="Your colour", custom_accent="#f0f0f0"))["accent_text"] == "#0f1424")
-light = themes.resolve(dict(theme="Your colour", custom_base="Light", custom_accent="#0e7490"))
-check("...or Daylight's light base", not light["dark"] and light["bg"] == themes.FIXED["Daylight"]["bg"])
-tint = themes.resolve(dict(theme="Your colour", custom_accent="#ff00aa", custom_tint=True))
-check("...tinted: the page leans toward the accent and glows", tint["bg"] != yc["bg"] and tint["glow"])
-sc = themes.STATUS[True]
-h_ok = themes.resolve(dict(theme="Follows health"), dict(worst="OK", status=sc))
-h_warn = themes.resolve(dict(theme="Follows health"), dict(worst="WARN", status=sc))
-h_fail = themes.resolve(dict(theme="Follows health"), dict(worst="FAIL", status=sc))
-h_err = themes.resolve(dict(theme="Follows health"), dict(worst="ERROR", status=sc))
-h_none = themes.resolve(dict(theme="Follows health"), dict(worst=None, status=sc))
-check("Follows health: the accent is the worst status's colour", h_ok["accent"] == sc["OK"] and h_warn["accent"] == sc["WARN"] and h_fail["accent"] == sc["FAIL"] == h_err["accent"])
-check("...green before any run", h_none["accent"] == sc["OK"] and h_none["glow"])
-tod = {h: themes.resolve(dict(theme="Time of day"), dict(hour=h)) for h in (7, 13, 19, 23)}
-check("Time of day: morning, midday, evening, night", not tod[7]["dark"] and tod[7]["accent"] == "#d98b2b" and tod[13]["bg"] == themes.FIXED["Mist"]["bg"]
-      and tod[19]["bg"] == themes.FIXED["Dusk"]["bg"] and tod[23]["bg"] == themes.FIXED["Harbor"]["bg"])
-check("...by the hour", [themes.period(h) for h in (0, 10, 11, 16, 17, 20, 21)] == ["morning", "morning", "midday", "midday", "evening", "evening", "night"])
-org = themes.resolve(dict(theme="Follows organization"), dict(org_colour="#F0883E"))
-check("Follows organization: the organization's colour, Midnight's cyan for Global", org["accent"] == "#f0883e" and themes.resolve(dict(theme="Follows organization"), dict(org_colour=""))["accent"] == themes.GLOBAL_ORG_COLOUR)
-check("System: Daylight or Midnight after Windows", themes.resolve(dict(theme="System"), dict(system_dark=True))["bg"] == themes.FIXED["Midnight"]["bg"]
-      and themes.resolve(dict(theme="System"), dict(system_dark=False))["bg"] == themes.FIXED["Daylight"]["bg"])
-check("each interactive theme says what it follows", themes.uses("System") == ("system_dark",) and themes.uses("Follows health") == ("worst",) and themes.uses("Ember") == ())
+print("== following Windows")
+check("System is Light or Dark after Windows", themes.resolve({}, dict(system_dark=True))["bg"] == themes.FIXED["Dark"]["bg"]
+      and themes.resolve({}, dict(system_dark=False))["bg"] == themes.FIXED["Light"]["bg"] and themes.resolve({})["name"] == "System")
+check("Light and Dark do not ask Windows", not themes.resolve(dict(theme="Light"), dict(system_dark=True))["dark"] and themes.resolve(dict(theme="Dark"), dict(system_dark=False))["dark"])
+raw = bytes.fromhex("99ebff00" "4cc2ff00" "0091f800" "0078d400" "0067c000" "003e9200" "001a6800" "f7630c00")
+check("the accent comes from Windows' own palette: a dark shade for light windows, a light one for dark", winlook.shades(raw) == ("#0067c0", "#4cc2ff"))
+check("...and anything else there is ignored", winlook.shades(None) is None and winlook.shades(b"123") is None and winlook.shades("text") is None)
+check("light windows get the first, dark ones the second", themes.resolve(dict(theme="Light"), dict(accent=("#0067C0", "#4cc2ff")))["accent"] == "#0067c0"
+      and themes.resolve(dict(theme="Dark"), dict(accent=("#0067c0", "#4cc2ff")))["accent"] == "#4cc2ff")
+bad_ones = []
+for light in range(0, 256, 51):                                        # every sort of accent somebody could have picked
+    for g in range(0, 256, 51):
+        for b in range(0, 256, 51):
+            c = "#%02x%02x%02x" % (light, g, b)
+            for name in themes.FIXED:
+                p = themes.resolve(dict(theme=name), dict(accent=(c, c)))
+                if themes.contrast(p["accent"], p["surface"]) < 3 or themes.contrast(p["accent"], p["bg"]) < 3 or themes.contrast(p["accent"], p["accent_text"]) < 4.5:
+                    bad_ones.append((name, c, p["accent"], p["accent_text"]))
+check("whatever accent is picked in Windows, a main button stands out and its word reads", not bad_ones, bad_ones[:5])
+check("a title bar colour is handed to Windows blue first", winlook.colorref("#102030") == 0x302010)
 
-print("== settings written before 1.12")
+print("== what an older Toner saved")
+check("its light themes are Light, its dark ones Dark", all(themes.legacy_name(n) == "Light" for n in ("Daylight", "Linen", "Mist", "Constellation Light", "Clay"))
+      and all(themes.legacy_name(n) == "Dark" for n in ("Midnight", "Aurora", "Constellation", "Ember", "Follows health", "High contrast")))
+check("the clock's theme, and a name nobody knows, are System", all(themes.legacy_name(n) == "System" for n in ("Time of day", "Nope", "", None, 5)))
+check("today's names stay", [themes.legacy_name(n) for n in themes.NAMES] == themes.NAMES)
 from core import db
 db.init()
-path = db.db_path() if hasattr(db, "db_path") else os.environ["NETCHECK_DB"]
-c = sqlite3.connect(os.environ["NETCHECK_DB"])
-c.execute("DELETE FROM settings WHERE key IN ('look', 'theme', 'ui_style')")
-c.execute("INSERT INTO settings(key, value) VALUES('ui_style', ?)", (json.dumps("Ops console"),))
-c.execute("INSERT INTO settings(key, value) VALUES('theme', ?)", (json.dumps("Dark"),))
-c.commit(); c.close()
+def rows():
+    c = sqlite3.connect(os.environ["NETCHECK_DB"])
+    out = {k: json.loads(v) for k, v in c.execute("SELECT key, value FROM settings")}
+    c.close()
+    return out
+def started_with(**settings):
+    """The settings a database holds after Toner starts on it, when an older one left these."""
+    c = sqlite3.connect(os.environ["NETCHECK_DB"])
+    c.execute("DELETE FROM settings")
+    c.executemany("INSERT INTO settings(key, value) VALUES(?, ?)", [(k, json.dumps(v)) for k, v in settings.items()])
+    c.commit(); c.close()
+    db.init()
+    return rows()
+now = started_with(theme="Ember", look="Terminal", panels="Raised", custom_accent="#ff00aa", custom_base="Light", custom_tint=True, panel_opacity=70, ui_style="Ops console",
+                   motion="Lively", contrast="More", font_size=12, status_colors={"OK": "#00ff00"})
+check("the theme becomes Dark and what only the old themes used is gone", now.get("theme") == "Dark" and not set(now) & set(themenames.GONE_SETTINGS), now)
+check("...while motion, contrast, text size and status colours stay as they were", (now.get("motion"), now.get("contrast"), now.get("font_size"), now.get("status_colors")) == ("Lively", "More", 12, {"OK": "#00ff00"}), now)
 db.init()
-check("Ops console becomes the Terminal look, Dark becomes Midnight, and the old key is gone",
-      db.get_setting("look") == "Terminal" and db.get_setting("theme") == "Midnight"
-      and not sqlite3.connect(os.environ["NETCHECK_DB"]).execute("SELECT 1 FROM settings WHERE key = 'ui_style'").fetchone())
-db.init()
-check("running again changes nothing", db.get_setting("look") == "Terminal" and db.get_setting("theme") == "Midnight")
-check("a look chosen since is kept over an old style", (db.set_setting("look", "Soft"), sqlite3.connect(os.environ["NETCHECK_DB"]).execute("INSERT INTO settings(key, value) VALUES('ui_style', '\"Ops console\"')").connection.commit(), db.init(), db.get_setting("look"))[-1] == "Soft")
-check("an exported file from before imports", db.import_settings({"ui_style": "Standard", "theme": "Light"}) == (["look", "theme"], []) and db.get_setting("look") == "Standard" and db.get_setting("theme") == "Daylight")
-check("the new keys are Global-only and have defaults", all(k in db.GLOBAL_ONLY and k in db.DEFAULT_SETTINGS for k in ("look", "motion", "panels", "contrast", "custom_accent", "custom_base", "custom_tint")) and "ui_style" not in db.DEFAULT_SETTINGS)
+check("starting again changes nothing", rows().get("theme") == "Dark")
+check("Your colour keeps its light or dark base", started_with(theme="Your colour", custom_base="Light")["theme"] == "Light" and started_with(theme="Your colour")["theme"] == "Dark")
+now = started_with(theme="High contrast")
+check("High contrast is Dark with Contrast on Most, so it stays easy to read", (now["theme"], now["contrast"]) == ("Dark", "Most"), now)
+check("...unless a contrast was picked", started_with(theme="High contrast", contrast="More")["contrast"] == "More")
+check("a theme that is not even a name is System", started_with(theme=["x"])["theme"] == "System")
+check("nothing saved: nothing written", "theme" not in started_with(motion="Off") and db.get_setting("theme") == "System")
+check("an exported file from before imports: its theme mapped, what is gone left out", db.import_settings({"ui_style": "Standard", "look": "Soft", "panel_opacity": 60, "theme": "Linen"}) == (["theme"], ["ui_style", "look", "panel_opacity"])
+      and db.get_setting("theme") == "Light")
+check("the settings are this computer's own and have defaults", all(k in db.GLOBAL_ONLY and k in db.DEFAULT_SETTINGS for k in themes.DEFAULT_LOOK) and not set(themenames.GONE_SETTINGS) & (set(db.DEFAULT_SETTINGS) | db.GLOBAL_ONLY))
 
 print("== motion")
 from PySide6.QtWidgets import QApplication
@@ -121,9 +122,8 @@ while anim.state() == anim.State.Running and time.time() - t0 < 2:
     app.processEvents(); time.sleep(0.01)
 check("...to its end", got and abs(got[-1] - 1.0) < 1e-6, got[-3:])
 motion.force(None)
-theme.apply(app, dict(themes.DEFAULT_LOOK, theme="Aurora", motion="Lively"))
+theme.apply(app, dict(themes.DEFAULT_LOOK, theme="Dark", motion="Lively"))
 check("the setting is read from the look in use, under the system's say", theme.current()["motion"] == "Lively" and motion.level() == "Off")
-check("the Terminal look is a point smaller and the others are not", theme.tokens(dict(theme="Aurora", look="Terminal"))["point_delta"] == -1 and theme.tokens(dict(theme="Aurora"))["point_delta"] == 0)
 
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)

@@ -44,7 +44,11 @@ for preset in reports.COLOR_PRESETS:
                 low.append((preset, name, s, "chip", round(st.contrast(word, under), 2)))
 check("status words read at 4.5:1 or better on the panels, the page and their own chips", not low, low[:8])
 reports.apply_colors("Default")
-theme._current.clear(); theme._current.update(theme.tokens(dict(theme="Midnight")))
+theme._current.clear(); theme._current.update(theme.tokens(dict(theme="Dark")))
+check("with no colours of your own a status has the theme's", [st.ink(s) for s in ("OK", "WARN", "FAIL", "ERROR")] == [themes.FIXED["Dark"][k] for k in ("ok", "warn", "fail", "error")])
+reports.apply_colors("Default", {"FAIL": "#00ffff"})
+check("...and a colour picked in Settings wins", 170 < QColor(st.ink("FAIL")).hslHue() < 190 and st.ink("OK") == themes.FIXED["Dark"]["ok"], st.ink("FAIL"))
+reports.apply_colors("Default")
 check("ERROR is the one solid chip", st.chip("ERROR")[0].alpha() == 255 and all(st.chip(s)[0].alpha() < 255 for s in ("OK", "WARN", "FAIL")))
 check("a tinted row stays soft even for ERROR", st.chip("ERROR", solid=False)[0].alpha() < 255)
 

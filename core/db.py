@@ -12,7 +12,7 @@ from pathlib import Path
 
 import keyring
 
-from core import display, paths
+from core import display, paths, themenames
 from core import quiet
 
 SERVICE = "netcheck"
@@ -88,8 +88,7 @@ DEFAULT_SETTINGS = {
     # automation (runs only while the app is open)
     "schedule_enabled": False, "schedule_minutes": 60, "schedule_groups": [], "schedule_on_start": False,
     # appearance
-    "theme": "System", "look": "Standard", "motion": "Subtle", "panels": "Bordered", "contrast": "Normal",
-    "custom_accent": "#38bdf8", "custom_base": "Dark", "custom_tint": False, "panel_opacity": 100, "vendor_icons_folder": "",
+    "theme": "System", "motion": "Subtle", "contrast": "Normal", "vendor_icons_folder": "",
     "font_size": 0, "color_preset": "Default", "status_colors": {}, "inventory_details_hidden": False,
     # terminal
     "term_font": "Consolas", "rdp_embedded": True, "term_font_size": 10, "term_scrollback": 5000, "term_scheme": "Dark", "term_syntax": True, "scan_enabled": True, "hardening_off": [],
@@ -1258,7 +1257,7 @@ def ensure_folder_path(path):
 # Settings: Global's apply everywhere; an organization's file holds only the ones it changes (Settings > ... while it is picked).
 # These are about this computer or the whole program, so they are always read from and written to the Global file:
 GLOBAL_ONLY = {"credential_manager_carried", "rules_key", "rules_signed", "window_geometry", "splitters", "sidebar_collapsed", "inventory_details_hidden", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "onboarding_done", "org_current",
-               "theme", "look", "motion", "panels", "contrast", "custom_accent", "custom_base", "custom_tint", "panel_opacity", "vendor_icons_folder", "font_size", "color_preset", "status_colors",
+               "theme", "motion", "contrast", "vendor_icons_folder", "font_size", "color_preset", "status_colors",
                "term_font", "rdp_embedded", "term_font_size", "term_scrollback", "term_scheme", "term_syntax", "scan_enabled", "hardening_off", "scan_schedule", "scan_groups", "scan_last", "cve_update", "cve_checked", "cve_sequence", "cve_error", "paging_cmd",
                "hostkey_mode", "ssh_legacy_algorithms", "run_in_background", "iplookup_url", "metrics_port", "proxy", "ssh_tunnel",
                "update_check", "update_auto_install", "update_last_check", "update_skip", "update_pending",
@@ -1491,37 +1490,33 @@ def export_settings():
     out.update({k: get_setting(k) for k in DEFAULT_SETTINGS if k not in NOT_PORTABLE})
     return out
 
-# Settings written before 1.12: Style became Look (Ops console is now the Terminal look) and the Dark and Light themes got names.
-LEGACY_THEMES = {"Dark": "Midnight", "Light": "Daylight"}
-
-
+# The look an older Toner had: its themes are Light or Dark now, and what only they used (Look, Panels, an accent, opacity) is gone.
 def _legacy_setting(key, value):
     """(key, value) as Toner stores it now, for a setting from an older Toner; None when it is not a setting any more."""
-    if key == "ui_style":
-        return ("look", "Terminal" if value == "Ops console" else "Standard") if isinstance(value, str) else None
+    if key in themenames.GONE_SETTINGS:
+        return None
     if key == "theme" and isinstance(value, str):
-        return key, LEGACY_THEMES.get(value, value)
+        return key, themenames.current(value)
     return key, value
 
 
 def _migrate_settings(c):
     """Bring the settings rows of this file up to date (idempotent; runs at every start)."""
-    rows = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM settings WHERE key IN ('ui_style', 'theme')")}
-    if "ui_style" in rows:
+    old = {}
+    for r in c.execute("SELECT key, value FROM settings WHERE key IN ('theme', 'contrast', 'custom_base')"):
         try:
-            look = "Terminal" if json.loads(rows["ui_style"]) == "Ops console" else "Standard"
+            old[r["key"]] = json.loads(r["value"])
         except Exception:
-            look = "Standard"
-        if not c.execute("SELECT 1 FROM settings WHERE key = 'look'").fetchone():
-            c.execute("INSERT INTO settings(key, value) VALUES('look', ?)", (json.dumps(look),))
-        c.execute("DELETE FROM settings WHERE key = 'ui_style'")
-    if "theme" in rows:
-        try:
-            name = json.loads(rows["theme"])
-        except Exception:
-            name = None
-        if name in LEGACY_THEMES:
-            c.execute("UPDATE settings SET value = ? WHERE key = 'theme'", (json.dumps(LEGACY_THEMES[name]),))
+            old[r["key"]] = None
+    put = lambda key, value: c.execute("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                                       (key, json.dumps(value)))
+    name = old.get("theme")
+    if "theme" in old and name not in themenames.NAMES:
+        light = name == "Your colour" and old.get("custom_base") == "Light"        # the one old theme that could be either
+        put("theme", themenames.LIGHT if light else themenames.current(name))
+        if name == "High contrast" and old.get("contrast") in (None, "Normal"):    # it keeps being easy to read
+            put("contrast", "Most")
+    c.execute(f"DELETE FROM settings WHERE key IN ({', '.join('?' * len(themenames.GONE_SETTINGS))})", themenames.GONE_SETTINGS)
 
 
 def import_settings(data):

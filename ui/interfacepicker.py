@@ -39,6 +39,7 @@ class InterfacePicker(QDialog):
         self.search = SearchBox("Search interfaces", "Type part of an interface name.", page=self)
         cols = self.COLS + (self.WAN_COLS if self.has_wan else [])
         self.table = QTableWidget(len(self.rows), len(cols))
+        self.table.setProperty("cellWidgets", self.has_wan)
         self.table.setHorizontalHeaderLabels(cols)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

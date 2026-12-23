@@ -68,12 +68,12 @@ class Card(Panel):
         lay.addWidget(self.sub)
 
     def _base_size(self):
-        return QApplication.font().pointSizeF() * (2.2 if theme.is_terminal() else 2.8)
+        return QApplication.font().pointSizeF() * 2            # 28 px at the default text size: Windows 11's title size
 
     def set(self, value, sub="", active=True):
         changed = self.value.text() != str(value) and self.value.text() != "0" or (self.value.text() == "0" and str(value) != "0")
         self.value.setText(str(value))
-        f = self.value.font()                              # big numbers in the standard look, a step smaller in the console look
+        f = self.value.font()
         f.setPointSizeF(self._base_size())
         self.value.setFont(f)
         if changed and self.isVisible():
@@ -118,7 +118,7 @@ class Card(Panel):
 
 
 def data_font(base):
-    """The figures' font: monospace, so the numbers line up (the font the Terminal look gives tables)."""
+    """The figures' font: monospace, so the numbers line up."""
     f = QFont(base)
     f.setFamilies(["Cascadia Mono", "Consolas", "Courier New"])
     return f
@@ -176,8 +176,7 @@ class BarList(QWidget):
             p.setPen(text)
             fm = p.fontMetrics()
             p.drawText(QRectF(0, y, name_w - 8, 22), Qt.AlignmentFlag.AlignVCenter, fm.elidedText(label, Qt.TextElideMode.ElideRight, int(name_w - 8)))
-            terminal = theme.is_terminal()
-            bar = QRectF(name_w, y + (9 if terminal else 6), self.width() - name_w - 62, 5 if terminal else 10)
+            bar = QRectF(name_w, y + 6, self.width() - name_w - 62, 10)
             rad = min(st.radius(), 5)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(track)
@@ -312,6 +311,7 @@ class DashboardTab(QWidget):
         self.attention.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.attention.verticalHeader().setVisible(False)
         self.attention.setShowGrid(False)
+        self.attention.setProperty("cellWidgets", True)             # its Actions are buttons: the rows leave them the room
         hh = self.attention.horizontalHeader()                      # the explanation takes what the others leave
         hh.setStretchLastSection(False)
         for col, mode in ((0, hh.ResizeMode.ResizeToContents), (1, hh.ResizeMode.ResizeToContents), (2, hh.ResizeMode.Stretch),

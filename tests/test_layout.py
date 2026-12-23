@@ -85,5 +85,10 @@ for size in ((900, 560), (1240, 760)):
         else:
             p = problems(page); check(name, not p, p[:3])
 
+print("== a long folder name")
+from ui import about
+long = about._value(os.sep + "averylongfoldername" * 12)
+check("About shows a long path in a line that does not widen the page, and it can be copied whole", long.minimumSizeHint().width() < 200 and long.isReadOnly() and long.text().endswith("foldername"), long.minimumSizeHint().width())
+
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)

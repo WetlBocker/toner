@@ -7,7 +7,7 @@ from importlib import metadata
 
 from PySide6.QtCore import QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 from core import audit, cvedb, db, display, geodb, platforms, updates
 from core.version import APP_NAME, LICENSE, TAGLINE, URL, VERSION
@@ -44,6 +44,21 @@ def _selectable(text=""):
     lab.setWordWrap(True)
     lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return lab
+
+
+def _value(text):
+    """One line of 'This copy'. A folder has no spaces to wrap at, so a long one would push the page wider than the window: it goes in
+    a plain read-only line, which can be scrolled and copied whole."""
+    if os.sep not in text or "://" in text:
+        return _selectable(text)
+    line = QLineEdit(text)
+    line.setReadOnly(True)
+    line.setProperty("asText", True)
+    line.setFocusPolicy(Qt.FocusPolicy.ClickFocus)          # (Tab goes to the buttons; "Copy details" copies every line)
+    line.setToolTip(text)
+    line.setTextMargins(-2, 0, 0, 0)                        # level with the labels around it
+    line.setCursorPosition(0)
+    return line
 
 
 def _card():
@@ -296,7 +311,7 @@ class AboutTab(QWidget):
             while form.rowCount():
                 form.removeRow(0)
         for k, v in self.details():
-            self.form.addRow(k, _selectable(str(v)))
+            self.form.addRow(k, _value(str(v)))
         for n, v, why in self.libraries():
             self.parts.addRow(n, _selectable(f"{v}   -   {why}" if v else why))
         for box, key in ((self.auto_check_box, "update_check"), (self.auto_install_box, "update_auto_install")):

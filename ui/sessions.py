@@ -153,11 +153,11 @@ class SessionDialog(QDialog):
         self.connect_btn = self.buttons.addButton("Connect", QDialogButtonBox.ButtonRole.AcceptRole)
         self.save_btn = self.buttons.addButton("Save", QDialogButtonBox.ButtonRole.ActionRole)
         self.buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
-        self.connect_btn.setDefault(True)
         lay = QVBoxLayout(self)
         lay.addLayout(self.form)
         lay.addWidget(self.note)
         lay.addWidget(self.buttons)
+        self.connect_btn.setDefault(True)               # (once it is in the dialog: before that, New folder... got Enter)
 
         self.kind.setCurrentIndex(max(0, self.kind.findData(self.session.get("kind") or kind)))
         self._load()

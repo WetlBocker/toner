@@ -77,10 +77,10 @@ check("new-device dialog follows 'verify SSL by default'", DeviceDialog().verify
 print("== appearance")
 from PySide6.QtGui import QPalette
 import core.reports as RP
-Ap = P["Appearance"]; Ap.grid.set_current("Midnight"); Ap.font.setValue(13); S.save()
+Ap = P["Appearance"]; Ap.grid.set_current("Dark"); Ap.font.setValue(13); S.save()
 check("dark theme applied live", app.palette().color(QPalette.ColorRole.Window).lightness() < 80 and app.font().pointSize() == 13)
-Ap.grid.set_current("Daylight"); S.save(); check("light theme applied", app.palette().color(QPalette.ColorRole.Window).lightness() > 200)
-Ap.grid.set_current("System"); Ap.font.setValue(0); S.save(); check("system theme restored", app.font().pointSize() != 13 and app.font().pointSize() == 10)
+Ap.grid.set_current("Light"); S.save(); check("light theme applied", app.palette().color(QPalette.ColorRole.Window).lightness() > 200)
+Ap.grid.set_current("System"); Ap.font.setValue(0); S.save(); check("system theme restored", app.font().pointSizeF() == 10.5)
 Ap.preset.setCurrentText("Color-blind safe"); S.save()
 check("colour preset applied to tables and reports", RP.COLORS["OK"] == "#b3d9ff" and db.get_setting("status_colors") == {} and w.results.table.topLevelItemCount() == 0)
 Ap.colors["FAIL"] = "#112233"; Ap.paint(); S.save()

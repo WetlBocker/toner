@@ -32,7 +32,7 @@ for i, (n, v) in enumerate((("PaloVM", "paloalto"), ("core-sw1", "cisco"), ("edg
     db.save_device(dict(name=n, vendor=v, host=f"10.0.0.{i + 1}", port=0, platform="cisco_ios" if v == "cisco" else "", username="u", site="",
                         verify_ssl=0, ha_expected=0, enabled=1, location="Chicago", details="", folder_id=None))
 db.save_run([Result("PaloVM", "cpu", "OK", "36%", numeric=36.0), Result("PaloVM", "disk", "OK", "43%", numeric=43.0), Result("core-sw1", "cpu", "WARN", "88%", numeric=88.0)])
-for k, v in dict(theme="Aurora", look="Soft", panels="Raised").items():
+for k, v in dict(theme="Dark").items():
     db.set_setting(k, v)
 import app as A
 A.apply_look(app)
@@ -122,24 +122,8 @@ check("Visio: inches, measured up from the bottom of the page", cells1["Width"] 
 ct = z.read("[Content_Types].xml").decode()
 check("Visio: the parts are declared as Visio's own content types", "application/vnd.ms-visio.drawing.main+xml" in ct and "application/vnd.ms-visio.page+xml" in ct)
 
-print("== Panel opacity")
-check("the setting defaults to solid and is this computer's own", db.get_setting("panel_opacity") == 100 and "panel_opacity" in db.GLOBAL_ONLY and themes.DEFAULT_LOOK["panel_opacity"] == 100)
-t = theme.tokens(dict(theme="Aurora", panel_opacity=70))
-check("at 70 the panels, lists and boxes are painted see-through", t["surface_a"].startswith("rgba(") and t["surface_a"].endswith(",0.7)") and t["input_a"].endswith(",0.7)") and t["panel_opacity"] == 70, t["surface_a"])
-t100 = theme.tokens(dict(theme="Aurora", panel_opacity=100))
-check("at 100 they are the plain colours", t100["surface_a"] == t100["surface"] and t100["input_a"] == t100["input"])
-check("a value off the scale is held in it", theme.tokens(dict(theme="Aurora", panel_opacity=5))["panel_opacity"] == 50 and theme.tokens(dict(theme="Aurora", panel_opacity="x"))["panel_opacity"] == 100)
-css = theme.stylesheet(t)
-check("the stylesheet paints cards, lists and inputs with the see-through colour", css.count("rgba(") >= 3 and 'QFrame[card="true"] { background: rgba(' in css)
-
 print("== the window")
 w = A.Main(); w.resize(1400, 820); w.show(); app.processEvents()
-ap = next(p for p in w.settings.pages if p.title == "Appearance")
-check("Appearance has a Panel opacity slider and box, 50 to 100 %, previewed like the other knobs", ap.opacity.minimum() == 50 and ap.opacity.maximum() == 100 and ap.opacity_slider.maximum() == 100
-      and ap.look_dict()["panel_opacity"] == 100)
-ap.opacity_slider.setValue(80)
-check("the slider and the box move together", ap.opacity.value() == 80)
-ap.opacity.setValue(100)
 cp = next(p for p in w.settings.pages if p.title == "Connections")
 check("Connections has the ipstack key box, hidden as it is typed, with no key saved yet", cp.ipstack.echoMode() == QLineEdit.EchoMode.Password and cp.ipstack.placeholderText() == "")
 cp.ipstack.setText("k3y"); cp.save()

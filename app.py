@@ -74,20 +74,17 @@ _look = None                 # the look last applied; applying the same one agai
 
 
 def apply_look(app):
-    """Theme, look, text size and status colours from Settings > Appearance. Returns False when they are what is shown already.
-    An interactive theme (Follows health, Time of day, Follows organization, System) is applied again only when what it follows changed."""
+    """Theme, text size and status colours from Settings > Appearance, and Windows' light or dark and accent. Returns False when they
+    are what is shown already."""
     global _look
-    from ui import themes
     look = theme.saved_look()
-    ctx = theme.context(app)
+    ctx = theme.context(app, look)
     key = (json.dumps(look, sort_keys=True), int(db.get_setting("font_size")), db.get_setting("color_preset"),
-           json.dumps(db.get_setting("status_colors"), sort_keys=True), tuple(ctx.get(k) for k in themes.uses(look["theme"])))
+           json.dumps(db.get_setting("status_colors"), sort_keys=True), ctx["accent"], look["theme"] == "System" and ctx["system_dark"])
     if key == _look:
         return False
     reports.apply_colors(db.get_setting("color_preset"), db.get_setting("status_colors"))
     theme.apply(app, look, int(db.get_setting("font_size")), ctx=ctx)
-    if look["theme"] == "Follows health":                # its accent is a status ink, which depends on the surface just applied
-        theme.apply(app, look, int(db.get_setting("font_size")), ctx=theme.context(app))
     app.setWindowIcon(app_icon(theme.current().get("accent", "#2563eb")))
     _look = key
     return True
@@ -97,16 +94,9 @@ def plain_look(app):
     """The look before anyone signs in: the theme defaults, but for the theme's name, kept in plain beside netcheck.keys (nothing is
     read from the database, which stays encrypted until then)."""
     global _look
-    from datetime import datetime
-    from ui import themes
     _look = None                                         # what is shown is not the saved look any more: the next sign-in applies it again
-    try:
-        dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
-    except Exception:
-        dark = False
-    hour = datetime.now().hour
-    theme.apply(app, theme.plain_look(), ctx=dict(system_dark=dark, hour=hour, period=themes.period(hour), worst=None,
-                                                          org_colour="", status=None))
+    look = theme.plain_look()
+    theme.apply(app, look, ctx=theme.context(app, look))
     app.setWindowIcon(app_icon())
 
 
@@ -117,7 +107,7 @@ class Main(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Toner")
-        self.resize(1240, 760)
+        self.resize(1280, 800)
         self.setMinimumSize(900, 560)
         self._quitting = False
         self._discarding = False                         # the lock's "Discard changes and close"
@@ -275,8 +265,7 @@ class Main(QMainWindow):
         tabs.currentChanged.connect(lambda _i: self.update_headers(if_changed=True))
         self.results.run_finished.connect(self.update_headers)
         self.inventory.changed.connect(self.update_headers)
-        self.results.run_finished.connect(self.relook)                   # Follows health
-        self.relook_timer = QTimer(self)                                 # Time of day
+        self.relook_timer = QTimer(self)                                 # another accent colour picked in Windows
         self.relook_timer.setInterval(60000)
         self.relook_timer.timeout.connect(self.relook)
         self.relook_timer.start()
@@ -852,9 +841,9 @@ class Main(QMainWindow):
             entries.append((f"Tool: {self.tools.tabs.tabText(i)}", "",
                             lambda i=i: (self.go("Tools"), self.tools.tabs.setCurrentIndex(i))))
         from ui import themes
-        for other in themes.LOOKS:                        # the other looks (Soft, Sharp, Terminal...), as Settings > Appearance > Look
-            if other != db.get_setting("look") and can("settings:Appearance"):
-                entries.append((f"Look: {other}", "Settings > Appearance", lambda o=other: self.set_look(o)))
+        for other in themes.NAMES:                        # the other themes, as Settings > Appearance > Theme
+            if other != db.get_setting("theme") and can("settings:Appearance"):
+                entries.append((f"Theme: {other}", "Settings > Appearance", lambda o=other: self.set_theme(o)))
         if can("tool:playbook-editor"):
             entries.append(("New playbook", "Tools > Playbook Editor", lambda: (self.go("Tools"), self.tools.playbooks.new_playbook())))
         try:
@@ -1002,29 +991,26 @@ class Main(QMainWindow):
         except Exception:
             log.exception("housekeeping failed")
 
-    def set_look(self, look):
-        """Switch the Look (Standard, Soft, Sharp, Terminal) from Ctrl+K; the same setting as Settings > Appearance. Every Settings
-        page is read again, so unsaved edits are asked about first, as on leaving Settings."""
-        if not self.settings.confirm_leave("changing the look"):
+    def set_theme(self, name):
+        """Switch the theme (System, Light, Dark) from Ctrl+K; the same setting as Settings > Appearance. Every Settings page is read
+        again, so unsaved edits are asked about first, as on leaving Settings."""
+        if not self.settings.confirm_leave("changing the theme"):
             return
-        db.set_setting("look", look)
+        db.set_setting("theme", name)
+        theme.write_plain(name)
         self.settings.reload()
         self.settings_applied()
 
-    set_style = set_look                               # the old name
-
     def preview_look(self, look):
-        """Settings > Appearance: show a look at once, before it is saved. `look` is the dict the page holds (theme, look, panels...);
+        """Settings > Appearance: show a look at once, before it is saved. `look` is the dict the page holds (theme, motion, contrast);
         a theme name alone still works."""
         app = QApplication.instance()
         global _look
         if not isinstance(look, dict):
             look = dict(theme.saved_look(), theme=look)
-        theme.apply(app, look, int(db.get_setting("font_size")), ctx=theme.context(app))
-        if look.get("theme") == "Follows health":
-            theme.apply(app, look, int(db.get_setting("font_size")), ctx=theme.context(app))
-        _look = None                                   # what is shown is not the saved look any more
         self._previewing = True                        # until Save or Cancel: relook leaves it on screen
+        theme.apply(app, look, int(db.get_setting("font_size")), ctx=theme.context(app, look))
+        _look = None                                   # what is shown is not the saved look any more
         self._restyle()
 
     def reset_look(self):
@@ -1036,11 +1022,11 @@ class Main(QMainWindow):
             self._restyle()
 
     def _scheme_changed(self, *_):
-        self.relook()
+        QTimer.singleShot(0, self, self.relook)        # (after, not inside, a look being applied: asking for light or dark says "changed" too)
 
     def relook(self):
-        """An interactive theme's input may have changed (a run finished, the hour or the organization changed, Windows switched
-        light/dark): apply the look again if so. Costs nothing otherwise. An unsaved preview stays as it is."""
+        """Windows may have switched light or dark, or its accent colour: apply the look again if so. Costs nothing otherwise. An unsaved
+        preview stays as it is."""
         if getattr(self, "_previewing", False):
             return
         try:
@@ -1059,7 +1045,7 @@ class Main(QMainWindow):
         self.dashboard.restyle()
         self.history.restyle()
         self.scanning.restyle()
-        for page in self.settings.pages:                   # the theme cards' name strips follow the window's colours
+        for page in self.settings.pages:                   # the theme cards' outlines follow the window's colours
             if hasattr(page, "restyle"):
                 page.restyle()
 

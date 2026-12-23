@@ -20,6 +20,7 @@ def check(name, cond, extra=""):
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
+from ui.widgets import widget_at
 app = QApplication([])
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
 import app as A
@@ -42,54 +43,53 @@ def settle():
     app.processEvents()
 
 print("== the cards")
-check("one card per theme, grouped, System first", list(page.grid.cards) == themes.NAMES and page.grid.cards["System"].isChecked())
+check("three cards: System, Light and Dark, System first and chosen", list(page.grid.cards) == ["System", "Light", "Dark"] and page.grid.cards["System"].isChecked())
 check("every card says what it is and explains itself on hover", all(c.toolTip() == themes.note(n) and c.accessibleName().startswith(n) for n, c in page.grid.cards.items()))
 check("a card is not a setting of its own (the page reports the theme itself)", all(c.property("notSetting") for c in page.grid.cards.values()) and page.describe_extra() == [("Theme", "System")])
-card = page.grid.cards["Lagoon"]
+labels = [x.text() for x in (widget_at(page.form, i, page.form.ItemRole.LabelRole) for i in range(page.form.rowCount())) if x and x.text()]
+check("the page is Theme, Motion, Contrast, Text size, icons and status colours, and nothing of the old looks", labels == ["Theme", "Motion", "Contrast", "Text size", "Vendor icons folder", "Status colours"], labels)
+card = page.grid.cards["Dark"]
 QTest.mouseClick(card, Qt.MouseButton.LeftButton); settle()
-check("clicking a card previews that theme, once", card.isChecked() and page.grid.current() == "Lagoon" and len(shown) == 1 and shown[-1]["theme"] == "Lagoon"
-      and theme.current()["name"] == "Lagoon" and theme.current()["bg"] == themes.FIXED["Lagoon"]["bg"], (len(shown), theme.current().get("name")))
+check("clicking a card previews that theme, once", card.isChecked() and page.grid.current() == "Dark" and len(shown) == 1 and shown[-1]["theme"] == "Dark"
+      and theme.current()["name"] == "Dark" and theme.current()["bg"] == themes.FIXED["Dark"]["bg"], (len(shown), theme.current().get("name")))
 w.settings.check_dirty()
-check("the page is marked unsaved, naming the theme", w.settings.unsaved_count() == 1 and ("Theme", "System", "Lagoon") in [r for t, rows in w.settings.pending_changes() if t == "Appearance" for r in rows],
+check("the page is marked unsaved, naming the theme", w.settings.unsaved_count() == 1 and ("Theme", "System", "Dark") in [r for t, rows in w.settings.pending_changes() if t == "Appearance" for r in rows],
       w.settings.pending_changes())
 img = card.grab().toImage()
-check("the chosen card wears the accent ring", any(img.pixelColor(x, y).name() == theme.current()["accent"] for y in range(0, 5) for x in range(20, 140)))
+check("the chosen card wears the accent edge", any(img.pixelColor(x, y).name() == theme.current()["accent"] for y in range(0, 3) for x in range(20, 140)))
+img = page.grid.cards["System"].grab().toImage()
+check("System's picture is half light, half dark", img.pixelColor(75, 12).name() == themes.FIXED["Light"]["bg"] and img.pixelColor(100, 12).name() == themes.FIXED["Dark"]["bg"],
+      (img.pixelColor(75, 12).name(), img.pixelColor(100, 12).name()))
+w.relook()                                                     # the minute timer or a light/dark switch
+check("an unsaved preview is kept when the window looks at Windows again", theme.current()["name"] == "Dark", theme.current()["name"])
+card.setFocus(Qt.FocusReason.TabFocusReason); QTest.keyClick(card, Qt.Key.Key_Left); settle()
+check("the arrow keys move the choice, and it previews", page.grid.current() == "Light" and shown[-1]["theme"] == "Light" and not theme.current()["dark"], page.grid.current())
 
 print("== the knobs")
 n = len(shown)
-page.look.setCurrentText("Sharp"); page.panels.setCurrentText("Raised"); page.contrast.setCurrentText("Most"); page.motion.setCurrentText("Off"); settle()
-check("a quick run through the boxes restyles the window once, with all of them", len(shown) == n + 1 and shown[-1]["look"] == "Sharp" and shown[-1]["panels"] == "Raised"
-      and shown[-1]["contrast"] == "Most" and shown[-1]["motion"] == "Off", (len(shown) - n, shown[-1]))
-check("...and the window has them", theme.current()["look"] == "Sharp" and theme.current()["raised"] and theme.current()["contrast"] == "Most" and theme.current()["motion"] == "Off")
+page.contrast.setCurrentText("Most"); page.motion.setCurrentText("Off"); settle()
+check("a quick run through the boxes restyles the window once, with all of them", len(shown) == n + 1 and shown[-1]["contrast"] == "Most" and shown[-1]["motion"] == "Off", (len(shown) - n, shown[-1]))
+check("...and the window has them", theme.current()["contrast"] == "Most" and theme.current()["motion"] == "Off")
 w.settings.check_dirty()
 names = [r[0] for t, rows in w.settings.pending_changes() if t == "Appearance" for r in rows]
-check("each is listed for Save by its label", all(x in names for x in ("Theme", "Look", "Panels", "Contrast", "Motion")), names)
-
-print("== Your colour")
-check("its row is hidden while another theme is chosen", not page.custom_row.isVisibleTo(page))
-page.grid.set_current("Your colour", emit=True); settle()
-check("...and shown when it is", page.custom_row.isVisibleTo(page) and page.accent_btn.isVisibleTo(page) and page.base.isVisibleTo(page) and page.tint.isVisibleTo(page))
-page.custom_accent = "#ff00aa"; page.paint_accent(); page._preview(); settle()
-check("the accent you pick is previewed, and listed for Save", theme.current()["accent"] == "#ff00aa" and any(r[0] == "Accent" and r[2] == "#ff00aa"
-      for t, rows in (w.settings.check_dirty(), w.settings.pending_changes())[1] if t == "Appearance" for r in rows), w.settings.pending_changes())
-w.relook()                                                     # the minute timer (Time of day) or a light/dark switch
-check("...and kept while it is unsaved, when the window re-applies the look", theme.current()["accent"] == "#ff00aa", theme.current()["accent"])
-page.base.setCurrentText("Light"); settle()
-check("a light base", not theme.current()["dark"])
-page.tint.setChecked(True); settle()
-check("a tinted base glows", theme.current()["glow"] and theme.current()["bg"] != themes.FIXED["Daylight"]["bg"])
+check("each is listed for Save by its label", all(x in names for x in ("Theme", "Contrast", "Motion")), names)
 
 print("== Cancel and Save")
 w.settings.cancel(); settle()
-check("Cancel puts everything back", theme.current()["name"] == "System" and theme.current()["look"] == "Standard" and page.grid.current() == "System" and page.look.currentText() == "Standard"
-      and not page.custom_row.isVisibleTo(page) and w.settings.unsaved_count() == 0, (theme.current().get("name"), theme.current().get("look")))
-page.grid.set_current("Mist", emit=True); page.look.setCurrentText("Soft"); page.motion.setCurrentText("Lively"); settle()
+check("Cancel puts everything back", theme.current()["name"] == "System" and theme.current()["contrast"] == "Normal" and page.grid.current() == "System" and page.contrast.currentText() == "Normal"
+      and w.settings.unsaved_count() == 0, (theme.current().get("name"), theme.current().get("contrast")))
+page.grid.set_current("Dark", emit=True); page.contrast.setCurrentText("More"); page.motion.setCurrentText("Lively"); settle()
 w.settings.save(); settle()
-check("Save keeps the theme and the knobs", db.get_setting("theme") == "Mist" and db.get_setting("look") == "Soft" and db.get_setting("motion") == "Lively"
-      and theme.current()["name"] == "Mist" and theme.current()["motion"] == "Lively")
+check("Save keeps the theme and the knobs", db.get_setting("theme") == "Dark" and db.get_setting("contrast") == "More" and db.get_setting("motion") == "Lively"
+      and theme.current()["name"] == "Dark" and theme.current()["motion"] == "Lively")
 w.settings.reload(); settle()
-check("...and the page shows them after a reload", page.grid.current() == "Mist" and page.look.currentText() == "Soft" and page.motion.currentText() == "Lively")
-check("the grid is not squeezed to a drop-down's width", page.grid.width() > 450, page.grid.width())
+check("...and the page shows them after a reload", page.grid.current() == "Dark" and page.contrast.currentText() == "More" and page.motion.currentText() == "Lively")
+check("the three cards sit side by side", len({c.y() for c in page.grid.cards.values()}) == 1, page.grid.width())
+page.grid.setParent(None); page.grid.resize(200, 500); page.grid.show(); app.processEvents()
+page.grid.cards["System"].setFocus(); page.grid.cards["System"].click()
+for want in ("Light", "Dark", "Dark"):
+    QTest.keyClick(page.grid.cards[page.grid.current()], Qt.Key.Key_Right)
+    check(f"in a narrow window, where the cards wrap, the right arrow still goes on ({want})", page.grid.current() == want, page.grid.current())
 
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)
