@@ -12,11 +12,11 @@ Sizes and gaps come from theme.SPACE and colours from the theme, so nothing here
 signals and by the widgets handed to them: no part knows about devices, checks or settings."""
 from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QBoxLayout, QCheckBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from ui import icons, motion, status as st, theme
 from ui.theme import SPACE
-from ui.widgets import FlowLayout, SectionHeader
+from ui.widgets import EmptyHint, FlowLayout, SectionHeader
 
 WIDE = 16777215                                               # Qt's "no maximum"
 
@@ -28,6 +28,50 @@ def announce(widget, text, urgent=False):
         if urgent:
             event.setPoliteness(QAccessible.AnnouncementPoliteness.Assertive)
         QAccessible.updateAccessibility(event)
+
+
+def heading(text):
+    """The name of a part of a page."""
+    lab = QLabel(text)
+    lab.setProperty("heading", True)
+    return lab
+
+
+class StatusText(QLabel):
+    """Words that come and go (what is being done, what went wrong). It takes no room while it has none."""
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setProperty("muted", True)
+        self.setWordWrap(True)
+
+    def setText(self, text):
+        super().setText(text)
+        self._sync()
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ParentChange:
+            self._sync()
+        return super().event(e)
+
+    def _sync(self):
+        if self.parentWidget() is not None:                # (without one, showing it would open a window)
+            self.setVisible(bool(self.text()))
+
+
+def when_empty(table, title, detail=""):
+    """Say over an empty table what will be in it, or how to fill it. Returns the EmptyHint."""
+    hint = EmptyHint(table, title, detail)
+
+    def sync(*_):
+        try:
+            hint.setVisible(table.rowCount() == 0)
+        except RuntimeError:                               # the window is closing and one of them is already gone
+            pass
+    for sig in (table.model().rowsInserted, table.model().rowsRemoved, table.model().modelReset):
+        sig.connect(sync)
+    sync()
+    return hint
 
 
 def main_button(button):
@@ -43,6 +87,11 @@ class _BarLayout(FlowLayout):
     def __init__(self):
         super().__init__(SPACE["control"], SPACE["control"])
         self.right = []
+
+    def one_line(self):
+        """The width everything needs to stand on one line."""
+        shown = [it.sizeHint().width() for it in self._items if not it.isEmpty()]
+        return sum(shown) + self._h * max(0, len(shown) - 1)
 
     def takeAt(self, i):
         item = super().takeAt(i)
@@ -112,12 +161,15 @@ class CommandBar(QWidget):
 
 # ---------- forms
 class _GridLayout(QLayout):
-    """Equal columns, as many as fit at `column` px (up to `most`); each item spans some of them and starts at the top of its row."""
+    """Equal columns, as many as fit at `column` px (up to `most`) and never wider than `widest` (0: no limit); each item spans some of
+    them and starts at the top of its row."""
 
-    def __init__(self, column, most):
+    def __init__(self, column, most, widest=0):
         super().__init__()
-        self._items, self.spans, self.column, self.most = [], [], column, most
+        self._items, self.spans, self.column, self.most, self.widest = [], [], column, most, widest
         self.setContentsMargins(0, 0, 0, 0)
+
+    INLINE = -1                                              # a span: whatever is left of the row, if that is enough
 
     def addItem(self, item):
         self._items.append(item)
@@ -150,23 +202,38 @@ class _GridLayout(QLayout):
 
     def minimumSize(self):
         shown = [it.minimumSize() for it in self._items if not it.isEmpty()]
-        return QSize(max((s.width() for s in shown), default=0), max((s.height() for s in shown), default=0))
+        m = self.contentsMargins()
+        return QSize(max((s.width() for s in shown), default=0) + m.left() + m.right(), max((s.height() for s in shown), default=0) + m.top() + m.bottom())
 
     def sizeHint(self):
-        width = self.column * self.most + SPACE["gap"] * (self.most - 1)
+        m = self.contentsMargins()
+        width = self.column * self.most + SPACE["gap"] * (self.most - 1) + m.left() + m.right()
         return QSize(width, self.heightForWidth(width))
 
     def columns(self, width):
+        """How many columns fit in `width` px (without the margins)."""
         return max(1, min(self.most, (width + SPACE["gap"]) // (self.column + SPACE["gap"])))
 
     def _arrange(self, rect, test):
+        m = self.contentsMargins()
+        inner = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        return self._rows(inner, test) + m.top() + m.bottom()
+
+    def _rows(self, rect, test):
         cols, gap = self.columns(rect.width()), SPACE["gap"]
         col_w = (rect.width() - gap * (cols - 1)) / cols
+        if self.widest:
+            col_w = min(col_w, max(self.widest, self.column))
         rows, row, used = [], [], 0
         for it, span in zip(self._items, self.spans):
             if it.isEmpty():
                 continue
             span = cols if span == 0 else min(span, cols)
+            if span == self.INLINE:                          # the form's buttons: beside the last fields when they fit there, else under them
+                room = (cols - used) * (col_w + gap) - gap
+                bar = it.widget()
+                need = bar.lay.one_line() if isinstance(bar, CommandBar) else it.sizeHint().width()
+                span = cols - used if used and need <= room else cols
             if used + span > cols:
                 rows.append(row)
                 row, used = [], 0
@@ -176,15 +243,21 @@ class _GridLayout(QLayout):
             rows.append(row)
         y = rect.y()
         for row in rows:
-            placed = []
+            sized = []
             for it, at, span in row:
                 left, right = round(at * (col_w + gap)), round((at + span) * (col_w + gap) - gap)
                 w = right - left
-                placed.append((it, left, w, it.heightForWidth(w) if it.hasHeightForWidth() else it.sizeHint().height()))
+                sized.append((it, left, w, it.heightForWidth(w) if it.hasHeightForWidth() else it.sizeHint().height()))
+            fields = [it.widget() for it, *_x in sized if isinstance(it.widget(), Field)]
+            # a tick box or a button is level with the boxes beside it, not with their labels; without a box, with each other
+            label = fields[0].label.sizeHint().height() + SPACE["half"] if fields else 0
+            line = max(f.control.sizeHint().height() for f in fields) if fields else max(h for *_x, h in sized)
+            placed = [(it, left, w, 0 if isinstance(it.widget(), Field) or len(sized) == 1 else label + max(0, (line - h) // 2), h)
+                      for it, left, w, h in sized]
             if not test:
-                for it, left, w, h in placed:
-                    it.setGeometry(QRect(rect.x() + left, y, w, h))
-            y += max(h for *_x, h in placed) + SPACE["row"]
+                for it, left, w, drop, h in placed:
+                    it.setGeometry(QRect(rect.x() + left, y + drop, w, h))
+            y += max(drop + h for *_x, drop, h in placed) + SPACE["row"]
         return y - SPACE["row"] - rect.y() if rows else 0
 
 
@@ -194,8 +267,10 @@ class Field(QWidget):
     def __init__(self, label, control, hint=""):
         super().__init__()
         self.control = control
+        self.box = getattr(control, "box", control)          # (a Joined: the text box in it)
+        control.setProperty("inForm", True)                  # its column says how wide it is (theme.py), whatever it holds
         self.label = QLabel(label)
-        self.label.setBuddy(control)
+        self.label.setBuddy(self.box)
         self.hint = QLabel()
         self.hint.setProperty("caption", True)
         self.hint.setWordWrap(True)
@@ -206,9 +281,17 @@ class Field(QWidget):
         lay.addWidget(self.label)
         lay.addWidget(control)
         lay.addWidget(self.hint)
-        if label and not control.accessibleName():
-            control.setAccessibleName(label.replace("&", "").rstrip(": "))
+        control.installEventFilter(self)
+        self.setVisible(not control.isHidden())
+        if label and not self.box.accessibleName():
+            self.box.setAccessibleName(label.replace("&", "").rstrip(": "))
         self._say()
+
+    def eventFilter(self, obj, ev):
+        """A control that is hidden takes its label with it."""
+        if obj is self.control and ev.type() in (QEvent.Type.HideToParent, QEvent.Type.ShowToParent):
+            self.setVisible(ev.type() == QEvent.Type.ShowToParent)
+        return super().eventFilter(obj, ev)
 
     def set_hint(self, text):
         self._hint = text
@@ -228,20 +311,43 @@ class Field(QWidget):
         text = self._error or self._hint
         self.hint.setText(text)
         self.hint.setVisible(bool(text))
-        self.control.setAccessibleDescription(text)
+        self.box.setAccessibleDescription(text)
         if bool(self.hint.property("error")) != bool(self._error):
             self.hint.setProperty("error", bool(self._error))
             self.hint.style().unpolish(self.hint)
             self.hint.style().polish(self.hint)
 
 
-class FormGrid(QWidget):
-    """form.add("Host", box) puts a field in the next free place; span=2 makes it two columns wide, span=0 the whole row. The columns
-    are equal and as many as fit, so labels and boxes line up at any window width. form.actions(run, stop) ends the form."""
+class Joined(QWidget):
+    """A box and what belongs to it on one line, as one control: Joined(folder, browse, open)."""
 
-    def __init__(self, column=220, most=4):
+    def __init__(self, box, *others):
         super().__init__()
-        self.lay = _GridLayout(column, most)
+        self.box = box
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(SPACE["control"])
+        for w in (box, *others):
+            whole = w is box or isinstance(w, QAbstractSpinBox)          # (a range, "from 1 to 9": two boxes of one width)
+            lay.addWidget(w, int(whole))
+            if whole:
+                w.setProperty("inForm", True)
+        self.setFocusProxy(box)
+
+
+class FormGrid(QFrame):
+    """form.add("Host", box) puts a field in the next free place; span=2 makes it two columns wide, span=0 the whole row. The columns
+    are equal and as many as fit, so labels and boxes line up at any window width. form.actions(run, stop) ends the form: beside the
+    last fields when they fit there, else under them. card=True puts the form on a card. In a very wide window the columns stop
+    growing at `widest`, so a port number does not get a box half a page long."""
+    WIDEST = 320
+
+    def __init__(self, column=220, most=4, card=False, widest=WIDEST):
+        super().__init__()
+        self.lay = _GridLayout(column, most, widest)
+        if card:
+            self.setProperty("card", True)
+            self.lay.setContentsMargins(SPACE["card"], SPACE["row"], SPACE["card"], SPACE["card"])
         self.setLayout(self.lay)
         policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         policy.setHeightForWidth(True)
@@ -261,7 +367,7 @@ class FormGrid(QWidget):
     def actions(self, main, *others):
         """The buttons at the end of the form, the main one first."""
         bar = CommandBar().add(main, *others, main=True)
-        return self.add_widget(bar)
+        return self.add_widget(bar, _GridLayout.INLINE)
 
 
 # ---------- settings

@@ -7,12 +7,15 @@ from pathlib import Path
 import keyring
 from PySide6.QtCore import QObject, QProcess, QStandardPaths, QThread, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontDatabase
-from PySide6.QtWidgets import (QAbstractItemView, QApplication as _QApp, QCheckBox, QComboBox, QCompleter, QFileDialog, QGroupBox, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication as _QApp, QCheckBox, QComboBox, QCompleter, QFileDialog, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from core import db, nettools, perms, profiles, reach, sealedfile, sessionlog, snmp, vendors
 from ui import theme
+from ui.kit import CommandBar, FormGrid, Joined, StatusText, when_empty
 from ui.settings_base import offer
+
+FORM = 200                                                    # the width a column of a tool's form needs at least: four at 1280 px
 
 
 class OutputBox(QPlainTextEdit):
@@ -22,6 +25,7 @@ class OutputBox(QPlainTextEdit):
         self.setMaximumBlockCount(20000)
         self.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.setPlaceholderText("The output appears here.")
 
     def add(self, text):
         sb = self.verticalScrollBar()
@@ -112,6 +116,19 @@ def reset_button():
     b = QPushButton("Reset")
     b.setToolTip(RESET_TIP)
     return b
+
+
+def tool_form(column=FORM):
+    """A tool's form: its fields on a card, as every tool has it."""
+    return FormGrid(column=column, card=True)
+
+
+def tool_page(widget, top=0):
+    """The column a tool's parts stand in, one under the other. top=12 for one that is on a tab: the room under the tab's name."""
+    lay = QVBoxLayout(widget)
+    lay.setContentsMargins(0, top, 0, 0)
+    lay.setSpacing(12)
+    return lay
 
 
 def _row(*widgets):
@@ -250,27 +267,25 @@ class DiagnosticsTab(QWidget):
         self.runner = Runner(self)
         self.runner.output.connect(self.out.add)
         self.buttons = {}
-        row = QHBoxLayout()
         for text, fn in (("Ping", self.ping), ("Traceroute", self.trace), ("DNS lookup", self.dns)):
             b = QPushButton(text)
             b.clicked.connect(fn)
-            row.addWidget(b)
             self.buttons[text] = b
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.stop)
         clear = QPushButton("Clear")
         clear.clicked.connect(self.out.clear)
-        row.addWidget(self.stop_btn)
-        row.addWidget(clear)
         self.via_proxy = QCheckBox("Through the proxy (TCP)")
         self.via_proxy.toggled.connect(lambda _on: self._busy(self.busy()))
-        row.addWidget(self.via_proxy)
-        row.addStretch()
         self.tcp = None
-        lay = QVBoxLayout(self)
-        lay.addLayout(_row("Device", self.picker, "Target", self.target))
-        lay.addLayout(row)
+        form = tool_form()
+        form.add("Device", self.picker)
+        form.add("Host name or address", self.target)
+        form.add_widget(self.via_proxy, span=1)
+        form.actions(*self.buttons.values(), self.stop_btn, clear)
+        lay = tool_page(self)
+        lay.addWidget(form)
         lay.addWidget(self.out, 1)
         self.picker.currentIndexChanged.connect(
             lambda: self.picker.currentData() and self.target.setText(self.picker.currentData()["host"]))
@@ -382,11 +397,17 @@ class ScanTab(QWidget):
         self.engine = QLabel("")
         self.engine.setWordWrap(True)
         self.install_nmap = installdlg.button("nmap", self, done=self._nmap_installed)
-        lay = QVBoxLayout(self)
+        self.engine.setProperty("muted", True)
+        form = tool_form()
+        form.add("Device", self.picker)
+        form.add("Addresses", self.target)
+        form.add("Profile", self.profile, span=2)
+        form.add("Ports", self.ports)
+        form.actions(self.go, self.stop, self.reset)
+        lay = tool_page(self)
+        lay.addWidget(form)
         lay.addWidget(self.engine)
         lay.addWidget(self.install_nmap, 0, Qt.AlignmentFlag.AlignLeft)
-        lay.addLayout(_row("Device", self.picker, "Target", self.target))
-        lay.addLayout(_row("Profile", self.profile, "Ports", self.ports, self.go, self.stop, self.reset))
         lay.addWidget(self.out, 1)
         self._show_engine()
         self.go.clicked.connect(self.start)
@@ -404,7 +425,7 @@ class ScanTab(QWidget):
         from ui import installdlg
         self.engine.setText(
             f"Engine: nmap ({self.nmap})" if self.nmap else
-            f"Engine: Toner's built-in TCP scanner (up to {nettools.MAX_HOSTS:,} addresses; ports typed below replace the profile's own). "
+            f"Engine: Toner's built-in TCP scanner (up to {nettools.MAX_HOSTS:,} addresses; ports you type replace the profile's own). "
             "nmap is optional: it is faster on large networks and recognises more services. " +
             ("" if installdlg.offered("nmap") else "Get it from nmap.org." if WINDOWS else "Install it with your package manager (for example: sudo apt install nmap)."))
         installdlg.refresh(self.install_nmap, "nmap", self.nmap)
@@ -488,7 +509,8 @@ class SubnetTab(QWidget):
         self.inp = QLineEdit()
         self.inp.setPlaceholderText(self.PLACEHOLDER["v4"])
         self.reset = reset_button()
-        self.facts = QLabel("")
+        self.facts = StatusText()
+        self.facts.setProperty("muted", False)
         self.facts.setTextFormat(Qt.TextFormat.RichText)
         self.facts.setWordWrap(True)
         self.facts.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -499,7 +521,8 @@ class SubnetTab(QWidget):
         self.lookup_note = QLabel("Public address: Toner can show where it is.")
         self.lookup_note.setProperty("muted", True)
         self.lookup_note.setWordWrap(True)
-        self.lookup_out = QLabel("")
+        self.lookup_out = StatusText()
+        self.lookup_out.setProperty("muted", False)
         self.lookup_out.setTextFormat(Qt.TextFormat.RichText)
         self.lookup_out.setWordWrap(True)
         self.lookup_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
@@ -519,7 +542,7 @@ class SubnetTab(QWidget):
         lb.addWidget(self.get)
         self.lookup_box.hide()
         # the Split tree
-        self.split_title = QLabel("<b>Split</b>")
+        self.split_title = QLabel("Split")
         self.split_note = QLabel("Choose a network in the tree, then split it into smaller subnets; select subnets and Join to merge them.")
         self.split_note.setProperty("muted", True)
         self.split_note.setWordWrap(True)
@@ -534,17 +557,17 @@ class SubnetTab(QWidget):
         self.tree.setRootIsDecorated(True)
         self.tree.setAlternatingRowColors(False)
         self.tree.header().setStretchLastSection(True)
-        lay = QVBoxLayout(self)
-        lay.addLayout(_row(self.mode, "Address / prefix", self.inp, self.reset))
+        self.split_title.setProperty("heading", True)
+        form = tool_form()
+        form.add("IP version", self.mode)
+        form.add("Address and prefix", Joined(self.inp, self.reset), span=2)
+        lay = tool_page(self)
+        lay.addWidget(form)
         lay.addWidget(self.facts)
         lay.addWidget(self.lookup_box)
         lay.addWidget(self.split_title)
         lay.addWidget(self.split_note)
-        srow = QHBoxLayout()
-        for b in (self.split2, self.splitn, self.join):
-            srow.addWidget(b)
-        srow.addStretch(1)
-        lay.addLayout(srow)
+        lay.addWidget(CommandBar().add(self.split2, self.splitn, self.join))
         lay.addWidget(self.tree, 1)
         lay.addStretch(0)                                  # the tree ends under its rows (fit_rows)
         self._switching = False
@@ -762,10 +785,10 @@ class SnmpTab(QWidget):
         self.community = QLineEdit()
         self.community.setEchoMode(QLineEdit.EchoMode.Password)
         self.community.setPlaceholderText("community string")
-        self.show_secrets = QCheckBox("Show")
+        self.show_secrets = QCheckBox("Show passwords")
         self.show_secrets.setToolTip("Show the community string and passwords. They are never saved.")
 
-        self.v3 = QGroupBox("SNMPv3")
+        self.v3 = FormGrid(column=FORM)                        # what only SNMPv3 asks for
         self.user = QLineEdit()
         self.level = QComboBox()
         self.level.addItems(snmp.LEVELS)
@@ -775,10 +798,9 @@ class SnmpTab(QWidget):
         self.auth_key, self.priv_key = QLineEdit(), QLineEdit()
         for e in (self.auth_key, self.priv_key):
             e.setEchoMode(QLineEdit.EchoMode.Password)
-        v3 = QVBoxLayout(self.v3)
-        v3.addLayout(_row("User", self.user, "Security level", self.level))
-        v3.addLayout(_row("Authentication", self.auth_proto, self.auth_key))
-        v3.addLayout(_row("Privacy", self.priv_proto, self.priv_key))
+        for label, w in (("User", self.user), ("Security level", self.level), ("Authentication", self.auth_proto), ("Authentication password", self.auth_key),
+                         ("Privacy", self.priv_proto), ("Privacy password", self.priv_key)):
+            self.v3.add(label, w)
 
         self.op = QComboBox()
         for label, v in snmp.OPERATIONS:
@@ -807,20 +829,30 @@ class SnmpTab(QWidget):
         self.save_btn.setToolTip("Save the results as a CSV file")
         self.status = QLabel("")
         self.table = QTableWidget(0, len(self.RAW_COLS))
+        when_empty(self.table, "No values yet", "Choose a device or type its address, then press Run.")
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().setVisible(False)
         self._columns(self.RAW_COLS)
 
-        lay = QVBoxLayout(self)
-        lay.addLayout(_row("Device", self.picker, "Host", self.host, "Port", self.port))
-        lay.addLayout(_row("Version", self.version, "Community", self.community, self.show_secrets))
-        lay.addWidget(self.v3)
-        lay.addLayout(_row("Operation", self.op, "OID", self.oid))
-        lay.addLayout(_row("Timeout", self.timeout, "Retries", self.retries, "Max rows", self.max_rows,
-                           self.go, self.stop, self.copy_btn, self.save_btn, self.clear_btn))
-        lay.addWidget(self.status)
+        form = tool_form()
+        form.add("Device", self.picker)
+        form.add("Host", self.host)
+        form.add("Port", self.port)
+        form.add("Version", self.version)
+        form.add("Community", self.community)
+        form.add_widget(self.v3)
+        form.add("Operation", self.op)
+        form.add("OID", self.oid)
+        form.add("Timeout", self.timeout)
+        form.add("Retries", self.retries)
+        form.add("Row limit", self.max_rows)
+        form.add_widget(self.show_secrets, span=1)
+        form.actions(self.go, self.stop)
+        lay = tool_page(self)
+        lay.addWidget(form)
+        lay.addWidget(CommandBar().add(self.status).add_right(self.copy_btn, self.save_btn, self.clear_btn))
         lay.addWidget(self.table, 1)
 
         self.version.currentIndexChanged.connect(self._adapt)
@@ -992,8 +1024,8 @@ class ToolsTab(QWidget):
     def __init__(self):
         super().__init__()
         from ui import tools2, tools3
-        from ui.nav import PageStack
         from ui.settings_base import tidy
+        from ui.toolhome import ToolBook
         self.diag, self.scan, self.subnet = DiagnosticsTab(), ScanTab(), SubnetTab()
         self.snmp = SnmpTab()
         self.runner = tools2.CommandRunnerTab()
@@ -1016,22 +1048,38 @@ class ToolsTab(QWidget):
         from ui import apitool
         self.apitest = apitool.ApiTesterTab()
         self.discovery.inventory_changed = self.inventory_changed.emit
-        self.tabs = PageStack(width=228, key="tools_list_hidden")          # wide enough for 'Ping / Traceroute / DNS' without cutting it short
-        for title, pages in (("Connect", ((self.runner, "Command Runner"), (self.apitest, "API Tester"))),
-                             ("Diagnose", ((self.diag, "Ping / Traceroute / DNS"), (self.liveping, "Live Ping"),
-                                           (self.mtr, "Path Monitor (MTR)"), (self.scan, "Port Scanner"),
-                                           (self.iperf, "Throughput (iperf3)"))),
-                             ("Discover", ((self.discovery, "Find Devices"), (self.topology, "Topology"), (self.wifi, "Wi-Fi Scanner"))),
-                             ("SNMP and logs", ((self.snmp, "SNMP"), (self.listeners, "Syslog and Traps"))),
-                             ("File transfer", ((self.firmware, "Firmware Transfer"), (self.tftp, "TFTP Server"), (self.sftp, "SFTP / SCP Server"), (self.ftp, "FTP Server"),
-                                               (self.scp, "SCP"), (self.xcopy, f"Copy Files ({self.xcopy.name})"))),
-                             ("Crypto", ((self.tls, "TLS Certificates"), (self.openssl, "OpenSSL"), (self.sshkeys, "SSH Keys"))),
-                             ("Automation", ((self.playbooks, "Playbook Editor"),)),
-                             ("Utilities", ((self.maclookup, "MAC OUI Lookup"), (self.wol, "Wake-on-LAN"), (self.subnet, "Subnet Calculator")))):
+        copy = "Copies folders on this computer and to or from network shares."
+        self.tabs = ToolBook()
+        for title, pages in (
+                ("Connect", ((self.runner, "Command Runner", "Runs the same commands on many devices at once and keeps what each one answered."),
+                             (self.apitest, "API Tester", "Sends HTTP requests to a device or service and shows the reply."))),
+                ("Diagnose", ((self.diag, "Ping / Traceroute / DNS", "Checks that an address answers, the route to it and its name."),
+                              (self.liveping, "Live Ping", "Pings one address again and again and draws the delay as a graph."),
+                              (self.mtr, "Path Monitor (MTR)", "Finds the route to an address and shows loss and delay at every hop."),
+                              (self.scan, "Port Scanner", "Lists the open ports on a host or a range of addresses."),
+                              (self.iperf, "Throughput (iperf3)", "Measures the speed between this computer and another one."))),
+                ("Discover", ((self.discovery, "Find Devices", "Tries a few ports and SNMP on each address, then guesses what each device is."),
+                              (self.topology, "Topology", "Draws how your devices are linked, from what they say about their neighbours."),
+                              (self.wifi, "Wi-Fi Scanner", "Lists the Wi-Fi networks this computer can hear, and their channels."))),
+                ("SNMP and logs", ((self.snmp, "SNMP", "Reads values from a device over SNMP. It never changes any."),
+                                   (self.listeners, "Syslog and Traps", "Listens for the syslog messages and SNMP traps devices send."))),
+                ("File transfer", ((self.firmware, "Firmware Transfer", "Copies software images to Cisco devices and checks them."),
+                                   (self.tftp, "TFTP Server", "Shares a folder over TFTP, with no login."),
+                                   (self.sftp, "SFTP / SCP Server", "Shares a folder over SSH, with a login."),
+                                   (self.ftp, "FTP Server", "Shares a folder over FTP, with a login."),
+                                   (self.scp, "SCP", "Copies files to or from a device over SSH."),
+                                   (self.xcopy, f"Copy Files ({self.xcopy.name})", copy))),
+                ("Crypto", ((self.tls, "TLS Certificates", "Shows a server's certificate and when it runs out, for one or every device."),
+                            (self.openssl, "OpenSSL", "Makes, reads and converts certificates and keys, and hashes files."),
+                            (self.sshkeys, "SSH Keys", "Makes and reads SSH keys, and puts one on a device."))),
+                ("Automation", ((self.playbooks, "Playbook Editor", "Writes and checks the Ansible playbooks that Automation/AI runs."),)),
+                ("Utilities", ((self.maclookup, "MAC OUI Lookup", "Says which maker a MAC address belongs to."),
+                               (self.wol, "Wake-on-LAN", "Wakes a computer on this network."),
+                               (self.subnet, "Subnet Calculator", "Works out networks, splits them and joins them.")))):
             self.tabs.addSection(title)
-            for w, label in pages:
+            for w, label, about in pages:
                 tidy(w, combo_min=460)                          # a button or drop-down is only as wide as what it says, even in a wide window
-                self.tabs.addTab(w, label)
+                self.tabs.addTab(w, label, about)
         lay = QVBoxLayout(self)
         lay.addWidget(self.tabs)
         self._pickers = (self.diag, self.scan, self.snmp, self.liveping, self.mtr, self.tls, self.iperf, self.scp, self.sshkeys)

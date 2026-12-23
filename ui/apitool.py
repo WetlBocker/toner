@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from core import apitool as A, db, perms, profiles
 from ui import status as st, theme
+from ui.kit import CommandBar
 from ui.settings_base import offer
 from ui.orgfield import SHARED_CHOICE, choice_file, org_choices, show_row
 from ui.tools2 import _muted, _primary, _table
@@ -383,7 +384,6 @@ class ApiTesterTab(QWidget):
         saved = QWidget()
         sl = QVBoxLayout(saved)
         sl.setContentsMargins(0, 8, 0, 0)                 # air between the tab bar's line and the buttons
-        self.new_btn.setProperty("primary", True)
         self.more_btn = QPushButton("More")                         # the occasional buttons live in a menu, so the row stays one line (as on Sessions)
         self.more_menu = QMenu(self.more_btn)
         self.more_menu.aboutToShow.connect(self._fill_more)
@@ -402,13 +402,7 @@ class ApiTesterTab(QWidget):
         hist = QWidget()
         hl = QVBoxLayout(hist)
         hl.setContentsMargins(0, 8, 0, 0)
-        hbar = QHBoxLayout()
-        hbar.addWidget(QLabel(KEEP_LABEL))
-        hbar.addWidget(self.keep)
-        hbar.addWidget(QLabel("requests"))
-        hbar.addStretch(1)
-        hbar.addWidget(self.clear_btn)
-        hl.addLayout(hbar)
+        hl.addWidget(CommandBar().add(QLabel(KEEP_LABEL), self.keep, QLabel("requests")).add_right(self.clear_btn))
         hl.addWidget(self.history, 1)
         self.left = QTabWidget()
         self.left.addTab(saved, "Saved")
@@ -553,6 +547,7 @@ class ApiTesterTab(QWidget):
         self.split.setStretchFactor(0, 1)
         self.split.setStretchFactor(1, 3)
         remember_sizes(self.split, "api_tester")
+        self.split.setHandleWidth(16)
         lay = QVBoxLayout(self)
         lay.addWidget(self.split, 1)
 

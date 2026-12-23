@@ -187,6 +187,7 @@ QComboBox QAbstractItemView {
 QAbstractSpinBox { padding-top: 4px; padding-bottom: 4px; min-height: %(ctl_spin)spx; }
 QAbstractSpinBox:focus { padding-top: 3px; padding-bottom: 3px; }
 QSpinBox, QDoubleSpinBox { padding-right: 24px; min-width: 70px; max-width: 170px; }
+QSpinBox[inForm="true"], QDoubleSpinBox[inForm="true"] { max-width: 9999px; }
 QSpinBox:focus, QDoubleSpinBox:focus { padding-right: 23px; }
 QSpinBox[incell="true"], QDoubleSpinBox[incell="true"] { padding-left: 6px; padding-right: 3px; }
 QSpinBox[incell="true"]:focus, QDoubleSpinBox[incell="true"]:focus { padding-left: 5px; padding-right: 2px; }
@@ -259,6 +260,16 @@ QGroupBox { border: 1px solid %(border)s; border-radius: %(r_card)spx; margin-to
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: %(muted)s; font-weight: 600; }
 QLabel[muted="true"] { color: %(muted)s; }
 QLabel[title="true"] { font-size: %(title_pt)spt; font-weight: 600; }
+QLabel[crumb="true"] { font-size: %(title_pt)spt; color: %(muted)s; }
+QPushButton[crumb="true"] { font-size: %(title_pt)spt; color: %(muted)s; background: transparent; border: 0; padding: 0; min-height: 0; text-align: left; }
+QPushButton[crumb="true"]:hover:enabled { color: %(text)s; text-decoration: underline; }
+QPushButton[crumb="true"][kbfocus="true"] { color: %(text)s; border: 2px solid %(ring)s; border-radius: %(r_btn)spx; padding: 0; }
+QToolButton[titlemenu="true"] { background: transparent; border: 1px solid transparent; border-radius: %(r_btn)spx; padding: 0 3px; min-height: 0; }
+QToolButton[titlemenu="true"] { font-size: %(title_pt)spt; font-weight: 600; qproperty-icon: url(%(chev_down)s); }
+QToolButton[titlemenu="true"]:hover { background: %(hover)s; }
+QToolButton[titlemenu="true"]:pressed { background: %(pressed)s; }
+QToolButton[titlemenu="true"][kbfocus="true"] { border: 2px solid %(ring)s; padding: 0 2px; }
+QFrame[flyout="true"] { background: %(surface)s; border: 1px solid %(border)s; border-radius: %(r_menu)spx; }
 QLabel[caption="true"] { font-size: %(caption_pt)spt; color: %(muted)s; }
 QLabel[caption="true"][error="true"] { color: %(fail)s; }
 QLabel[heading="true"] { font-weight: 600; }

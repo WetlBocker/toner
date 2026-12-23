@@ -201,8 +201,8 @@ check("the MTR table's last column takes the rest of the row, so the header's ru
 T.mtr.reset.click()
 check("MTR's Reset leaves the table empty", T.mtr.table.rowCount() == 0)
 from PySide6.QtWidgets import QLabel
-scp_text = next(l.text() for l in T.scp.findChildren(QLabel) if l.text().startswith("Copy files"))
-check("the SCP text is the short one", scp_text == "Copy files to or from a device over SSH (SCP), using the device's saved login, jump host and proxy. Cisco IOS needs 'ip scp server enable' "
+scp_text = next(l.text() for l in T.scp.findChildren(QLabel) if "ip scp server" in l.text())
+check("the SCP text is the short one", scp_text == "Uses the device's saved login, jump host and proxy. Cisco IOS needs 'ip scp server enable' "
       "and a privilege 15 user; Juniper, Arista, MikroTik and Linux have it ready.", scp_text)
 from ui.apitool import CellEditDelegate
 P = T.apitest.params

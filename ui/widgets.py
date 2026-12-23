@@ -526,6 +526,64 @@ class SectionHeader(QWidget):
         self.lay.addWidget(self.title)
         self.lay.addWidget(self.context, 1)
         self._under = False
+        self.section, self.up, self.pick, self._always_under = title, None, None, False
+
+    def set_page(self, page):
+        """The page of the section that is open: "Tools > Subnet Calculator". "" is the section itself."""
+        if self.up is None and page:
+            self._add_crumb()
+        if self.up is not None:
+            self.crumb.setVisible(bool(page))
+        switch = self.pick is not None and bool(page)
+        self.title.setText(page or self.section)
+        self.title.setVisible(not switch)
+        if self.pick is not None:
+            self.pick.setVisible(switch)
+            self.pick.setText(page)
+            self.pick.setAccessibleName(f"{page}. Choose another page of {self.section}")
+        self._always_under = switch                       # what the page is for reads as a line under its name
+        self._place()
+
+    def words(self):
+        """The title as it reads: "Tools > Subnet Calculator"."""
+        if self.up is None or self.crumb.isHidden():
+            return self.title.text()
+        return f"{self.section} > {self.title.text()}"
+
+    def offer_pages(self, choose, home):
+        """Make the page's name a button that calls choose(button) to offer the others, and the section's name one that calls home()."""
+        self._add_crumb()
+        self.up.clicked.connect(lambda: home())
+        self.up.setToolTip(f"Back to {self.section}  (Alt+Left)")
+        self.up.setEnabled(True)
+        self.pick = QToolButton()
+        self.pick.setProperty("titlemenu", True)
+        self.pick.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.pick.setLayoutDirection(Qt.LayoutDirection.RightToLeft)      # the arrow (theme.py) after the name
+        self.pick.setIconSize(QSize(12, 12))
+        self.pick.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pick.setToolTip("Choose another tool")
+        self.pick.clicked.connect(lambda: choose(self.pick))
+        self.pick.hide()
+        self.lay.insertWidget(self.lay.indexOf(self.title) + 1, self.pick)
+
+    def _add_crumb(self):
+        if self.up is not None:
+            return
+        self.up = QPushButton(self.section)
+        self.up.setAutoDefault(False)
+        self.up.setProperty("crumb", True)
+        self.up.setEnabled(False)                          # a word, until there is somewhere to go back to
+        self.crumb = QWidget()
+        row = QHBoxLayout(self.crumb)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        mark = QLabel("\u203a")
+        mark.setProperty("crumb", True)
+        row.addWidget(self.up)
+        row.addWidget(mark)
+        self.crumb.hide()
+        self.lay.insertWidget(0, self.crumb)
 
     def set_org(self, name):
         """Name the organization over the title, or "" for none."""
@@ -534,6 +592,7 @@ class SectionHeader(QWidget):
 
     def set_context(self, text):
         self.context.setText(text)
+        self._place()
 
     def add(self, *widgets):
         for w in widgets:
@@ -552,18 +611,21 @@ class SectionHeader(QWidget):
         line = [self.lay.itemAt(i).widget() for i in range(self.lay.count())]
         taken = sum(min(max(w.sizeHint().width(), w.minimumWidth()), w.maximumWidth()) + self.lay.spacing()
                     for w in line if w is not None and w is not self.context and not w.isHidden())
-        under = bool(self.context.text()) and self.width() - taken < self.ROOM
+        under = bool(self.context.text()) and (self._always_under or self.width() - taken < self.ROOM)
         if under == self._under:
             return
         self._under = under
         if under:
             self.lay.removeWidget(self.context)
-            self.lay.insertStretch(1, 1)
+            self.lay.insertStretch(self._after_title(), 1)
             self.outer.addWidget(self.context)
         else:
             self.outer.removeWidget(self.context)
-            self.lay.takeAt(1)                             # the stretch that stood in for it
-            self.lay.insertWidget(1, self.context, 1)
+            self.lay.takeAt(self._after_title())           # the stretch that stood in for it
+            self.lay.insertWidget(self._after_title(), self.context, 1)
+
+    def _after_title(self):
+        return self.lay.indexOf(self.pick or self.title) + 1
 
 
 class filling:
@@ -590,6 +652,7 @@ class filling:
 
 class EmptyHint(QWidget):
     """A centred message laid over an empty list or table, with optional buttons for the next step. Show or hide it as the view fills."""
+    LINE = 480                                               # the longest line of it, in px
 
     def __init__(self, view, title, detail="", actions=(), wrap=True):
         super().__init__(view.viewport())
@@ -644,15 +707,15 @@ class EmptyHint(QWidget):
 
     def _place(self):
         r = self.view.viewport().rect()
-        if not self.buttons:
-            self.setGeometry(r)
-            return
         self.ensurePolished()                                # measured in the fonts it will be shown in
         m = self.layout().contentsMargins()
         room = r.width() - m.left() - m.right()
         for lab in (self.head, self.sub):                    # a wrapping label is as wide as its text, until it has to wrap
             if lab.wordWrap():
-                lab.setMinimumWidth(min(lab.fontMetrics().horizontalAdvance(lab.text()) + 4, max(0, room)))
+                lab.setMinimumWidth(min(lab.fontMetrics().horizontalAdvance(lab.text()) + 4, max(0, room), self.LINE))
+        if not self.buttons:
+            self.setGeometry(r)
+            return
         hint = self.sizeHint()
         w = min(r.width(), max(hint.width(), 360))
         h = min(r.height(), self.heightForWidth(w) if self.hasHeightForWidth() else hint.height())

@@ -198,14 +198,17 @@ w.palette.hide()
 print("== nothing stretches across a wide window")
 from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QSpinBox, QToolButton
 def stretched(root, combo_min=360):
-    """Widgets wider than their own size allows (the caps in settings_base.tidy), so the result does not depend on the fonts."""
-    out = []
+    """Widgets wider than their own size allows (the caps in settings_base.tidy), so the result does not depend on the fonts. In a form
+    grid the columns say how wide a control is, so that they line up: there a number box may fill one column and a drop-down two."""
+    from ui import kit
+    out, column = [], kit.FormGrid.WIDEST
+    grid = lambda b, columns: columns * column + (columns - 1) * kit.SPACE["gap"] if b.property("inForm") else 0
     for b in root.findChildren(QPushButton) + root.findChildren(QToolButton):
         if b.isVisibleTo(root) and b.text() and not hasattr(b, "set_labels") and b.width() > b.sizeHint().width() + 62: out.append(("button", b.text(), b.width()))
     for b in root.findChildren(QSpinBox) + root.findChildren(QDoubleSpinBox):
-        if b.isVisibleTo(root) and b.width() > max(220, b.sizeHint().width() + 30) + 2: out.append(("spin", b.value(), b.width()))
+        if b.isVisibleTo(root) and b.width() > max(220, grid(b, 1), b.sizeHint().width() + 30) + 2: out.append(("spin", b.value(), b.width()))
     for b in root.findChildren(QComboBox):
-        if b.isVisibleTo(root) and b.width() > max(combo_min, b.sizeHint().width() + 40) + 2: out.append(("combo", b.currentText()[:20], b.width()))
+        if b.isVisibleTo(root) and b.width() > max(combo_min, grid(b, 2), b.sizeHint().width() + 40) + 2: out.append(("combo", b.currentText()[:20], b.width()))
     return out
 big = ST.SettingsTab(); big.resize(2000, 900); big.show()
 bad_pages = {}

@@ -450,6 +450,10 @@ copy to its own database or its queue, so if Demarc can't be reached at that mom
 
 ## Tools in detail
 
+Tools opens on a page with every tool on a card, in groups; type in its search box to find one by name or by what it does. With a
+tool open, click its name at the top of the page to change to another, and *Tools* (or Alt+Left) to go back to all of them. Ctrl+K
+finds a tool from anywhere.
+
 ### API Tester
 
 Tools > Connect > API Tester sends one HTTP request at a time and shows the reply: pick the method, type the URL, fill in query

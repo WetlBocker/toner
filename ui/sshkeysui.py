@@ -4,13 +4,14 @@ import os
 import paramiko
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QLabel, QLineEdit,
-                               QMessageBox, QPushButton, QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from core import audit, db, perms, profiles, scp, sshkeys, vendors
 from ui.widgets import gate_push
 from core import quiet
 from ui.opensslui import _Base, _secret, _text
-from ui.tools import DevicePicker, OutputBox, _row
+from ui.kit import CommandBar, Joined, heading
+from ui.tools import DevicePicker, OutputBox, _row, tool_form, tool_page
 from ui.tools2 import _muted, _primary
 
 MISMATCH = "The passphrases don't match."
@@ -21,13 +22,6 @@ def _line_box():
     box = QLineEdit()
     box.setReadOnly(True)
     box.setFont(_text().font())
-    return box
-
-
-def _fixed(box, width=220):
-    """A box that keeps its width rather than taking the spare room in its row (which pushed the buttons after it away)."""
-    box.setFixedWidth(width)
-    box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     return box
 
 
@@ -67,11 +61,9 @@ class GenerateKeys(_Base):
         for k, label, _sizes in sshkeys.TYPES:
             self.kind.addItem(label, k)
         self.size = QComboBox()
-        self.size_label = QLabel("Size")
         self.comment = QLineEdit(sshkeys.default_comment())
         self.comment.setToolTip("Shown at the end of the public key, to tell keys apart")
-        _fixed(self.comment, 300)
-        self.pass1, self.pass2 = _fixed(_secret("")), _fixed(_secret(""))
+        self.pass1, self.pass2 = _secret("optional"), _secret("")
         self.go = _primary("Generate key pair")
         self.status = _muted("")
         self.public = _line_box()
@@ -81,23 +73,24 @@ class GenerateKeys(_Base):
         self.private.setReadOnly(True)
         self.copy_pub, self.save_pair, self.save_pub, self.save_ppk = (_button("Copy public key"), _button("Save key pair..."),
                                                                        _button("Save public key..."), _button("Save for PuTTY (.ppk)..."))
-        lay = QVBoxLayout(self)
+        lay = tool_page(self, top=12)
         lay.addWidget(_muted("Make a key pair for signing in over SSH without a password. Put the public key on the device (in "
                              "~/.ssh/authorized_keys, or the device's admin page) and keep the private key on this computer."))
-        lay.addLayout(_row("Key type", self.kind, self.size_label, self.size))
-        hint = _muted("Shown at the end of the public key, to tell keys apart")
-        hint.setWordWrap(False)
-        lay.addLayout(_row("Comment", self.comment, hint))
-        lay.addLayout(_row("Passphrase", self.pass1, "Confirm passphrase", self.pass2))
-        lay.addWidget(_muted("Optional. Locks the private key file; you're asked for it when the key is used."))
-        lay.addLayout(_row(self.go))
+        form = tool_form()
+        form.add("Key type", self.kind, span=2)
+        self.size_label = form.add("Size", self.size).label
+        form.add("Comment", self.comment, "Shown at the end of the public key, to tell keys apart.", span=2)
+        form.add("Passphrase", self.pass1, "Locks the private key file. You're asked for it when the key is used.", span=2)
+        form.add("Confirm passphrase", self.pass2)
+        form.actions(self.go)
+        lay.addWidget(form)
         lay.addWidget(self.status)
-        lay.addWidget(QLabel("<b>Public key</b>"))
+        lay.addWidget(heading("Public key"))
         lay.addWidget(self.public)
         lay.addLayout(_row("Fingerprint", self.fp))
-        lay.addWidget(QLabel("<b>Private key</b>"))
+        lay.addWidget(heading("Private key"))
         lay.addWidget(self.private, 1)
-        lay.addLayout(_row(self.copy_pub, self.save_pair, self.save_pub, self.save_ppk))
+        lay.addWidget(CommandBar().add(self.copy_pub, self.save_pair, self.save_pub, self.save_ppk))
         self.kind.currentIndexChanged.connect(self._sizes)
         self.go.clicked.connect(self.generate)
         self.copy_pub.clicked.connect(lambda: QApplication.clipboard().setText(self.public.text()))
@@ -217,7 +210,7 @@ class ReadKey(_Base):
         self._loading = False                # True while Toner itself fills the box (an opened file keeps its path)
         self.text = _text("Paste a private key, a .ppk file or a public key line, or open a key file.", 120)
         self.open_btn = _button("Open...")
-        self.passphrase = _fixed(_secret("its passphrase, if it has one"))
+        self.passphrase = _secret("if it has one")
         self.go = _primary("Read")
         self.status = _muted("")
         self.kind, self.size, self.fp, self.comment = QLabel(), QLabel(), QLabel(), QLabel()
@@ -227,13 +220,16 @@ class ReadKey(_Base):
         form = QFormLayout()
         for label, w in (("Type", self.kind), ("Size", self.size), ("Fingerprint", self.fp), ("Comment", self.comment), ("Public key", self.public)):
             form.addRow(label, w)
-        lay = QVBoxLayout(self)
-        lay.addWidget(_muted("Open or paste a key, private or public, to see its type, size, fingerprint and public-key line."))
-        lay.addWidget(self.text, 1)
-        lay.addLayout(_row(self.open_btn, self.passphrase, self.go))
+        ask = tool_form()
+        ask.add("Key, private or public", self.text, span=0)
+        ask.add("Passphrase", self.passphrase)
+        ask.actions(self.go, self.open_btn)
+        lay = tool_page(self, top=12)
+        lay.addWidget(ask, 1)
         lay.addWidget(self.status)
         lay.addLayout(form)
-        lay.addLayout(_row(self.copy_pub, self.change, self.remove, self.save_ppk))
+        lay.addWidget(CommandBar().add(self.copy_pub, self.change, self.remove, self.save_ppk))
+        lay.addStretch(1)
         self.open_btn.clicked.connect(self.open_file)
         self.go.clicked.connect(self.read)
         self.passphrase.returnPressed.connect(self.read)
@@ -374,16 +370,16 @@ class DeployKey(QWidget):
         self.open_btn = _button("Open .pub...")
         self.go = _primary("Add to device")
         self.out = OutputBox()
-        lay = QVBoxLayout(self)
+        lay = tool_page(self, top=12)
         lay.addWidget(_muted("Adds the public key to the device's ~/.ssh/authorized_keys over SSH, like ssh-copy-id, using the "
                              "device's saved login, jump host and proxy. For Linux, macOS and other Unix-like systems; most network "
                              "devices take keys on their own admin page instead."))
-        _fixed(self.user, 200)
-        _fixed(self.password, 200)
-        lay.addLayout(_row("Device", self.picker))
-        lay.addLayout(_row("Host", self.host, "Port", self.port, "User", self.user, "Password", self.password))
-        lay.addLayout(_row("Public key", self.key, self.open_btn))
-        lay.addLayout(_row(self.go))
+        form = tool_form()
+        for label, w in (("Device", self.picker), ("Host", self.host), ("Port", self.port), ("User", self.user), ("Password", self.password)):
+            form.add(label, w)
+        form.add("Public key", Joined(self.key, self.open_btn), span=3)
+        form.actions(self.go)
+        lay.addWidget(form)
         lay.addWidget(self.out, 1)
         self.picker.currentIndexChanged.connect(self.picked)
         self.open_btn.clicked.connect(self.open_pub)
