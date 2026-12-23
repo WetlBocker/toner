@@ -4,14 +4,16 @@ from datetime import datetime
 
 from PySide6.QtCore import QEvent, QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 from core import backup, db, display, perms, profiles, sessions, snmp, unifikids, vendors
 from core.chartkinds import over_time_kind, shown_name, stored_names
 from core.firmware import human_size
 from core.runner import run_one
 from ui.history import scale_key
+from ui.kit import CommandBar, StatusText, heading
 from ui.overtime import EMPTY, CheckPanels, config_switch, config_text, config_text_view
+from ui.theme import SPACE
 from ui.timerange import TimeRange
 from ui.vulntab import VulnTab
 from ui.widgets import FlowLayout, GroupPicker, StatusDelegate
@@ -59,13 +61,16 @@ class DeviceSummary(QWidget):
         self.stacked = stacked                              # the pane shows the status as a chip above, so its facts leave the Status row out
         self.info = QFormLayout()
         self.info.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)      # too narrow for a long value: it goes under its name, never cut off
+        self.info.setContentsMargins(0, 0, 0, 0)
+        self.info.setHorizontalSpacing(SPACE["gap"])
+        self.info.setVerticalSpacing(SPACE["control"])
         info_w = self.info_w = _Facts()
         info_w.setLayout(self.info)
         self.checks = QTableWidget(0, 4)
         self.checks.setHorizontalHeaderLabels(["Check", "Status", "Value", "Message"])
         DeviceView._table(self.checks)
         self.checks.setItemDelegateForColumn(1, StatusDelegate(self.checks))
-        self.checks_title = QLabel("<b>Latest checks</b>")
+        self.checks_title = heading("Latest checks")
         if stacked:                                                 # the pane: facts above the checks
             # the card ends under its last check (not ~5 rows down), and the checks scroll only when the window is shorter than that;
             # its width stays the pane's, never its columns'
@@ -73,7 +78,9 @@ class DeviceSummary(QWidget):
             self.checks.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
             lay = QVBoxLayout(self)
             lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(SPACE["control"])
             lay.addWidget(info_w)
+            lay.addSpacing(SPACE["half"])
             lay.addWidget(self.checks_title)
             lay.addWidget(self.checks, 1)
         else:                                                       # the window: side by side
@@ -83,11 +90,24 @@ class DeviceSummary(QWidget):
             facts.setWidgetResizable(True)
             facts.setFrameShape(QScrollArea.Shape.NoFrame)
             facts.setWidget(info_w)
-            lay.addWidget(facts, 2)
+            for w in (facts.viewport(), info_w):                    # (a scroll area paints the page's colour over the card)
+                w.setAutoFillBackground(False)
+            card = QFrame()
+            card.setProperty("card", True)
+            inside = QVBoxLayout(card)
+            inside.setContentsMargins(SPACE["card"], SPACE["card"], SPACE["half"], SPACE["card"])
+            inside.addWidget(facts)
+            left = QVBoxLayout()
+            lay.setSpacing(SPACE["gap"])
+            lay.addLayout(left, 2)
+            left.setSpacing(SPACE["control"])
+            left.addWidget(heading("About this device"))
+            left.addWidget(card, 1)
             right = QVBoxLayout()
+            right.setSpacing(SPACE["control"])
+            lay.addLayout(right, 3)
             right.addWidget(self.checks_title)
             right.addWidget(self.checks, 1)
-            lay.addLayout(right, 3)
 
     def set_device(self, dev):
         self.dev = dev
@@ -112,7 +132,7 @@ class DeviceSummary(QWidget):
             fields = {}
         health = db.device_health().get(d["name"])
         up = db.check_rows(db.qualified(d["name"], d.get("org")), "uptime", 1)
-        rows = [("Status", (health["status"] + f"  ({health['at']})") if health else "no results yet"),
+        rows = [("Status", (health["status"] + f"  ({display.read_on(health['at'])})") if health else "no results yet"),
                 ("Uptime", display.uptime_words(up[-1]["numeric"]) if up and up[-1]["numeric"] is not None else ""),
                 ("Version", display.software_line(db.software_of(d), long=True)),     # "17.09.04a (INSTALL mode, ...), read 26 Oct 2026 at 14:02"
                 ("Checks and limits", self._own_settings(d)),
@@ -191,7 +211,7 @@ class DeviceView(QDialog):
         self.job = None
         self.setWindowTitle(dev["name"])
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
-        self.resize(900, 640)
+        self.resize(960, 680)
         self.setModal(False)
 
         self.title = QLabel(dev["name"])
@@ -206,23 +226,19 @@ class DeviceView(QDialog):
         names.addWidget(self.title)
         names.addWidget(self.sub)
         head = QHBoxLayout()
-        head.setSpacing(10)
+        head.setSpacing(SPACE["row"])
         head.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignVCenter)
         head.addLayout(names, 1)
-        actions = QHBoxLayout()
+        actions = CommandBar()
         self.buttons = {}
         for key, text in (("checks", "Run checks"), ("backup", "Back up config"), ("ssh", "SSH session"), ("rdp", "Remote Desktop"), ("services", "Services"), ("ping", "Ping"),
                           ("snmp", "SNMP"), ("web", "Open web page"), ("edit", "Edit...")):
             b = QPushButton(text)
             b.setAutoDefault(False)                     # Enter must not trigger whichever button comes first
-            if key == "checks":
-                b.setProperty("primary", True)
             b.clicked.connect(lambda _=False, k=key: self.act(k))
-            actions.addWidget(b)
+            actions.add(b, main=key == "checks")
             self.buttons[key] = b
-        actions.addStretch()
-        self.status = QLabel("")
-        self.status.setProperty("muted", True)
+        self.status = StatusText()
 
         self.summary = DeviceSummary()                 # the facts and the latest checks (the Inventory's details pane shows the same)
         self.info, self.checks = self.summary.info, self.summary.checks
@@ -233,7 +249,8 @@ class DeviceView(QDialog):
         self._gauges = []
         over = QWidget()
         ol = QVBoxLayout(over)
-        ol.setContentsMargins(0, 0, 0, 0)
+        ol.setContentsMargins(0, SPACE["gap"], 0, 0)
+        ol.setSpacing(SPACE["gap"])
         ol.addWidget(self.gauges)
         ol.addWidget(self.summary, 1)
 
@@ -243,6 +260,7 @@ class DeviceView(QDialog):
         self.range.changed.connect(self.draw)
         hist = QWidget()
         hl = QVBoxLayout(hist)
+        hl.setContentsMargins(0, SPACE["gap"], 0, 0)
         self.hist_bar = bar = QHBoxLayout()
         bar.addWidget(QLabel("Checks"))
         bar.addWidget(self.pick)
@@ -263,7 +281,7 @@ class DeviceView(QDialog):
         trend_scroll.setWidget(trend_body)
         trend_tab = QWidget()
         tl = QVBoxLayout(trend_tab)
-        tl.setContentsMargins(0, 8, 0, 0)
+        tl.setContentsMargins(0, SPACE["gap"], 0, 0)
         self.trend_bar = QHBoxLayout()
         self.trend_bar.addStretch()
         tl.addLayout(self.trend_bar)
@@ -278,6 +296,7 @@ class DeviceView(QDialog):
         self.cfg = config_text_view()
         cfgw = QWidget()
         cl = QVBoxLayout(cfgw)
+        cl.setContentsMargins(0, SPACE["gap"], 0, 0)
         cb = QHBoxLayout()
         for w in (QLabel("Version"), self.versions, QLabel("Show"), self.cfg_view):
             cb.addWidget(w, 1 if isinstance(w, QComboBox) else 0)
@@ -295,10 +314,10 @@ class DeviceView(QDialog):
         self.tabs.addTab(cfgw, "Configuration")
         self.tabs.currentChanged.connect(self._place_range)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 16, 18, 16)
-        lay.setSpacing(10)
+        lay.setContentsMargins(SPACE["page"], SPACE["gap"], SPACE["page"], SPACE["gap"])
+        lay.setSpacing(SPACE["row"])
         lay.addLayout(head)
-        lay.addLayout(actions)
+        lay.addWidget(actions)
         lay.addWidget(self.status)
         lay.addWidget(self.tabs, 1)
         self.reload()

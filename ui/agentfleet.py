@@ -3,10 +3,11 @@
 from datetime import datetime
 
 from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
+from PySide6.QtWidgets import (QAbstractItemView, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 from core import agents, audit, db
 from ui import status as st
+from ui.kit import CommandBar, when_empty
 from ui.panels import fit_rows
 from ui.widgets import filling
 
@@ -28,6 +29,8 @@ class AgentFleet(QWidget):
     open_settings = Signal()              # "Agent settings...": go to Settings > Agents
     COLS = ["Device", "Computer", "System", "Last report", "Age", "From", "Agent", "Notes"]
     COMPUTER, AGE, NOTES = 1, 4, 7
+    NONE = ("No computer reports through an agent yet. Turn on the receiver and download the package in Settings > Agents, or add a "
+            "Windows device with How to monitor: Agent.")
 
     def __init__(self):
         super().__init__()
@@ -60,17 +63,14 @@ class AgentFleet(QWidget):
         self.reload_btn = QPushButton("Refresh")
         self.settings_btn = QPushButton("Agent settings...")
         self.settings_btn.setToolTip("The receiver, the agent package, sign-up and the certificate")
-        bar = QHBoxLayout()
-        for b in (self.revoke, self.remove, self.reload_btn):
-            bar.addWidget(b)
-        bar.addStretch()
-        bar.addWidget(self.settings_btn)
+        bar = CommandBar().add(self.revoke, self.remove, self.reload_btn).add_right(self.settings_btn)
+        self.empty = when_empty(self.table, "No agents yet", self.NONE)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(bar)
         lay.addWidget(self.info)
         lay.addWidget(self.table, 1)
-        lay.addLayout(bar)
-        lay.addStretch(0)                                  # the list ends under its rows (fit_rows), the buttons right under it
+        lay.addStretch(0)                                  # the list ends under its rows (fit_rows)
         self.revoke.clicked.connect(self._revoke)
         self.remove.clicked.connect(self._remove)
         self.reload_btn.clicked.connect(self.refresh)
@@ -145,8 +145,8 @@ class AgentFleet(QWidget):
         fit_rows(self.table)                                               # the list ends under its rows, not at the bottom of the page
         n = len(self.rows)
         self.info.setText(f"{n} computer{'' if n == 1 else 's'} reporting through an agent" + (f", {silent} silent." if silent else ".")
-                          if self.rows else "No computer reports through an agent yet. Turn on the receiver and download the package in "
-                                            "Settings > Agents, or add a Windows device with How to monitor: Agent.")
+                          if self.rows else self.NONE)
+        self.info.setVisible(bool(self.rows))                              # (with none, the empty list says it)
         self._buttons()
 
     def count(self):

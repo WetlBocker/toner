@@ -54,11 +54,11 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 app = QApplication([])
 import app as A
 A.apply_look(app)
-import ui.inventory as I
+import ui.inventory as I, ui.devicedialog as DD
 warned, ran = [], []
 QMessageBox.warning = staticmethod(lambda *a, **k: warned.append(a[2]))
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
-I.run_one = lambda *a, **k: (ran.append(a), [])[1]
+DD.run_one = lambda *a, **k: (ran.append(a), [])[1]
 dlg = I.DeviceDialog()
 dlg.name.setText("PaloVM"); dlg.host.setText("10.0.025")
 check("leaving the field with a bad address marks it and says why", dlg._mark_host() != "" and __import__("ui.status", fromlist=["x"]).ink("FAIL") in dlg.host.styleSheet() and "not a valid IP address" in dlg.host.toolTip())

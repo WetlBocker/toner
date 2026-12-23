@@ -121,7 +121,7 @@ def png_path(name, color, size=24):
     import os, tempfile
     folder = os.path.join(tempfile.gettempdir(), "toner_ui")
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, f"{name}_{color.lstrip('#')}.png")
+    path = os.path.join(folder, f"{name}_{color.lstrip('#')}" + (f"_{size}" if size != 24 else "") + ".png")
     if not os.path.exists(path):
         _render(name, color, size).save(path, "PNG")
     return path.replace("\\", "/")
