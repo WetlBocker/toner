@@ -3,11 +3,12 @@ this computer are offered) and the install's output shows as it runs; on Windows
 (core/owntools.py) or runs winget."""
 import threading
 
-from PySide6.QtCore import QProcess, QThread, Signal
+from PySide6.QtCore import QProcess, Signal
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QProgressBar,
                                QPushButton, QRadioButton, QVBoxLayout)
 
 from core import audit, installer, owntools, updates
+from core.threads import Thread
 
 NO_PASSWORD_WINDOW = "Toner can't ask for the administrator password here. Copy the command and run it in a terminal."
 DOWNLOAD = ("Toner can install {label} for you. It downloads version {version} ({size:.0f} MB) from {host}, checks that the file is "
@@ -45,15 +46,12 @@ def install(tool, parent=None, done=None):
     return dlg.ok
 
 
-_leaving = set()                                                   # cancelled downloads still on their way out
-
-
-class Fetch(QThread):
+class Fetch(Thread):
     """owntools.install off the window's thread. `error` is '' when it went well."""
     progress = Signal(int, int)
 
-    def __init__(self, tool, parent=None):
-        super().__init__(parent)
+    def __init__(self, tool):
+        super().__init__()
         self.tool, self.error, self.cancel = tool, "", threading.Event()
 
     def run(self):
@@ -157,7 +155,7 @@ class InstallDialog(QDialog):
         self.result.setText("")
         self.bar.setRange(0, 0)
         self.bar.show()
-        self.fetch = Fetch(self.tool, self)
+        self.fetch = Fetch(self.tool)
         self.fetch.progress.connect(self._progress)
         self.fetch.finished.connect(self._fetched)
         self.fetch.start()
@@ -218,8 +216,5 @@ class InstallDialog(QDialog):
         if self.fetch is not None:
             fetch, self.fetch = self.fetch, None
             fetch.cancel.set()
-            if not fetch.wait(1000):                               # a server gone silent: it ends by itself, without holding the window
-                fetch.setParent(None)
-                _leaving.add(fetch)
-                fetch.finished.connect(lambda: _leaving.discard(fetch))
+            fetch.wait(1000)                                       # a server gone silent: it ends by itself, without holding the window
         super().reject()

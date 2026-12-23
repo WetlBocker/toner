@@ -11,13 +11,14 @@ import threading
 import time
 from datetime import datetime
 
-from PySide6.QtCore import QMimeData, QThread, Qt, Signal
+from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtGui import QDrag
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QProgressBar, QPushButton, QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from ui.widgets import gate_push, remember_sizes
 from core import perms, quiet
 from core.scp import safe_name                                       # one rule for every name a device sends
+from core.threads import Thread
 
 MIME = "application/x-toner-files"            # a drag from one of the two lists: {"side": "local"|"remote", "paths": [...]}
 NOT_CONNECTED = "Connect the session to browse the device's files."
@@ -202,7 +203,7 @@ class RemoteFs:
 
 
 # =============================================================================== the worker
-class Worker(QThread):
+class Worker(Thread):
     """Runs one job at a time against the device (and this computer's disk for copies), off the UI thread."""
     done = Signal(object, object, object)       # job id, result, error (an Exception, or None)
     progress = Signal(str, int, int)            # text, done, total (bytes of the file being copied; total 0 = unknown)

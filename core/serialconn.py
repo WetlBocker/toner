@@ -2,8 +2,9 @@
 resize, stop) for a COM port, or a serial server reached over the network (socket://host:port, rfc2217://host:port)."""
 import threading
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Signal
 from core import quiet
+from core.threads import Thread
 
 try:
     import serial
@@ -36,7 +37,7 @@ def friendly(port, e):
     return f"The serial port stopped working: {text[:140]}"
 
 
-class SerialSession(QThread):
+class SerialSession(Thread):
     data = Signal(bytes)
     closed = Signal(str)
 

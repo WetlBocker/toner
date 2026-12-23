@@ -5,13 +5,14 @@ import threading
 from datetime import datetime
 
 import pyqtgraph as pg
-from PySide6.QtCore import QThread, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSpinBox,
                                QTableWidgetItem, QVBoxLayout, QWidget, QFrame)
 import paramiko
 from core import audit, db, fileserver, iperf, nettools, oui, perms, profiles, proxy, scp, vendors, wifi, xcopy
 from core import quiet
+from core.threads import Thread
 from ui import plots
 from ui.kit import CommandBar, FormGrid, Joined, StatusText, heading, when_empty
 from ui.tools import FORM, DevicePicker, OutputBox, Runner, reset_button, tool_form, tool_page
@@ -554,7 +555,7 @@ class IperfTab(QWidget):
 
 
 # =============================================================================== Wi-Fi scanner
-class WifiWorker(QThread):
+class WifiWorker(Thread):
     done = Signal(list, str, object)
 
     def run(self):
@@ -659,7 +660,7 @@ class WifiTab(QWidget):
 
 
 # =============================================================================== SCP (to and from a device)
-class ScpWorker(QThread):
+class ScpWorker(Thread):
     line = Signal(str)
     progress = Signal(int, int)
     finished_ok = Signal(bool)

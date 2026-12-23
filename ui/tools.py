@@ -5,12 +5,13 @@ from datetime import datetime
 from pathlib import Path
 
 import keyring
-from PySide6.QtCore import QObject, QProcess, QStandardPaths, QThread, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, QProcess, QStandardPaths, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontDatabase
 from PySide6.QtWidgets import (QAbstractItemView, QApplication as _QApp, QCheckBox, QComboBox, QCompleter, QFileDialog, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from core import db, nettools, perms, profiles, reach, sealedfile, sessionlog, snmp, vendors
+from core.threads import Thread
 from ui import theme
 from ui.kit import CommandBar, FormGrid, Joined, StatusText, when_empty
 from ui.settings_base import offer
@@ -352,7 +353,7 @@ class DiagnosticsTab(QWidget):
             self.tcp.wait(6000)
 
 
-class TcpPing(QThread):
+class TcpPing(Thread):
     """Ping with Through the proxy (TCP) ticked: four TCP connections to the management port, a second apart."""
     line = Signal(str)
 
@@ -475,7 +476,7 @@ class ScanTab(QWidget):
 
 
 # ---------------------------------------------------------------- subnet calculator
-class Call(QThread):
+class Call(Thread):
     """Runs one function off the window thread and hands back what it returned, or the exception."""
     done = Signal(object)
 
@@ -752,12 +753,12 @@ class SubnetTab(QWidget):
 
 
 # ---------------------------------------------------------------- SNMP
-class SnmpWorker(QThread):
+class SnmpWorker(Thread):
     rows = Signal(list)
     done = Signal(object)
 
-    def __init__(self, args, parent=None):
-        super().__init__(parent)
+    def __init__(self, args):
+        super().__init__()
         self.args, self.cancel = args, threading.Event()
 
     def run(self):
@@ -966,7 +967,7 @@ class SnmpTab(QWidget):
         self.stop.setEnabled(True)
         args = (host, self.port.value(), self.credentials(), op, self.oid.text(), self.timeout.value(),
                 self.retries.value(), self.max_rows.value())
-        self.worker = SnmpWorker(args, self)
+        self.worker = SnmpWorker(args)
         self.worker.rows.connect(self._rows)
         self.worker.done.connect(self._finished)
         self.worker.start()

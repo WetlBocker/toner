@@ -5,13 +5,14 @@ the inventory's own device actions. The data comes from core/topology (discovery
 import csv
 from datetime import datetime
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPainterPathStroker, QPen
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView,
                                QGridLayout, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from core import db, perms, topology
+from core.threads import Thread
 from ui import icons, theme
 from ui import status as st
 from ui.kit import CommandBar
@@ -624,7 +625,7 @@ class DetailCard(QFrame):
 
 
 # =============================================================================== the tab
-class TopologyWorker(QThread):
+class TopologyWorker(Thread):
     done = Signal(list, list, dict)
     step = Signal(str)
 

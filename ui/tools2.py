@@ -6,13 +6,14 @@ from collections import deque
 from datetime import datetime
 
 import pyqtgraph as pg
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QFrame)
 from core import audit, cmdrun, custom, db, discovery, listeners, nettools, oui, perms, pinger, profiles, reach, snmp
 from core import proxy, topology, vendors
+from core.threads import Thread
 from ui import plots
 from ui.kit import CommandBar, Joined, StatusText, heading, when_empty
 from ui.tools import DevicePicker, reset_button, tool_form, tool_page
@@ -52,7 +53,7 @@ def _primary(text):
 
 
 # =============================================================================== Discovery
-class DiscoveryWorker(QThread):
+class DiscoveryWorker(Thread):
     found = Signal(dict)
     progress = Signal(int, int)
     done = Signal(list)
@@ -528,7 +529,7 @@ class MtrTab(QWidget):
 
 
 # =============================================================================== Command runner
-class CommandWorker(QThread):
+class CommandWorker(Thread):
     one = Signal(dict)
     done = Signal(list)
 
@@ -882,7 +883,7 @@ class CommandRunnerTab(QWidget):
             out["output_shown"] = shown[-20000:]
         return out
 
-class TlsWorker(QThread):
+class TlsWorker(Thread):
     done = Signal(object)
 
     def __init__(self, fn):

@@ -116,11 +116,6 @@ class WhoisDialog(QDialog):
         self.get.hide()
         self.where.setText(place_html(place(self.ip)))
 
-    def closeEvent(self, e):
-        if self.worker is not None:
-            self.worker.wait(2000)
-        super().closeEvent(e)
-
 
 def whois_popup(parent, ip):
     dlg = WhoisDialog(ip, parent)

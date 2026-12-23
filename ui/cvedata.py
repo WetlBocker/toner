@@ -6,7 +6,7 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from core import cvedb, db
-from ui.geodata import Download, _running
+from ui.geodata import Download
 
 EVERY = (("scan", "Before every scan"), ("daily", "Once a day"), ("weekly", "Once a week"), ("manual", "Only when I press Update now"))
 
@@ -56,10 +56,8 @@ class CveDatabase(QWidget):
         self.bar.setRange(0, 0)
         self.bar.show()
         self.worker = w = Download(cvedb.update)
-        _running.add(w)
         w.progress.connect(self._progress)
         w.finished.connect(self._finished)
-        w.finished.connect(lambda: _running.discard(w))
         QCoreApplication.instance().aboutToQuit.connect(w.stop)
         w.start()
 

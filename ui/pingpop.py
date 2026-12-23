@@ -78,11 +78,11 @@ class PingPopup(QDialog):
         self.result.setText(summary(self.times) if self.times else "")
         self.again.setEnabled(True)
 
-    def closeEvent(self, e):
-        if self.worker is not None and self.worker.isRunning():
+    def done(self, r):
+        """OK, Escape and the X all end here (Qt sends no closeEvent for the first two): the echoes still to come are not sent."""
+        if self.worker is not None:
             self.worker.stop()
-            self.worker.wait(3000)
-        super().closeEvent(e)
+        super().done(r)
 
 
 def ping_popup(parent, name, host):

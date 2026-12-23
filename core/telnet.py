@@ -4,9 +4,10 @@ import re
 import socket
 import threading
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Signal
 
 from core import proxy
+from core.threads import Thread
 
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
 ECHO, SGA, TTYPE, NAWS = 1, 3, 24, 31
@@ -112,7 +113,7 @@ class TelnetFilter:
         return _CR_ALONE.sub(b"\r\n", data).replace(b"\xff", b"\xff\xff")
 
 
-class TelnetSession(QThread):
+class TelnetSession(Thread):
     data = Signal(bytes)
     closed = Signal(str)
 

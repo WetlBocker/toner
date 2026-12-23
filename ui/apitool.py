@@ -3,7 +3,7 @@ the right. The thinking (building, sending, storing) is in core/apitool.py; this
 import json
 import threading
 
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QVBoxLayout, QWidget)
 
 from core import apitool as A, db, perms, profiles
+from core.threads import Thread
 from ui import status as st, theme
 from ui.kit import CommandBar
 from ui.settings_base import offer
@@ -256,7 +257,7 @@ class VariablesPanel(QWidget):
 
 
 # ---------------------------------------------------------------- the worker
-class SendWorker(QThread):
+class SendWorker(Thread):
     done = Signal(dict)
 
     def __init__(self, prepared):

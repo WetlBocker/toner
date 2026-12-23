@@ -5,7 +5,7 @@ Everything here acts through its own buttons (Test connection, Use this vault), 
 notSetting. Secret fields are never shown: they read 'saved in the vault - leave blank to keep it' when one is kept."""
 import os
 
-from PySide6.QtCore import QThread, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QStackedWidget,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
 
 from core import audit, db, extstore, extvault, orgs, passvault
 from core.platforms import exe as platform_exe
+from core.threads import Thread
 from ui import theme
 from ui.apitool import CellEditDelegate
 from ui.brandicons import vault_icon
@@ -37,11 +38,11 @@ def _quiet(w):
     return w
 
 
-class _Tester(QThread):
+class _Tester(Thread):
     done = Signal(bool, str, object)
 
-    def __init__(self, kind, cfg, secrets, parent=None):
-        super().__init__(parent)
+    def __init__(self, kind, cfg, secrets):
+        super().__init__()
         self.args = (kind, cfg, secrets)
 
     def run(self):
@@ -49,7 +50,7 @@ class _Tester(QThread):
         self.done.emit(ok, text, conn)
 
 
-class _Lister(QThread):
+class _Lister(Thread):
     """Asks the manager which Toner collections belong to no organization Toner has now (off the window thread)."""
     done = Signal(object)                                  # [(name, items)] or an ExtError
 
@@ -409,7 +410,7 @@ class VaultSection(QWidget):
         kind, cfg, secrets = self._values()
         self.status.setText(f"Connecting to {extvault.LABELS[kind]}...")
         self.test_btn.setEnabled(False)
-        self.tester = _Tester(kind, cfg, secrets, self)
+        self.tester = _Tester(kind, cfg, secrets)
         self.tester.done.connect(lambda ok, text, conn, k=kind, c=cfg, s=secrets: self._tested(ok, text, conn, k, c, s))
         self.tester.start()
 
@@ -427,7 +428,7 @@ class VaultSection(QWidget):
         kind = extstore.active()
         self.status.setText(f"Asking {extvault.LABELS[kind]} for its {extvault.CONTAINER_WORD[kind].lower()}s...")
         self.orphans_btn.setEnabled(False)
-        self.lister = _Lister(self)
+        self.lister = _Lister()
         self.lister.done.connect(lambda found, k=kind: self._orphans_listed(k, found))
         self.lister.start()
 

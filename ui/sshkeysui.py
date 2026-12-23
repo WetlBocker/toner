@@ -2,13 +2,14 @@
 import os
 
 import paramiko
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from core import audit, db, perms, profiles, scp, sshkeys, vendors
 from ui.widgets import gate_push
 from core import quiet
+from core.threads import Thread
 from ui.opensslui import _Base, _secret, _text
 from ui.kit import CommandBar, Joined, heading
 from ui.tools import DevicePicker, OutputBox, _row, tool_form, tool_page
@@ -314,7 +315,7 @@ class ReadKey(_Base):
 
 
 # =============================================================================== put a public key on a device
-class DeployWorker(QThread):
+class DeployWorker(Thread):
     line = Signal(str)
     finished_ok = Signal(bool)
 

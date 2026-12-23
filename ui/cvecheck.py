@@ -1,10 +1,11 @@
 """Check CVEs (the Scanning page): whether the devices shown are affected by CVEs the user enters, from the same sources as Scan
 (core.advisories.check_all). The answers show here only: they are not saved and not part of the Scanning list or its reports."""
-from PySide6.QtCore import QThread, QUrl, Signal
+from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
 
 from core import advisories
+from core.threads import Thread
 from ui.detaillist import DetailList
 
 TITLE = "Check CVEs"
@@ -19,7 +20,7 @@ def checking(cves, devices):
     return f"Checking {n} CVE{'s' if n != 1 else ''} on {m} device{'s' if m != 1 else ''}..."
 
 
-class CheckWorker(QThread):
+class CheckWorker(Thread):
     batch = Signal(list)
 
     def __init__(self, devices, cves):

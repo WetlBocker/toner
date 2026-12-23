@@ -3,12 +3,13 @@ import json
 import threading
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from core import ansible as AN, audit, db, perms
+from core.threads import Thread
 from ui import status as st
 from ui.nav import PageStack
 from ui.kit import CommandBar, heading
@@ -49,7 +50,7 @@ def confirm_text(playbook, devices):
             "To see what would change without changing it, cancel and tick 'Check mode'.\n\nRun it?")
 
 
-class _RunWorker(QThread):
+class _RunWorker(Thread):
     line = Signal(str)
     done = Signal(object)                       # the result dict, or the exception that stopped the run
 

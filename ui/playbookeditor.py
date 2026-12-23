@@ -1,12 +1,13 @@
 """The playbook editor (Tools > Playbook Editor): the library of playbooks, a YAML editor that checks as you type, and Ansible's own syntax check."""
 import re
 
-from PySide6.QtCore import QRegularExpression, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QRegularExpression, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QKeySequence, QShortcut, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from core import ansible as AN, audit
+from core.threads import Thread
 from ui import theme
 from ui.kit import CommandBar, heading
 from ui import status as st
@@ -126,7 +127,7 @@ class NewPlaybookDialog(QDialog):
         return self.name.text().strip(), self.template.currentData()
 
 
-class _CheckWorker(QThread):
+class _CheckWorker(Thread):
     line = Signal(str)
     done = Signal(object)
 

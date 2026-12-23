@@ -1,10 +1,11 @@
 """Configs section: back devices up, browse versions, see what changed, search every stored configuration."""
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from core import audit, backup, db, display, scope
+from core.threads import Thread
 from ui import theme
 from ui.kit import CommandBar
 from ui.widgets import EmptyHint, filling, remember_sizes
@@ -34,7 +35,7 @@ class DiffHighlighter(QSyntaxHighlighter):
         self.setFormat(0, len(text), fmt)
 
 
-class BackupWorker(QThread):
+class BackupWorker(Thread):
     one = Signal(object)                 # a Result as each device finishes
     done = Signal(list)
 
