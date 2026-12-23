@@ -83,7 +83,8 @@ inv.orgs_created.connect(lambda: fired.append(1))
 import PySide6.QtWidgets as QW
 QW.QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (csv, ""))
 toasts = []
-INV.toast = lambda w, text, *a, **k: toasts.append(text)
+import ui.inventoryfiles
+ui.inventoryfiles.toast = lambda w, text, *a, **k: toasts.append(text)
 inv.import_file()
 delta = next((o["id"] for o in orgs.list_orgs() if o["name"] == "Delta"), None)
 check("the import made the Delta organization", delta is not None, [o["name"] for o in orgs.list_orgs()])

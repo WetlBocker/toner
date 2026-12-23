@@ -141,7 +141,7 @@ app = QApplication.instance() or QApplication([])
 WARNED = []
 QMessageBox.warning = staticmethod(lambda *a, **k: WARNED.append(a[2]))
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
-import ui.inventory as I
+import ui.inventory as I, ui.devicedialog as DD
 for v in ("fortinet", "paloalto"):
     g = I.DeviceDialog(); g.show(); app.processEvents()
     g.vendor.setCurrentIndex(g.vendor.findData(v)); app.processEvents()
@@ -161,13 +161,13 @@ g = I.DeviceDialog(); g.show(); app.processEvents()
 g.vendor.setCurrentIndex(g.vendor.findData("fortinet")); app.processEvents()
 g.name.setText("fg-test"); g.host.setText("10.3.3.4"); g.username.setText("admin"); g.ssh_pw.setText("typed-only")
 seen = []
-real_run_one = I.run_one
-I.run_one = lambda d, *a, **k: seen.append(d) or [R(d["name"], "cpu", "OK", "1")]
-import ui.inventory
-ui.inventory.toast = lambda *a, **k: None
-I.nettools.resolve_host = lambda h: h
+real_run_one = DD.run_one
+DD.run_one = lambda d, *a, **k: seen.append(d) or [R(d["name"], "cpu", "OK", "1")]
+import ui.inventory  # noqa
+DD.toast = lambda *a, **k: None
+DD.nettools.resolve_host = lambda h: h
 g.test()
-I.run_one = real_run_one
+DD.run_one = real_run_one
 check("Test sends the SSH password typed but not saved yet", seen and profiles.ssh_secret(seen[0]) == "typed-only" and profiles.api_secret(seen[0]) == "", seen)
 g.reject()
 

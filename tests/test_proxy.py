@@ -343,7 +343,7 @@ sp_ = S.SettingsTab(); check("it has its own page in Settings", any(p.title == "
 db.set_setting("proxy", {**proxy.DEFAULTS})
 
 print("== UI: the device dialog")
-import ui.inventory as I
+import ui.inventory as I, ui.devicedialog as DD
 dd = I.DeviceDialog(); dd.vendor.setCurrentIndex(dd.vendor.findData("cisco"))
 check("a normal device offers the proxy choice, details hidden until needed", dd.access.isRowVisible(dd.proxy_mode) and not dd.access.isRowVisible(dd.proxy_host) and dd.values()["proxy"] == "")
 dd.proxy_mode.setCurrentIndex(dd.proxy_mode.findData("custom"))
@@ -368,8 +368,8 @@ tdlg = I.DeviceDialog(); tdlg.vendor.setCurrentIndex(tdlg.vendor.findData("cloud
 tdlg.proxy_mode.setCurrentIndex(tdlg.proxy_mode.findData("custom")); tdlg.proxy_host.setText("127.0.0.1"); tdlg.proxy_port.setValue(hp.port); tdlg.proxy_pw.setText("typed")
 hp.log.clear(); seen = []
 import core.runner as _r
-orig_run = I.run_one; I.run_one = lambda d, th, o: (seen.append((d.get("proxy"), d.get("_proxy_secret"))), [])[1]
-tdlg.test(); I.run_one = orig_run
+orig_run = DD.run_one; DD.run_one = lambda d, th, o: (seen.append((d.get("proxy"), d.get("_proxy_secret"))), [])[1]
+tdlg.test(); DD.run_one = orig_run
 check("Test connection uses the proxy being edited, including a password not saved yet", seen and json.loads(seen[0][0])["host"] == "127.0.0.1" and seen[0][1] == "typed", seen)
 
 print("== the app-wide places also honour the setting")
