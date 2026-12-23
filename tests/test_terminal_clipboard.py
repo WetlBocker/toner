@@ -6,6 +6,7 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import os, sys, time
+from _leave import leave
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = SP + (r"\tc%d.db").replace("\\", os.sep) % int(time.time()); os.environ["APPDATA"] = SP
 from core import db
 db.init()
@@ -73,4 +74,4 @@ for kind in ("ssh", "telnet", "serial"):
     pane.up = False; pane.hide()
 
 print(f"\n{ok} passed, {bad} failed")
-sys.stdout.flush(); os._exit(1 if bad else 0)
+leave(1 if bad else 0)

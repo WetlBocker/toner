@@ -7,6 +7,7 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import os, subprocess, sys, time
+from _leave import leave
 CASES = ["close", "unsaved", "vault", "settings", "running", "firmware", "both", "bg", "tray_no", "tray_yes", "signout", "locked_tray", "update",
          "discard_unsaved", "discard_vault", "discard_settings"]
 if len(sys.argv) < 2:
@@ -30,7 +31,7 @@ from core import datakey, db, session
 PW = "correct horse battery 42"
 datakey.create("Admin", PW); db.init()
 session.sign_out(); session.sign_in("admin", PW)
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication, QMessageBox
 app = QApplication([])
 import app as A
@@ -115,7 +116,4 @@ elif case == "update":
     w.settings.unsaved_count = lambda: 1
     w.about.quit_requested.emit(); spin(300)
     check("update path quits though the close was refused", bool(quits), str(quits))
-# What deleteLater() queued goes now. Left in the queue, Windows deletes it while the process ends, after Python is gone: the cases crashed there,
-# and now and then the crash became the exit code.
-QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-os._exit(0)
+leave()

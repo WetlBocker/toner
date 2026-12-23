@@ -96,7 +96,7 @@ bk = db.dkey("b", acme)
 check("the organization's device is keyed for Global", bk != "b" and "@@" in bk, bk)
 
 w = H.HistoryTab()
-w.resize(1100, 700)
+w.resize(1500, 900)                     # (the charts are a third of the page: wide enough that every dial is in view, and so drawn)
 w.chart_tabs.setCurrentIndex(1)
 w.show()
 QApplication.processEvents()

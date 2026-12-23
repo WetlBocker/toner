@@ -178,6 +178,8 @@ QPlainTextEdit, QTextEdit { padding: %(pad_text)s; }
 QLineEdit[asText="true"], QLineEdit[asText="true"]:hover, QLineEdit[asText="true"]:focus { background: transparent; border: 0; padding: 0; min-height: 0; }
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover { background: %(hover)s; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { background: %(input)s; border: 2px solid %(ring)s; padding: %(pad_input_ring)s; }
+/* text to read, not to type in, is framed as a card is */
+QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { border-color: %(border)s; }
 QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid %(ring)s; padding: %(pad_text_ring)s; }
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: %(muted)s; background: %(bg)s; border-color: %(border)s; }
 QComboBox { padding-right: 26px; }
@@ -329,6 +331,11 @@ QMenu::item:disabled { color: %(muted)s; }
 QMenu::separator { height: 1px; background: %(border)s; margin: 5px 8px; }
 
 QSplitter::handle { background: transparent; }
+/* two panes are as far apart as two cards; the line that shows where to drag appears under the mouse */
+QSplitter::handle:horizontal { width: 16px; }
+QSplitter::handle:vertical { height: 16px; }
+QSplitter::handle:horizontal:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 transparent, stop:0.42 transparent, stop:0.43 %(scroll)s, stop:0.57 %(scroll)s, stop:0.58 transparent, stop:1 transparent); }
+QSplitter::handle:vertical:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 transparent, stop:0.42 transparent, stop:0.43 %(scroll)s, stop:0.57 %(scroll)s, stop:0.58 transparent, stop:1 transparent); }
 QSlider::groove:horizontal { height: 4px; background: %(surface2)s; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: %(accent)s; border-radius: 2px; }
 QSlider::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; background: %(surface)s; border: 2px solid %(accent)s; border-radius: 8px; }

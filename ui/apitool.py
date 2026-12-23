@@ -547,7 +547,6 @@ class ApiTesterTab(QWidget):
         self.split.setStretchFactor(0, 1)
         self.split.setStretchFactor(1, 3)
         remember_sizes(self.split, "api_tester")
-        self.split.setHandleWidth(16)
         lay = QVBoxLayout(self)
         lay.addWidget(self.split, 1)
 

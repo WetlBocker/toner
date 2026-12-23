@@ -2,8 +2,8 @@
 isn't, the columns share the width (none narrower than its heading, the widest give way first, cut-off text shows in full on hover).
 Every column can always be dragged, and a column the person dragged keeps its width until the view closes. Qt cannot drag a section set
 to ResizeToContents or Stretch, so sections are Interactive and the fitting is done here. A view can name the columns that say which row
-is which (view.fit_keep = (0,)): those keep their text, up to two fifths of the width, and the others share what is left. A view can name
-the column that takes any width left over (view.fit_fill = 1), so the table fills its frame. A view that sizes its own columns
+is which (view.fit_keep = (0,)): those keep their text, up to two fifths of the width, and the others share what is left. Width left
+over goes to the last column, so the lines between rows run the whole width of the frame, or to the one a view names (view.fit_fill = 1). A view that sizes its own columns
 sets the property fitSkip (view.setProperty("fitSkip", True)) and is left alone: none of the above applies to it."""
 import weakref
 
@@ -120,7 +120,10 @@ class _Fitter(QObject):
         keep = getattr(view, "fit_keep", ())                        # the column that names the row (a view says which): its text stays, up to
         heads = [max(h, min(w, room * 2 // 5)) if c in keep else h for c, h, w in zip(cols, heads, content)]    # two fifths of the width
         widths = fit_widths(content, heads, room)
-        fill = getattr(view, "fit_fill", None)                      # a view says which column takes the width the others leave
+        fill = getattr(view, "fit_fill", None)                      # which column takes the width the others leave: the one the view says,
+        if fill not in cols:                                        # else the last one (not when it holds buttons: they would stretch)
+            last = max(cols, key=head.visualIndex)
+            fill = last if pads[cols.index(last)] is None else None
         if fill in cols and sum(widths) < room:
             widths[cols.index(fill)] += room - sum(widths)
         self.busy = True
