@@ -5,12 +5,13 @@ its proxy (Through the proxy (TCP)) instead of ICMP, as core.reach does it."""
 import threading
 import time
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Signal
 
 from core import pinger
+from core.threads import Thread
 
 
-class PingWorker(QThread):
+class PingWorker(Thread):
     sample = Signal(int, object)                  # (echo number from 1, milliseconds or None for a lost reply)
 
     def __init__(self, host, count=None, interval=1.0, timeout_ms=1000, tcp_dev=None):

@@ -4,7 +4,7 @@ import threading
 
 import math
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QDesktopServices, QTextCursor, QTextDocumentFragment
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit,
                                QPushButton, QTableWidget, QTableWidgetItem, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget)
@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from core import db
 from core import assistant as AI
 from core.assistant import agent, store, tools as T
+from core.threads import Thread
 from ui import brandicons, motion, theme
 from ui.kit import CommandBar, heading
 from ui.panels import fit_rows
@@ -42,7 +43,7 @@ def sources_text(sources):
     return "Sources: " + ", ".join(f"{t or urlsplit(u).hostname or u} ({urlsplit(u).hostname or u})" for t, u in sources)
 
 
-class Worker(QThread):
+class Worker(Thread):
     event = Signal(str, object)
 
     def __init__(self, conv_id, org, question, screen):

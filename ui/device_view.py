@@ -2,7 +2,7 @@
 import json
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QThread, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
@@ -10,6 +10,7 @@ from core import backup, db, display, perms, profiles, sessions, snmp, unifikids
 from core.chartkinds import over_time_kind, shown_name, stored_names
 from core.firmware import human_size
 from core.runner import run_one
+from core.threads import Thread
 from ui.history import scale_key
 from ui.kit import CommandBar, StatusText, heading
 from ui.overtime import EMPTY, CheckPanels, config_switch, config_text, config_text_view
@@ -21,7 +22,7 @@ from ui import chartspec, status as st, theme
 from ui.webchart import ChartView, fit_text
 
 
-class _Job(QThread):
+class _Job(Thread):
     done = Signal(object)
 
     def __init__(self, fn):

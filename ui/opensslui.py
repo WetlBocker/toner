@@ -1,18 +1,19 @@
 """Tools > OpenSSL: keys, CSRs and certificates, reading and converting them, hashes, and a real openssl.exe if there is one."""
 import os
 
-from PySide6.QtCore import QProcess, QThread, Signal
+from PySide6.QtCore import QProcess, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 from core import audit, db, openssl
+from core.threads import Thread
 from ui.kit import CommandBar, Joined, heading
 from ui.tools import OutputBox, Runner, tool_form, tool_page
 from ui.tools2 import _muted, _primary
 from ui.settings_base import offer
 
 
-class _Work(QThread):
+class _Work(Thread):
     """Runs one function off the window thread (a 4096-bit key takes seconds); done carries the result or the exception."""
     done = Signal(object)
 

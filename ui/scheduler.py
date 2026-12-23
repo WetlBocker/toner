@@ -7,9 +7,10 @@ background, are stored in their own files and alert as usual. Archived organizat
 import logging
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from core import db, scansched
+from core.threads import Thread
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ def _alive(saved):
     return None if saved and not alive else alive
 
 
-class _Background(QThread):
+class _Background(Thread):
     """One organization's scheduled checks or backups, while another organization is being looked at."""
     finished_run = Signal(list, list)                 # results, device names
 
@@ -48,7 +49,7 @@ class _Background(QThread):
         self.finished_run.emit(results, [d["name"] for d in devices])
 
 
-class ScanJob(QThread):
+class ScanJob(Thread):
     """The scheduled scan of every organization (Settings > Scanning), on a thread of its own: the Scanning page shows one organization."""
     current = None
 

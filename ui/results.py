@@ -1,11 +1,12 @@
 import time
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 from core import db, display, reports, scope
 from core.alerts import base as device_of
 from core.runner import run_all
+from core.threads import Thread
 from drivers.base import SEVERITY, Result, is_problem
 from ui.columns import ColumnChooser
 from ui import status as st
@@ -50,7 +51,7 @@ OPEN_TIP = "Double-click to open the advisory page"
 AUTO_OPEN = 0                        # devices opened by themselves when a run ends or the page loads: none, every row starts closed (the user's wish)
 
 
-class Worker(QThread):
+class Worker(Thread):
     batch = Signal(list)
     check = Signal(str, str)                   # (device name, check): a row is made (from a pool thread; Qt queues it to the window)
 

@@ -2,7 +2,7 @@
 Devices, Image server, Check devices, Clean up, Images, Transfer. The work is in core/firmware.py; this is the page."""
 import threading
 
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
                                QMessageBox, QProgressBar, QPushButton, QRadioButton, QSpinBox, QStackedWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, 
 from core import db, firmware as fw, perms
 from ui.widgets import gate_push
 from core import quiet
+from core.threads import Thread
 from ui.finder import FilterButton, SearchBox, device_sections, shown_devices
 from ui.kit import FormGrid, Joined
 from ui.tools import FORM, _row, tool_form
@@ -28,7 +29,7 @@ AT_ONCE_TIP = ("How many devices copy their image at the same time. Each one pul
                "can slow every copy on a slow link. A change applies to devices that are still waiting.")
 
 
-class Job(QThread):
+class Job(Thread):
     """Runs one function off the window's thread and hands back (result, error)."""
     done = Signal(object, object)
 
@@ -409,7 +410,7 @@ class ServerStep(QWidget):
 
 
 # =============================================================================== step 3: Check devices
-class CollectJob(QThread):
+class CollectJob(Thread):
     """Reads every device (core.firmware.collect_many, up to 8 at once) and hands each result back as it finishes."""
     result = Signal(object)
 
@@ -528,7 +529,7 @@ class CheckStep(QWidget):
 
 
 # =============================================================================== step 4: Clean up
-class CleanupJob(QThread):
+class CleanupJob(Thread):
     """Deletes what was confirmed, device by device (up to 8 at once), reporting each file as it goes."""
     item = Signal(str, object, str)                         # device key, 'install' or (fs, name), status
 
@@ -798,7 +799,7 @@ class ImagesStep(QWidget):
 
 
 # =============================================================================== step 6: Transfer
-class TransferJob(QThread):
+class TransferJob(Thread):
     """Copies to every chosen device, `limit` at once (Simultaneous Transfers, which may change while it runs), in list order,
     reporting each step as it goes."""
     step = Signal(str, str, object, str)                     # device key, step, (done, total) or None, detail
@@ -841,7 +842,7 @@ class TransferJob(QThread):
             list(pool.map(one, range(len(self.work)), self.work))
 
 
-class RetryJob(QThread):
+class RetryJob(Thread):
     """After Verify: saves one device's configuration and runs install add again (fw.save_and_install)."""
     step = Signal(str, str, object, str)
 

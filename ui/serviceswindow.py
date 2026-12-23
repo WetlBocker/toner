@@ -1,11 +1,12 @@
 """A Windows computer's services in a window of their own: list them, search, and start, stop or restart the ones you choose."""
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout)
 from ui.signin import SignInDialog
 
 from core import audit, perms, profiles, winservices
+from core.threads import Thread
 from ui import status as st
 from ui import theme
 from ui.widgets import filling, gate_push
@@ -15,7 +16,7 @@ FILTERS = ["All services", "Running", "Stopped", "Automatic but not running"]
 _SHOWN = {"auto": "Auto", "delayed": "Auto (Delayed)", "manual": "Manual", "disabled": "Disabled"}      # what the Startup column says for each type
 
 
-class _Job(QThread):
+class _Job(Thread):
     done = Signal(object)
 
     def __init__(self, fn):

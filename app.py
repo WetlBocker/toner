@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QSplitter, QSystemTrayIcon
-from core import agents, audit, checks, db, demarc, dircheck, display, legacyssh, notify, paths, perms, reports, roles, session, sessionlog, sessions, trends, trust, tunnel, updates
+from core import agents, audit, checks, db, demarc, dircheck, display, legacyssh, notify, paths, perms, reports, roles, session, sessionlog, sessions, threads, trends, trust, tunnel, updates
 from ui import theme
 from ui.about import AboutTab
 from ui.configs import ConfigsTab
@@ -1303,12 +1303,13 @@ def main():
         first = False
         if win is None:                            # the person quit at the sign-in page
             session.sign_out()
-            sys.exit(0)
+            threads.leave(0)
         code = app.exec()
         tunnel.close_all()
         log.info("Toner stopped" if not win._signing_out else "Signed out")
         if not win._signing_out:
-            sys.exit(code)
+            threads.leave(code)
+        threads.hush()                             # what is still going outlives the window and says nothing more to it
         from core import extstore
         extstore.stop()                            # the password manager's rounds belong to the session that ended
         win.deleteLater()

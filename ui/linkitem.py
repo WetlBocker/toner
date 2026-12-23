@@ -2,11 +2,12 @@
 1Password) instead of typing the password into Toner. Toner keeps a stored copy as a fallback (core/extstore.py).
 
 Shown only while a password manager is chosen in Settings > Security."""
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from core import extstore, extvault, passvault
+from core.threads import Thread
 
 KEEP = object()                              # the link as it was (nothing chosen in the window)
 
@@ -16,11 +17,11 @@ def wanted():
     return passvault.is_open() and extstore.active() != "toner"
 
 
-class _Search(QThread):
+class _Search(Thread):
     found = Signal(list, str)
 
-    def __init__(self, text, parent=None):
-        super().__init__(parent)
+    def __init__(self, text):
+        super().__init__()
         self.text = text
 
     def run(self):
@@ -71,7 +72,7 @@ class LinkDialog(QDialog):
         if self.worker is not None and self.worker.isRunning():
             return
         self.note.setText(f"Connecting to {self.label}...")
-        self.worker = _Search(self.query.text().strip(), self)
+        self.worker = _Search(self.query.text().strip())
         self.worker.found.connect(self._show)
         self.worker.start()
 
@@ -91,11 +92,6 @@ class LinkDialog(QDialog):
     def chosen(self):
         sel = self.list.selectedItems()
         return sel[0].data(0, Qt.ItemDataRole.UserRole) if sel else None
-
-    def done(self, r):
-        if self.worker is not None:
-            self.worker.wait(100)
-        super().done(r)
 
 
 class LinkRow(QWidget):

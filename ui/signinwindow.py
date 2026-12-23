@@ -9,7 +9,7 @@ password or PIN is right, on the key page (and on Linux and macOS the key's own 
 import threading
 import webbrowser
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QStackedWidget,
                                QVBoxLayout)
 
@@ -17,6 +17,7 @@ import json
 import os
 
 from core import audit, datakey, db, directory, dirsignin, duo, fidokey, oidc, passvault, passwords, perms, pinslot, session
+from core.threads import Thread
 from ui import theme
 from ui.keyask import KeyAsk
 
@@ -219,7 +220,7 @@ class Wait(QObject):
         self.button.setEnabled(False)
 
 
-class Job(QThread):
+class Job(Thread):
     """Runs one function off the window's thread and hands back (job, result, error), as ui/firmware.py's Job does."""
     done = Signal(object, object, object)
 

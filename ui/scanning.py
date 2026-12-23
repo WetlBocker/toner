@@ -4,11 +4,12 @@ import os
 import re
 from datetime import datetime
 
-from PySide6.QtCore import QThread, QUrl, Signal
+from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenu, QPushButton, QTreeWidgetItem, QWidget
 
 from core import advisories, db, reports, scope
+from core.threads import Thread
 from ui import chartspec, cvecheck
 from ui.theme import SPACE
 from ui.finder import listed_devices, shown_devices
@@ -22,7 +23,7 @@ REPORT_TITLE = "Toner Vulnerability Report"
 FIXED_BUILD = re.compile(r"(?:^| )Fixed in build (\S+?)[.,](?:\s|$)")
 
 
-class ScanWorker(QThread):
+class ScanWorker(Thread):
     batch = Signal(list)
 
     def __init__(self, devices):

@@ -5,11 +5,12 @@ import sys
 import threading
 from importlib import metadata
 
-from PySide6.QtCore import QThread, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 from core import audit, cvedb, db, display, geodb, platforms, updates
+from core.threads import Thread
 from core.version import APP_NAME, LICENSE, TAGLINE, URL, VERSION
 from ui import logo
 
@@ -69,7 +70,7 @@ def _card():
     return f, lay
 
 
-class CheckWorker(QThread):
+class CheckWorker(Thread):
     done = Signal(str, object)                       # status ('available' | 'current' | 'none' | 'error'), Release or message
 
     def run(self):
@@ -81,7 +82,7 @@ class CheckWorker(QThread):
             self.done.emit("error", f"{type(e).__name__}: {e}")
 
 
-class DownloadWorker(QThread):
+class DownloadWorker(Thread):
     progress = Signal(int, int)
     done = Signal(bool, str, str)                    # ok, path or message, sha256
 
@@ -100,7 +101,7 @@ class DownloadWorker(QThread):
             self.done.emit(False, f"{type(e).__name__}: {e}", "")
 
 
-class RevertWorker(QThread):
+class RevertWorker(Thread):
     done = Signal(bool, str)                         # ok, message
 
     def __init__(self, item):

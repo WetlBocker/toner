@@ -3,16 +3,17 @@
 import os
 
 import keyring
-from PySide6.QtCore import QThread, QUrl, Signal
+from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QComboBox, QFileDialog, QLineEdit, QPushButton
 
 from core import ansible as AN, audit, db
+from core.threads import Thread
 from ui.kit import Switch
 from ui.settings_base import Page, note, result_line, row_of, spin
 
 
-class _Worker(QThread):
+class _Worker(Thread):
     """Runs one slow call (listing WSL distributions, testing a login) away from the window."""
     done = Signal(object)
 

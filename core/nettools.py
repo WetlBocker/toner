@@ -13,9 +13,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import paramiko
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Signal
 from core import legacyssh  # noqa: F401  (ssh-rsa and SHA-1 key exchange for older devices; see Settings > Security)
 from core import pinger, platforms, quiet, sealedfile
+from core.threads import Thread
 
 # ---------- input validation ----------
 # Targets must start with a letter or digit so they can never be read as a command-line option
@@ -252,7 +253,7 @@ def banner(sock, host, port):
     return words.decode("ascii").strip()[:100]
 
 
-class TcpScan(QThread):
+class TcpScan(Thread):
     """A TCP connect scan: `ports` on every address of `target`, or with no ports a sweep for live hosts. A scan of more than
     MAX_DIRECT connections looks for live hosts first and scans those."""
     line = Signal(str)
@@ -501,7 +502,7 @@ def looks_like_prompt(line):
     return line.endswith((">", "#", "$")) or low.endswith(("password:", "password", "passwd:"))
 
 
-class SshSession(QThread):
+class SshSession(Thread):
     """Interactive shell over SSH. Emits raw bytes for a terminal emulator to interpret. Waits for the device's first prompt
     before its first command; on a Cisco device that lands at a '>' prompt it enters enable mode with the enable password first."""
     data = Signal(bytes)

@@ -2,17 +2,17 @@
 Calculator and Settings > Connections."""
 import threading
 
-from PySide6.QtCore import QCoreApplication, QThread, Signal
+from PySide6.QtCore import QCoreApplication, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from core import geodb, updates
+from core.threads import Thread
 
 OFFER = ("Toner can show where a public address is without an API key, from DB-IP's free database: a 60 MB download that takes 125 MB on "
          "this computer and refreshes itself monthly. Places are then found on this computer, without asking anyone.")
-_running = set()                                             # downloads outlive the window that started them
 
 
-class Download(QThread):
+class Download(Thread):
     progress = Signal(int, int)
 
     def __init__(self, fetch):
@@ -65,10 +65,8 @@ class GetData(QWidget):
         self.bar.setRange(0, 0)
         self.bar.show()
         self.worker = w = Download(geodb.download)
-        _running.add(w)
         w.progress.connect(self._progress)
         w.finished.connect(self._finished)
-        w.finished.connect(lambda: _running.discard(w))
         QCoreApplication.instance().aboutToQuit.connect(w.stop)
         w.start()
 
