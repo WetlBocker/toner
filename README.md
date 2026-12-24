@@ -326,8 +326,9 @@ two-factor sign-in cannot be used.
 For **FortiGate**, the **Create API token on the firewall** button does the same over SSH (the SSH port in Settings), since FortiOS gives
 out keys only on its command line and web interface. Sign in with an administrator that has the `super_admin` profile and no two-factor
 sign-in; the password is not kept. Toner adds a REST API administrator called `toner` with Fortinet's read-only profile
-(`super_admin_readonly`) and fills in its key. One already called `toner` is left as it is and the new one gets a longer name. The token
-works from any address that reaches the management interface, so set **Trusted Hosts** for it in System > Administrators to limit it to this
+(`super_admin_readonly`) and fills in its key. An administrator already called `toner` is left as it is and the new one gets a longer name.
+If the firewall doesn't take Fortinet's profile, Toner adds a read-only one of its own, `toner_readonly`, and says so; it never uses a
+profile that can change something. The token works from any address that reaches the management interface, so set **Trusted Hosts** for it in System > Administrators to limit it to this
 computer. FortiOS may refuse a full configuration backup to a read-only token; store an SSH login on the device for those. The role needs
 permission to change devices, for this and for Proxmox. For other products paste a key made in their own interface.
 
