@@ -280,7 +280,9 @@ class EdgeItem(QGraphicsItem):
             pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))), width + 0.4)
         else:
             pen = QPen(QColor(t.get("accent", "#55b6d4")) if l.get("change") == "new" else QColor(t.get("muted", "#8d9ea8")), width + (1.0 if l.get("change") == "new" else 0))
-        if not l.get("both") and not l.get("group_link"):
+        if l.get("wireless"):
+            pen.setStyle(Qt.PenStyle.DashDotLine)
+        if l.get("oneway"):
             pen.setStyle(Qt.PenStyle.DashLine)
             if self.layer == "l2":
                 pen.setColor(QColor(ONE_WAY))
@@ -346,7 +348,7 @@ class LegendKey(QWidget):
             p.setBrush(QColor(self._colour))
             p.drawRoundedRect(QRectF(self.SAMPLE - 14, mid - 6, 12, 12), 3, 3)
         else:
-            style = {"dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine}.get(self._kind, Qt.PenStyle.SolidLine)
+            style = {"dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine, "air": Qt.PenStyle.DashDotLine}.get(self._kind, Qt.PenStyle.SolidLine)
             p.setPen(QPen(QColor(self._colour), 4 if self._kind == "thick" else 2, style))
             p.drawLine(QPointF(0, mid), QPointF(self.SAMPLE, mid))
         p.setPen(QColor(_t().get("muted", "#8d9ea8")))
@@ -465,6 +467,7 @@ class MapView(QGraphicsView):
         while self.legend_lay.count():
             w = self.legend_lay.takeAt(0).widget()
             if w:
+                w.hide()
                 w.deleteLater()
         for kind, colour, text in entries:
             key = LegendKey(kind, colour, text)
@@ -481,11 +484,11 @@ class MapView(QGraphicsView):
         devs = {d["key"]: d for d in db.list_devices()}
         for name, info in nodes.items():
             x, y = positions.get(name, (0, 0))
-            caption = short_name(name, opts.get("drop_domain", True)) if not info.get("group") else name.split(" » ", 1)[1]
+            caption, mac = topology.caption(name, info, opts.get("drop_domain", True)) if not info.get("group") else (name.split(" » ", 1)[1], "")
             dev = devs.get(name)
             sub = (dev.get("platform") or dev.get("details") or "") if opts.get("show_platform") and dev else ""
             if not sub and opts.get("show_ip", True):
-                sub = (dev.get("host") if dev else info.get("addr")) or ""
+                sub = (dev.get("host") if dev else info.get("addr") or mac) or ""
             n = NodeItem(name, roles.get(name, "unknown"), status.get(name, "") if info.get("inventory") else "", info.get("inventory", False),
                          caption, sub, info.get("count") if info.get("group") else None)
             n.setPos(x, y)
@@ -495,7 +498,7 @@ class MapView(QGraphicsView):
             self.boxes[name] = n
         for l in links:
             if l["a"] in self.boxes and l["b"] in self.boxes:
-                e = EdgeItem(self.boxes[l["a"]], self.boxes[l["b"]], l, self.layer, opts.get("short_ports", True), link_tip(l, self.layer))
+                e = EdgeItem(self.boxes[l["a"]], self.boxes[l["b"]], l, self.layer, opts.get("short_ports", True), link_tip(l, self.layer, nodes))
                 sc.addItem(e)
                 self.lines.append(e)
         rect = sc.itemsBoundingRect().adjusted(-80, -80, 80, 80)
@@ -549,11 +552,13 @@ def port_text(l, side):
     return port
 
 
-def link_tip(l, layer):
+def link_tip(l, layer, nodes=None):
+    a, b = (topology.label_of(l[end], nodes or {}) for end in "ab")
     if layer == "l3":
-        lines = [f"{db.label(l['a'])}  <->  {db.label(l['b'])}", l.get("protocol", "") + (f", AS {l['as']}" if l.get("as") else ""), l.get("state", "")]
+        lines = [f"{a}  <->  {b}", l.get("protocol", "") + (f", AS {l['as']}" if l.get("as") else ""), l.get("state", "")]
     else:
-        lines = [f"{db.label(l['a'])} {l.get('a_port', '')}  <->  {db.label(l['b'])} {l.get('b_port', '')}", ", ".join(sorted(l.get("protocols") or [])), l.get("speed", "")]
+        lines = [f"{a} {l.get('a_port', '')}  <->  {b} {l.get('b_port', '')}", ", ".join(sorted(l.get("protocols") or [])), l.get("speed", ""),
+                 "wireless" if l.get("wireless") else ""]
     if l.get("channel"):
         lines.append(f"Port-Channel: {l.get('count', 1)} member{'s' if l.get('count', 1) != 1 else ''} (click the line to see them)")
     elif l.get("count", 1) > 1:
@@ -561,7 +566,7 @@ def link_tip(l, layer):
     if l.get("kept"):
         lines.append(f"not checked since {l['kept'][:16]}")
     elif not l.get("both") and not l.get("group_link") and l.get("change") != "gone":
-        lines.append("seen from one end only")
+        lines.append("the other end is a device Toner can't ask" if l.get("unasked") else "seen from one end only")
     if l.get("down"):
         lines.append("a port is down" if layer == "l2" else "the adjacency is down")
     if l.get("change") == "new":
@@ -651,8 +656,8 @@ class DetailCard(QFrame):
         self.layout().activate()
         self.setFixedHeight(self.layout().totalHeightForWidth(self.width()))
 
-    def show_node(self, name, info, role, facts, links, actions):
-        self.title.setText(db.label(name) if not info.get("group") else name.split(" » ", 1)[1])
+    def show_node(self, name, info, role, facts, links, actions, nodes=None):
+        self.title.setText(topology.caption(name, info, False)[0] if not info.get("group") else name.split(" » ", 1)[1])
         self.role.setText(topology.ROLE_NAMES.get(role, "Device") + ("" if info.get("inventory") else ", not in the inventory"))
         self._facts(facts)
         self.links_head.show()
@@ -662,12 +667,12 @@ class DetailCard(QFrame):
         rows = []
         for l in links:
             dot = DOWN if l.get("down") or l.get("change") == "gone" else ("#2fb37a" if l.get("both") else t.get("muted", "#888"))
-            other = l["b"] if l["a"] == name else l["a"]
+            other = topology.label_of(l["b"] if l["a"] == name else l["a"], nodes or {})
             mine = l.get("a_port") if l["a"] == name else l.get("b_port")
             theirs = l.get("b_port") if l["a"] == name else l.get("a_port")
-            what = f"{l.get('protocol', '')} {l.get('state', '')}".strip() if "protocol" in l and "protocols" not in l else f"<code>{mine or ''}</code> → {db.label(other)} <code>{theirs or ''}</code>"
+            what = f"{l.get('protocol', '')} {l.get('state', '')}".strip() if "protocol" in l and "protocols" not in l else f"<code>{mine or ''}</code> → {other} <code>{theirs or ''}</code>"
             if "protocol" in l and "protocols" not in l:
-                what = f"{l.get('protocol')} → {db.label(other)} <span style='color:{t.get('muted', '#888')}'>{l.get('state', '')}</span>"
+                what = f"{l.get('protocol')} → {other} <span style='color:{t.get('muted', '#888')}'>{l.get('state', '')}</span>"
             rows.append(f"<span style='color:{dot}'>●</span> {what}")
         self.links.setText("<br>".join(rows) or "<i>none</i>")
         self._clear_buttons()
@@ -921,9 +926,13 @@ class TopologyTab(QWidget):
 
     def _apply(self, rows, l3, errors, at, prev_rows, prev_l3):
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3, self.errors = rows, l3, at, prev_rows, prev_l3, errors
-        nodes, links = topology.build_graph(rows)
+        boxes = topology.one_box(rows + prev_rows)
+        nodes, links = topology.build_graph(rows, boxes)
         if prev_rows:
-            nodes, links = topology.mark_changes(nodes, links, topology.build_graph(prev_rows)[1])
+            before, prev_links = topology.build_graph(prev_rows, boxes)
+            nodes, links = topology.mark_changes(nodes, links, prev_links)
+            for n, info in nodes.items():                          # a neighbour that went keeps its maker's name
+                info["maker"] = info.get("maker") or before.get(n, {}).get("maker", "")
         self.nodes, self.links = nodes, links
         nodes3, links3 = topology.build_l3(l3, nodes)
         if prev_l3:
@@ -994,6 +1003,7 @@ class TopologyTab(QWidget):
         t = _t()
         self.l2.set_legend([("swatch", topology.ROLE_COLORS[r], topology.ROLE_NAMES[r]) for r in topology.ROLES if r in used]
                            + [("line", t.get("muted", "#8d9ea8"), "Link"), ("thick", t.get("muted", "#8d9ea8"), "Port-Channel"), ("dash", ONE_WAY, "One-way"),
+                              *([("air", t.get("muted", "#8d9ea8"), "Wireless")] if any(l.get("wireless") for l in self.drawn["l2"][1]) else []),
                               ("thick", t.get("accent", "#55b6d4"), "New"), ("dot", DOWN, "Gone"), ("line", DOWN, "Port down")])
         self.l3.set_legend([("line", topology.L3_COLORS[p], p) for p in topology.L3_PROTOCOLS] + [("dash", t.get("muted", "#8d9ea8"), "One end"), ("line", DOWN, "Down"), ("dot", DOWN, "Gone")])
 
@@ -1004,7 +1014,8 @@ class TopologyTab(QWidget):
     def _stats(self):
         nodes, links = self.drawn["l2"]
         live = [l for l in links if l["change"] != "gone"]
-        oneway = [l for l in live if not l.get("both") and not l.get("group_link") and not l.get("kept")]
+        oneway = [l for l in live if l.get("oneway") and not l.get("kept")]
+        unasked = sum(1 for l in live if l.get("unasked") and not l.get("kept"))
         kept = [l for l in live + self.drawn["l3"][1] if l.get("kept")]
         live3 = [l for l in self.drawn["l3"][1] if l["change"] != "gone"]
         self.stat_devices[1].setText(str(len({*nodes, *self.drawn["l3"][0]})))
@@ -1015,6 +1026,8 @@ class TopologyTab(QWidget):
         gone = sum(1 for l in links + self.drawn["l3"][1] if l["change"] == "gone")
         both = sum(1 for l in live if l.get("both") and not l.get("kept"))
         parts = [f"{both} confirmed from both ends, {len(oneway)} seen from one end"] if live else []
+        if unasked:
+            parts.append(f"{unasked} to devices Toner can't ask")
         if kept:
             parts.append(f"{len(kept)} not checked this time, shown as last seen")
         if new or gone:
@@ -1028,9 +1041,10 @@ class TopologyTab(QWidget):
         self.oneway_list.clear()
         for l in oneway[:50]:
             from PySide6.QtWidgets import QListWidgetItem
-            it = QListWidgetItem(f"{db.label(l['a'])} {l.get('a_port', '')} → {db.label(l['b'])}")
+            it = QListWidgetItem(f"{db.label(l['a'])} {l.get('a_port', '')} → {topology.label_of(l['b'], nodes)}")
             it.setData(Qt.ItemDataRole.UserRole, db.label(l["a"]))
             self.oneway_list.addItem(it)
+        self.oneway_list.setVisible(bool(oneway))
         self.tab_links.setText(f"Links  {len(live) + len(live3)}")
 
     def _table_rows(self):
@@ -1039,15 +1053,15 @@ class TopologyTab(QWidget):
             for l in links:
                 if l.get("group_link"):
                     continue
-                seen = "gone" if l["change"] == "gone" else "not checked" if l.get("kept") else "both ends" if l.get("both") else "one end"
+                seen = "gone" if l["change"] == "gone" else "not checked" if l.get("kept") else "both ends" if l.get("both") else "one-way" if l.get("oneway") else "one end"
                 proto = l.get("protocol") if layer == "Layer 3" else ", ".join(sorted(l.get("protocols") or []))
-                link = ("down" if l.get("down") else l.get("speed", "")) if layer == "Layer 2" else (l.get("state", "") + (f" AS {l['as']}" if l.get("as") else ""))
-                out.append((layer, seen, db.label(l["a"]), port_text(l, "a"), db.label(l["b"]), port_text(l, "b"), proto, link, l["change"]))
+                link = ("down" if l.get("down") else l.get("speed", "") or ("wireless" if l.get("wireless") else "")) if layer == "Layer 2" else (l.get("state", "") + (f" AS {l['as']}" if l.get("as") else ""))
+                out.append((layer, seen, topology.label_of(l["a"], nodes), port_text(l, "a"), topology.label_of(l["b"], nodes), port_text(l, "b"), proto, link, l["change"]))
         return out
 
     def _fill_table(self):
         f = self.links_filter.value()
-        rows = [r for r in self._table_rows() if f == "all" or (f == "oneway" and r[1] == "one end") or (f == "both" and r[1] == "both ends") or (f == "one" and r[1] == "one end")]
+        rows = [r for r in self._table_rows() if f == "all" or (f == "oneway" and r[1] == "one-way") or (f == "both" and r[1] == "both ends") or (f == "one" and r[1] in ("one end", "one-way"))]
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             for j, v in enumerate(r):
@@ -1084,7 +1098,7 @@ class TopologyTab(QWidget):
     def select_link(self, link, layer):
         """A link was clicked: its card says what runs over it (a Port-Channel and its members, or the cable's ports)."""
         view = self.l2 if layer == "l2" else self.l3
-        a, b = db.label(link["a"]), db.label(link["b"])
+        a, b = (topology.label_of(link[end], self.drawn[layer][0]) for end in "ab")
         if link.get("channel"):
             names = "  ⇄  ".join(x for x in (link.get("a_channel"), link.get("b_channel")) if x)
             n = link.get("count", 1)
@@ -1094,9 +1108,9 @@ class TopologyTab(QWidget):
             sub = f"{link.get('protocol', '')} adjacency"
             facts = [("State", link.get("state", "")), ("AS", link.get("as", "")), ("Interface", link.get("interface", ""))]
         else:
-            sub = "Link" + ("" if link.get("both") else ", seen from one end only") + (", a port is down" if link.get("down") else "")
+            sub = "Link" + ("" if link.get("both") else ", the other end is a device Toner can't ask" if link.get("unasked") else ", seen from one end only") + (", a port is down" if link.get("down") else "")
             facts = [("Ports", f"{link.get('a_port') or '?'}  ⇄  {link.get('b_port') or '?'}"), ("Protocol", ", ".join(sorted(link.get("protocols") or []))),
-                     ("Speed", link.get("speed", ""))]
+                     ("Speed", link.get("speed", "") or ("wireless" if link.get("wireless") else ""))]
         view.card.show_link(f"{a}  ⇄  {b}", sub, [f for f in facts if f[1]])
         view._place()
 
@@ -1116,7 +1130,8 @@ class TopologyTab(QWidget):
             if sw.get("version"):
                 facts.append(("Version", sw["version"]))
         else:
-            facts += [("Address", info.get("addr") or ""), ("Platform", self._desc(name))]
+            macs = sorted(x for x in info.get("names") or () if topology._MAC.match(x))
+            facts += [("Address", info.get("addr") or ""), ("MAC address", ", ".join(macs)), ("Maker", info.get("maker") or ""), ("Platform", self._desc(name))]
             if info.get("group"):
                 facts = [("Members", ", ".join(db.label(m) for m in info["members"][:12]) + (" …" if len(info["members"]) > 12 else ""))]
         via = {r["via"] for r in self.rows if r["device"] == name and r.get("via")}
@@ -1133,7 +1148,7 @@ class TopologyTab(QWidget):
             actions = [("Add to inventory...", lambda: self._add(name))]
         actions = [a for a in actions if role_ok(a[0])]
         actions.append(("Take off the top tier" if pinned else "Put on the top tier", lambda: self.toggle_top(name, layer)))
-        view.card.show_node(name, info, self.roles.get(name, info.get("role", "unknown")), [f for f in facts if f[1]], mine, actions)
+        view.card.show_node(name, info, self.roles.get(name, info.get("role", "unknown")), [f for f in facts if f[1]], mine, actions, nodes)
         view._place()
 
     def toggle_top(self, name, layer):
@@ -1189,9 +1204,9 @@ class TopologyTab(QWidget):
                 colour = DOWN if l.get("down") else topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))
             else:
                 label_a, label_b = port_text(l, "a"), port_text(l, "b")
-                colour = DOWN if l.get("down") else (ONE_WAY if not l.get("both") and not l.get("group_link") else t.get("muted", "#8d9ea8"))
+                colour = DOWN if l.get("down") else (ONE_WAY if l.get("oneway") else t.get("muted", "#8d9ea8"))
             links.append({"a": e.a.name, "b": e.b.name, "label_a": label_a, "label_b": label_b, "colour": colour,
-                          "dashed": bool(not l.get("both") and not l.get("group_link")) or l.get("change") == "gone", "width": 4 if l.get("channel") else 2})
+                          "dashed": bool(l.get("oneway") or l.get("wireless")) or l.get("change") == "gone", "width": 4 if l.get("channel") else 2})
         min_x = min((tl["x"] for tl in tiles), default=0)
         min_y = min((tl["y"] for tl in tiles), default=0)
         for tl in tiles:                                               # the drawing starts at the top-left corner of the page

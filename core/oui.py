@@ -62,6 +62,19 @@ def lookup(mac):
     return name
 
 
+_COMPANY = re.compile(r"[\s,]+(?:co|corp|corporation|inc|incorporated|ltd|limited|llc|gmbh|ag|ab|sa|s\.a|bv|b\.v|company|technologies|technology|"
+                      r"international|electronics|systems|communications|foundation|trading|solutions)\b.*$", re.I)
+
+
+def maker(mac):
+    """The maker's short name ('Nokia'), or '' if unknown. A box with several addresses often makes the others from its first by setting the
+    'locally administered' bit, so an address with that bit is looked up without it too."""
+    h = normalize(mac)
+    known = _load()
+    name = known.get(h[:6]) or known.get(f"{int(h[:2], 16) & ~2:02X}{h[2:6]}") or ""
+    return _COMPANY.sub("", name.split("(")[0]).strip(" ,.")
+
+
 def update_from_ieee(timeout=30):
     """Download the IEEE OUI list (about 6 MB) into the cache. Returns the number of entries."""
     import requests

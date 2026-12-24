@@ -89,7 +89,7 @@ L3 = [{"device": "core1", "protocol": "OSPF", "neighbor": "10.0.0.2", "state": "
 topology.collect = lambda devs, workers=6, on_done=None: ([on_done(d["name"]) for d in devs] and None) or (ROWS, L3, {"bad-one": "timeout"})
 topology.devices = lambda: [d for d in db.list_devices() if d["name"] in ("core1", "dist1")]
 P.go.click(); pump(lambda: P.go.isEnabled())
-check("the rail's checks count devices over both layers, links and one-way links; the status names the failure", P.stat_devices[1].text() == "6" and P.stat_links[1].text() == "3 + 2" and P.stat_oneway[1].text() == "1"
+check("the rail's checks count devices over both layers, links and one-way links; the status names the failure", P.stat_devices[1].text() == "6" and P.stat_links[1].text() == "3 + 2" and P.stat_oneway[1].text() == "0"
       and "failed" in P.status.text() and "1 link(s)" not in P.status.text(), (P.stat_devices[1].text(), P.stat_links[1].text(), P.status.text()))
 nodes, links = P.drawn["l2"]
 check("Layer 2 groups the two phones into one tile per switch and keeps the access point as its own", any(i.get("group") and i["count"] == 2 for i in nodes.values()) and "ap-1" in nodes and "SEP0011223344AA" not in nodes, list(nodes))

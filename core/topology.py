@@ -8,7 +8,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
-from core import db, profiles, quiet, snmp, vendors
+from core import db, oui, profiles, quiet, snmp, vendors
 from drivers import clichecks
 
 # the show commands per platform; a platform not listed (ASA) reports no Layer 2 neighbours
@@ -219,10 +219,21 @@ def parse_unifi(devices, entry, host=""):
     chassis = lambda n: str(n.get("chassis_id") or "").lower()
     port = lambda n: _pick(n, "local_port_name") or (f"Port {n['local_port_idx']}" if n.get("local_port_idx") is not None else "")
     by_mac = {mac(d): d for d in devices if mac(d)}
+    for d in devices:                                          # a device announces itself with any of its addresses: a port's, a radio's, a network's
+        for table_, field in (("ethernet_table", "mac"), ("port_table", "mac"), ("network_table", "mac"), ("vap_table", "bssid")):
+            for x in d.get(table_) or []:
+                if isinstance(x, dict) and x.get(field):
+                    by_mac.setdefault(str(x[field]).lower(), d)
+    ours = lambda n, d: by_mac.get(chassis(n)) is d
+
+    def wireless(d, n, other):
+        """A mesh link: the line says it has no cable, or it is the uplink that one of the two devices says is wireless."""
+        up = lambda x, to: (x.get("uplink") or {}).get("type") == "wireless" and by_mac.get(str(x["uplink"].get("uplink_mac") or "").lower()) is to
+        return n.get("is_wired") is False or bool(other) and (up(d, other) or up(other, d))
 
     def far_port(d, n, other):
         """The port `other` lists for this cable. Several cables between the two: the one whose line names this port; else what was announced."""
-        back = [x for x in table(other) if chassis(x) == mac(d)]
+        back = [x for x in table(other) if ours(x, d)]
         if len(back) > 1:
             back = [x for x in back if _pick(x, "port_id").lower() in (port(n).lower(), str(n.get("local_port_idx")))]
         return port(back[0]) if len(back) == 1 and port(back[0]) else _pick(n, "port_id", "port_descr")
@@ -232,16 +243,21 @@ def parse_unifi(devices, entry, host=""):
         ports = {p.get("port_idx"): p for p in d.get("port_table") or [] if isinstance(p, dict)}
         for n in table(d):
             other, p = by_mac.get(chassis(n)), ports.get(n.get("local_port_idx")) or {}
+            if other is d:
+                continue
+            air = wireless(d, n, other)
+            far = far_port(d, n, other) if other else _pick(n, "port_id", "port_descr")
             mbps = p.get("speed") if isinstance(p.get("speed"), (int, float)) else 0
-            rows.append({"device": name(d), "protocol": "LLDP", "local_port": port(n),
+            cable = lambda p: "" if air and _MAC.match(p) else p            # over the air an end is a radio's address, which is no port
+            rows.append({"device": name(d), "protocol": "LLDP", "local_port": cable(port(n)),
                          "local_up": p.get("up") if isinstance(p.get("up"), bool) else None,
                          "local_speed": f"{mbps / 1000:g} Gbps" if mbps >= 1000 else f"{mbps:g} Mbps" if mbps else "",
                          "local_desc": _pick(d, "model"), "local_caps": _UNIFI_CAPS.get(kind(d), ""),
                          "remote_name": name(other) if other else _pick(n, "chassis_name", "system_name", "chassis_id"),
-                         "remote_port": far_port(d, n, other) if other else _pick(n, "port_id", "port_descr"),
+                         "remote_port": cable(far), "wireless": air,
                          "remote_desc": (_pick(other, "model") if other else _pick(n, "chassis_descr", "system_descr"))[:120],
                          "remote_caps": _UNIFI_CAPS.get(kind(other), "") if other else "", "remote_addr": _pick(other, "ip") if other else ""})
-    return [r for r in rows if r["device"] and r["local_port"] and (r["remote_name"] or r["remote_port"])]
+    return [r for r in rows if r["device"] and (r["local_port"] or r["wireless"]) and (r["remote_name"] or r["remote_port"])]
 
 
 def _pick(d, *keys):
@@ -408,6 +424,9 @@ def collect(devices, workers=6, on_done=None):
                 errors[name] = str(e)
             if on_done:
                 on_done(name)
+    for r in rows:                                             # looked up here, off the window's thread: the full list of makers is 6 MB
+        if _MAC.match(r.get("remote_name") or ""):
+            r["remote_maker"] = oui.maker(r["remote_name"]) or (oui.maker(r["remote_port"]) if _MAC.match(r.get("remote_port") or "") else "")
     return rows, l3, errors
 
 
@@ -482,15 +501,28 @@ def _same_port(a, b):
     return not a or not b or short_port(a) == short_port(b)
 
 
-def build_graph(rows):
+def one_box(rows):
+    """{address: the address its tile goes by} for a box that announces itself with several: neighbours known only by a MAC address, heard
+    on the same port and naming the same port of their own."""
+    heard = {}
+    for r in rows:
+        name, port = (r.get("remote_name") or "").lower(), (r.get("remote_port") or "").lower()
+        if _MAC.match(name) and _MAC.match(port):
+            heard.setdefault((r["device"], r["local_port"], port), set()).add(name)
+    return {name: min(names) for names in heard.values() if len(names) > 1 for name in names}
+
+
+def build_graph(rows, boxes=None):
     """Turn neighbour rows into (nodes, links). A node is an inventory device or an outside neighbour; a link is
-    one cable: the same cable reported from both ends is merged. nodes: {id: {'inventory': bool, 'addr': str, 'names': what it was
-    called}}, links: [{'a','b','a_port','b_port','a_channel','b_channel','protocols','rows' (indexes into rows),'down','speed','change',
-    'kept'}]; a_channel / b_channel name the Port-Channel the port at that end belongs to, where the device reported one; 'kept' is the
+    one cable: the same cable reported from both ends is merged. `boxes`: see one_box, for discoveries that are compared: of all their
+    rows. nodes: {id: {'inventory': bool, 'addr': str, 'names': what it was called, 'maker': who made a neighbour that gave only a MAC
+    address}}, links: [{'a','b','a_port','b_port','a_channel','b_channel','protocols','rows' (indexes into rows),'down','speed','change',
+    'kept','both','unasked','oneway','wireless'}]; a link seen from one end is 'unasked' when Toner has no way to ask the other, else 'oneway'; a_channel / b_channel name the Port-Channel the port at that end belongs to, where the device reported one; 'kept' is the
     time of the discovery the link is from, when no device answered for it since (see keep_unanswered)."""
     devs = db.list_devices()
     keys, inv, others = {d["key"] for d in devs}, Names(devs), Names()
     nodes, links, between = {}, [], {}
+    boxes = one_box(rows) if boxes is None else boxes
 
     def node(name, addr="", org=None):
         canon = name if name in keys else inv.find(name, addr, org) or others.find(name, addr)
@@ -509,7 +541,11 @@ def build_graph(rows):
 
     for i, r in enumerate(rows):
         a = node(r["device"])
-        b = node(r["remote_name"] or r.get("remote_addr") or "?", r.get("remote_addr", ""), db.split_key(r["device"])[1])
+        said = r["remote_name"] or r.get("remote_addr") or "?"
+        b = node(boxes.get(said.lower(), said), r.get("remote_addr", ""), db.split_key(r["device"])[1])
+        nodes[b]["names"].add(_key(said))
+        if r.get("remote_maker"):
+            nodes[b]["maker"] = r["remote_maker"]
         if a == b:
             continue
         ap, bp = r["local_port"], r["remote_port"]
@@ -521,6 +557,7 @@ def build_graph(rows):
             found["rows"].append(i)
             found["down"] = found["down"] or down
             found["speed"] = found["speed"] or speed
+            found["wireless"] = found["wireless"] or bool(r.get("wireless"))
             side = {found["a"]: "a_port", found["b"]: "b_port"}
             if not found[side[a]]:
                 found[side[a]] = ap
@@ -531,10 +568,14 @@ def build_graph(rows):
                 found[chan[a]] = r["local_channel"]
         else:
             links.append({"a": a, "b": b, "a_port": ap, "b_port": bp, "a_channel": r.get("local_channel") or "", "b_channel": "",
-                          "protocols": {r["protocol"]}, "rows": [i], "down": down, "speed": speed, "change": ""})
+                          "protocols": {r["protocol"]}, "rows": [i], "down": down, "speed": speed, "change": "",
+                          "wireless": bool(r.get("wireless"))})
             near.append(links[-1])
+    tells = {d["key"] for d in devices()} | {inv.find(r["device"]) or r["device"] for r in rows}
     for l in links:
         l["both"] = len({rows[i]["device"] for i in l["rows"]}) >= 2        # seen from both ends, or from one device only
+        l["unasked"] = not l["both"] and not (l["a"] in tells and l["b"] in tells)
+        l["oneway"] = not l["both"] and not l["unasked"] and not l["wireless"]       # an access point does not always list those that joined it
         l["kept"] = _kept(rows, l)
     return nodes, links
 
@@ -771,7 +812,8 @@ def roles_for(nodes, rows=(), devices=None):
     devices = devices if devices is not None else {d["key"]: d for d in db.list_devices()}
     said = {}
     for r in rows:
-        said.setdefault(_key(r.get("remote_name") or r.get("remote_addr") or ""), (r.get("remote_desc") or "", r.get("remote_caps") or ""))
+        said.setdefault(_key(r.get("remote_name") or r.get("remote_addr") or ""),
+                        (f"{r.get('remote_desc') or ''} {r.get('remote_maker') or ''}".strip(), r.get("remote_caps") or ""))
         if r.get("local_desc") or r.get("local_caps"):         # a console said what its own device is
             said.setdefault(_key(r["device"]), (r.get("local_desc") or "", r.get("local_caps") or ""))
     out = {}
@@ -780,6 +822,19 @@ def roles_for(nodes, rows=(), devices=None):
         desc, caps = next((said[k] for k in (_key(name), *sorted(info.get("names") or ())) if k in said), ("", ""))
         out[name] = role_of(db.label(name) if dev else name, desc + " " + (dev.get("details") or "" if dev else ""), caps, dev)
     return out
+
+
+def caption(name, info, drop_domain=True):
+    """(what a tile is called, its MAC address when that is not it): a neighbour that gave only an address goes by its maker."""
+    if info.get("maker") and _MAC.match(name):
+        return f"{info['maker']} device", name
+    return short_name(name, drop_domain), ""
+
+
+def label_of(name, nodes):
+    """A device's name in a line of text: its label, or the maker before a bare MAC address."""
+    who, mac = caption(name, nodes.get(name) or {}, False)
+    return f"{who} {mac}" if mac else db.label(name)
 
 
 def short_name(name, drop_domain=True):
@@ -929,8 +984,11 @@ def build_l3(l3rows, l2nodes=None):
         else:
             links.append({"a": a, "b": b, "protocol": r["protocol"], "state": r.get("state", ""), "up": bool(r.get("up", True)), "as": r.get("as", ""),
                           "interface": r.get("interface", ""), "rows": [i], "both": False, "change": "", "down": not r.get("up", True), "speed": ""})
+    tells = {d["key"] for d in devices()} | {r["device"] for r in l3rows}
     for l in links:
         l["both"] = len({l3rows[i]["device"] for i in l["rows"]}) >= 2
+        l["unasked"] = not l["both"] and not (l["a"] in tells and l["b"] in tells)
+        l["oneway"] = not l["both"] and not l["unasked"]
         l["a_port"], l["b_port"] = l["interface"], ""
         l["kept"] = _kept(l3rows, l)
         l["protocols"] = {l["protocol"]}
@@ -961,6 +1019,12 @@ def group_endpoints(nodes, links, roles, mode="group"):
         return nodes, links
     gone_ends = {n for l in links if l.get("change") == "gone" for n in (l["a"], l["b"])}       # a link that went is shown as it was
     ends = {n for n, info in nodes.items() if not info.get("inventory") and roles.get(n) in ENDPOINT_ROLES and n not in gone_ends}
+    if mode == "group":                                        # one that others hang on (a mesh access point), or that hangs on one, is a tile of its own
+        near = {}
+        for l in links:
+            near.setdefault(l["a"], set()).add(l["b"])
+            near.setdefault(l["b"], set()).add(l["a"])
+        ends = {n for n in ends if len(near.get(n, ())) == 1 and not near[n] & ends}
     if not ends:
         return nodes, links
     out_nodes = {n: info for n, info in nodes.items() if n not in ends}
@@ -1008,6 +1072,8 @@ def bundle_channels(links):
             m["down"] = m.get("down", False) or l.get("down", False)
             m["change"] = m["change"] if m["change"] == l["change"] else (m["change"] or l["change"])
             m["both"] = m.get("both", False) or l.get("both", False)
+            m["unasked"] = not m["both"] and m.get("unasked", False) and l.get("unasked", False)
+            m["oneway"] = not m["both"] and (m.get("oneway", False) or l.get("oneway", False))
             continue
         m = dict(l, count=1, members=[(l.get("a_port", ""), l.get("b_port", ""))], channel=True)
         by[k] = m
