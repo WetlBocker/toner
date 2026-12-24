@@ -1012,6 +1012,7 @@ class Main(QMainWindow):
                 log.exception("%s failed", label.lower())
         try:
             scheduler.start_scan(self.scanning)
+            scheduler.start_topology(self.tools.topology, self.notifier.desktop.emit if self.notifier.tray_available else None)
             if agents.running():
                 agents.check_cert()
         except Exception:

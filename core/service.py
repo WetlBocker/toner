@@ -206,6 +206,14 @@ class Daemon:
                     self.log(f"{now:%Y-%m-%d %H:%M:%S} scan: {did[-1][1]} row(s)")
             except Exception as e:
                 self.log(f"scan failed: {type(e).__name__}: {e}")
+            from core import toposched
+            for org in toposched.due_orgs(now):
+                try:
+                    said = toposched.run(org, now)
+                    did.append(("topology", org))
+                    self.log(f"{now:%Y-%m-%d %H:%M:%S} {'' if org == db.GLOBAL else db.org_name(org) + ': '}topology: {said}")
+                except Exception as e:
+                    self.log(f"topology failed: {type(e).__name__}: {e}")
         for report, (label, _title, _word) in scanreports.KINDS.items():
             try:
                 # only the schedule's owner: it knows its own scan has finished (the window's scan can't be seen from here, and a

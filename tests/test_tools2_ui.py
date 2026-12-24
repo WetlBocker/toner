@@ -107,7 +107,7 @@ P.endpoints.set("group"); QCoreApplication.processEvents()
 P.select("core1", "l2"); QCoreApplication.processEvents()
 card = P.l2.card
 check("clicking a tile opens the card: name, role, facts, its links and buttons", not card.isHidden() and card.title.text() == "core1" and "switch" in card.role.text().lower() and "dist1" in card.links.text()
-      and [b.text() for b in card._buttons] == ["Details", "SSH", "Run checks", "Ping", "Put on the top tier"], [b.text() for b in card._buttons])
+      and [b.text() for b in card._buttons] == ["Details", "SSH", "Run checks", "Ping", "Path to...", "Put on the top tier"], [b.text() for b in card._buttons])
 got = []
 for sig in (P.open_device, P.open_ssh, P.run_checks, P.ping, P.add_device):
     sig.connect(lambda v, s=sig: got.append(v))

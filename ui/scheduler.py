@@ -76,6 +76,36 @@ def start_scan(scanning_tab):
         job.start()
 
 
+class TopologyJob(Thread):
+    """The topology discoveries that are due (Tools > Topology > Automatically), one organization after the other."""
+    current = None
+
+    def __init__(self, orgs, desktop=None):
+        super().__init__()
+        self.orgs, self.desktop = orgs, desktop
+
+    def run(self):
+        from core import toposched
+        for org in self.orgs:
+            try:
+                log.info("topology %s: %s", org, toposched.run(org, desktop=self.desktop))
+            except Exception:
+                log.exception("scheduled topology discovery failed")
+
+
+def start_topology(tab, desktop=None):
+    """From the window's housekeeping: start the discoveries that are due, when this process owns the schedule and none is running. The map
+    shows the new one when it ends."""
+    from core import toposched
+    if tab.running() or (TopologyJob.current and TopologyJob.current.isRunning()):
+        return
+    orgs = toposched.due_orgs()
+    if orgs and _ours():
+        TopologyJob.current = job = TopologyJob(orgs, desktop)
+        job.finished.connect(tab.reload)
+        job.start()
+
+
 class _OrgTimers(QObject):
     """A timer for the organization being looked at (it runs through a section) and one per other organization (in the background)."""
     KIND = ""                                         # "checks" or "backups"
@@ -184,7 +214,7 @@ class _OrgTimers(QObject):
     def shutdown(self):
         for t in self.findChildren(QTimer):
             t.stop()                                  # every timer of ours, a run on start included: none fires once the window closes
-        for j in list(self.jobs) + [ScanJob.current]:
+        for j in list(self.jobs) + [ScanJob.current, TopologyJob.current]:
             if j is not None:
                 j.wait(30000)
 

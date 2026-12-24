@@ -2,9 +2,14 @@
 Fortinet, Palo Alto and a UniFi console, which answers for every switch and access point it manages) and Layer 3 (BGP, OSPF and EIGRP adjacencies read the same ways), each device's role for its tile,
 two layouts (tiers and organic), endpoint grouping, the link state read beside the neighbours, and the last discovery kept
 per organization so the map is there on opening and changes since the one before are marked."""
+import base64
+import hashlib
+import heapq
+import json
 import math
 import random
 import re
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
@@ -668,6 +673,10 @@ def keep_unanswered(rows, l3, answered):
     k = last()
     answered, askable = set(answered), {d["key"] for d in devices()}
     source = lambda r: r.get("from") or r["device"]              # rows kept by an older Toner name no source: a console's own are let go
+    if not db.everything() and db.target() == db.GLOBAL:         # Global's own schedule asks Global's devices: the organizations' on its map were not asked
+        for o in db.org_rows():
+            with db.within(o["id"]):
+                askable |= {db.qualified(d["name"], o["id"]) for d in devices()}
     silent = lambda r: source(r) in askable and source(r) not in answered
     old = [r for r in k["rows"] if silent(r)]
     if old:
@@ -682,11 +691,44 @@ def keep_unanswered(rows, l3, answered):
 
 def remember(rows, l3=(), errors=None):
     """Keep this discovery as the latest, with why each device that failed did; the one before it becomes the previous one, for change
-    marking."""
+    marking. The history has it too, when it found something else than the one before."""
     last_ = db.get_setting("topology_last")
+    now = {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "rows": rows, "l3": list(l3), "errors": dict(errors or {})}
     db.set_setting("topology_prev", last_ if isinstance(last_, dict) else None)
-    db.set_setting("topology_last", {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "rows": rows, "l3": list(l3),
-                                      "errors": dict(errors or {})})
+    db.set_setting("topology_last", now)
+    kept = db.get_setting("topology_history") or []
+    for k in ([last_] if not kept and isinstance(last_, dict) else []) + [now]:
+        sig = _signature(k)
+        if (k.get("rows") or k.get("l3")) and (not kept or kept[-1]["sig"] != sig):
+            packed = base64.b64encode(zlib.compress(json.dumps({"rows": k.get("rows") or [], "l3": k.get("l3") or []}, default=list).encode())).decode()
+            kept.append({"at": k.get("at") or "", "sig": sig, "data": packed})
+    db.set_setting("topology_history", kept[-HISTORY:])
+
+
+HISTORY = 20                                                      # discoveries that found something else are kept, this many
+
+
+def _signature(k):
+    """What a discovery found, whatever order it was read in and whatever state it was in."""
+    l2 = sorted({(r["device"], r["local_port"], r["remote_name"], r["remote_port"]) for r in k.get("rows") or []})
+    l3 = sorted({tuple(str(r.get(f) or "") for f in ("device", "kind", "protocol", "neighbor", "subnet", "name", "address", "dest", "via", "table", "used")) for r in k.get("l3") or []
+                 if r.get("kind") != "note"})
+    return hashlib.sha256(json.dumps([l2, l3]).encode()).hexdigest()[:16]
+
+
+def history():
+    """[(time, number)] of the discoveries kept, newest first; the newest is the latest one, or the last that found something else."""
+    return [(k["at"], i) for i, k in enumerate(db.get_setting("topology_history") or [])][::-1]
+
+
+def from_history(at):
+    """(Layer 2 rows, Layer 3 rows) of the discovery kept from this time, or None."""
+    k = next((k for k in db.get_setting("topology_history") or [] if k["at"] == at), None)
+    try:
+        data = json.loads(zlib.decompress(base64.b64decode(k["data"]))) if k else None
+    except (ValueError, zlib.error):
+        return None
+    return (data["rows"], data["l3"]) if data else None
 
 
 def last():
@@ -1077,6 +1119,39 @@ def mark_l3_changes(nodes, links, prev_links):
             for n in (l["a"], l["b"]):
                 nodes.setdefault(n, {"inventory": False, "addr": ""})
     return nodes, links
+
+
+def cables_between(links, a, b):
+    """The links from one device to another, [(link, from, to)] in order: the fewest cables, over ones that are up where there is a choice. []
+    when nothing that is there now joins them. It is the way the cables run; a switch may block one of two that are as short."""
+    near = {}
+    for l in links:
+        if l.get("change") != "gone":
+            near.setdefault(l["a"], []).append((l, l["b"]))
+            near.setdefault(l["b"], []).append((l, l["a"]))
+    came, queue = {a: None}, [(0, 0, 0, a)]
+    done, n = set(), 0
+    while queue:
+        down, far, _n, at = heapq.heappop(queue)
+        if at in done:
+            continue
+        done.add(at)
+        if at == b:
+            break
+        for l, to in near.get(at, ()):
+            cost = (down + bool(l.get("down")), far + 1)
+            if to not in done and (to not in came or cost < came[to][0]):
+                n += 1
+                came[to] = (cost, l, at)
+                heapq.heappush(queue, (*cost, n, to))
+    if b not in done or a == b:
+        return []
+    out = []
+    while came[b]:
+        _cost, l, at = came[b]
+        out.append((l, at, b))
+        b = at
+    return out[::-1]
 
 
 # ---------------------------------------------------------------- the picture: grouping, merging, tiers
