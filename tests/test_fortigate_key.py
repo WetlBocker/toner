@@ -36,9 +36,11 @@ class Auth(paramiko.ServerInterface):
     def check_channel_shell_request(self, channel): return True
 
 class FortiGate:
-    """The parts of the FortiOS command line this needs: config / edit / set / end / abort / delete on api-user, `config global` when it
-    has VDOMs, and `execute api-user generate-key`. An entry is kept only at `end`, as on the real one."""
-    def __init__(self, vdoms=False, users=(), super_admin=True, readonly_profile=True, vdom_ok=True, makes_key=True, deletes=True, hangs=""):
+    """The parts of the FortiOS command line this needs: config / edit / set / end / abort / delete on api-user and accprofile, `config global`
+    when it has VDOMs, and `execute api-user generate-key`. An entry is kept only at `end`, as on the real one."""
+    def __init__(self, vdoms=False, users=(), super_admin=True, readonly_profile=True, vdom_ok=True, makes_key=True, deletes=True, hangs="",
+                 profiles=None, lacks=(), edits=True, keeps=None):
+        self.profiles, self.lacks, self.edits, self.keeps = {"prof_admin": {"sysgrp": "read-write"}, **(profiles or {})}, lacks, edits, keeps or {}
         self.vdoms, self.super_admin, self.readonly_profile, self.vdom_ok = vdoms, super_admin, readonly_profile, vdom_ok
         self.makes_key, self.deletes, self.hangs = makes_key, deletes, hangs
         self.users = {u: {"accprofile": "old"} for u in users}
@@ -81,18 +83,34 @@ class FortiGate:
         if self.vdoms and line == "config global" and not self.where: self.where.append("global"); return "\r\n"
         reach = not self.vdoms or "global" in self.where
         if line.startswith("show system api-user") and reach: return "".join(f'    edit "{u}"\r\n' for u in self.users)
+        if line == "show system accprofile | grep edit" and reach: return "".join(f'    edit "{u}"\r\n' for u in self.profiles)
+        m = re.fullmatch(r'show system accprofile "([\w-]+)" \| grep set', line)
+        if m and reach: return "".join(f"        set {k} {v}\r\n" for k, v in self.profiles[m[1]].items())
+        if line == "config system accprofile" and reach: self.where.append("accprofile"); return "\r\n"
+        if self.where[-1:] == ["accprofile"]:
+            m = re.fullmatch(r'(edit|delete) "([\w-]+)"', line)
+            if m and m[1] == "delete": self.profiles.pop(m[2], None); return ""
+            if m: self.entry = m[2]; self.draft = dict(self.profiles.get(m[2], {})); return f"new entry '{m[2]}' added\r\n"
+            m = re.fullmatch(r'set ([\w-]+) (read|global|"[^"]+")', line)
+            if m and self.entry:
+                if m[1] in self.lacks: return f"\r\ncommand parse error before '{m[1]}'" + fail.format(-61)
+                self.draft[m[1]] = self.keeps.get(m[1], m[2]); return ""
+            if line in ("end", "abort"):
+                if line == "end" and self.entry: self.profiles[self.entry] = self.draft
+                self.entry = None; self.where.pop(); return "\r\n"
         if line == "config system api-user" and reach:
             if not self.super_admin: return "\r\ncommand parse error before 'api-user'" + fail.format(-61)
             self.where.append("api-user"); return "\r\n"
         if self.where[-1:] == ["api-user"]:
             m = re.fullmatch(r'(edit|delete) "([\w-]+)"', line)
+            if m and m[1] == "edit" and not self.edits: return "\r\nMaximum number of entries has been reached." + fail.format(-4)
             if m and m[1] == "edit": self.entry = m[2]; self.draft = dict(self.users.get(m[2], {})); return "" if m[2] in self.users else f"new entry '{m[2]}' added\r\n"
             if m:
                 if self.deletes: self.users.pop(m[2], None); return ""
                 return fail.format(-23)
             m = re.fullmatch(r'set (accprofile|vdom) "([\w-]+)"', line)
             if m and self.entry:
-                if m[1] == "accprofile" and not self.readonly_profile: return "\r\nentry not found in datasource\r\n\r\nvalue parse error before 'super_admin_readonly'" + fail.format(-3)
+                if m[1] == "accprofile" and m[2] not in self.profiles and not (m[2] == "super_admin_readonly" and self.readonly_profile): return f"\r\nentry not found in datasource\r\n\r\nvalue parse error before '{m[2]}'" + fail.format(-3)
                 if m[1] == "vdom" and not self.vdom_ok: return "\r\ncommand parse error before 'vdom'" + fail.format(-61)
                 self.draft[m[1]] = m[2]; return ""
             if line in ("end", "abort"):
@@ -127,15 +145,43 @@ check("a firewall with VDOMs: made in config global", token == KEY and fw.users 
 fw = FortiGate(vdom_ok=False); token, note, err = make(fw)
 check("a FortiOS that does not take 'set vdom' still makes the token", token == KEY and fw.users == {"toner": {"accprofile": "super_admin_readonly"}}, (err, fw.lines))
 
+print("== a firewall that refuses Fortinet's read-only profile")
+GROUPS = {"secfabgrp", "ftviewgrp", "authgrp", "sysgrp", "netgrp", "loggrp", "fwgrp", "vpngrp", "utmgrp", "wanoptgrp", "wifi"}
+OWN = {"accprofile": "toner_readonly", "vdom": "root"}
+fw = FortiGate(readonly_profile=False); token, note, err = make(fw)
+mine = fw.profiles.get("toner_readonly", {})
+check("Toner makes a profile of its own and the token has it", token == KEY and fw.users == {"toner": OWN}, (err, fw.users, fw.lines))
+check("... which reads every part and changes none", {k: v for k, v in mine.items() if k != "comments"} == dict.fromkeys(GROUPS, "read"), mine)
+check("... and the note says so", "super_admin_readonly" in note and "'toner_readonly'" in note and "change nothing" in note, note)
+check("no other profile is touched", set(fw.profiles) == {"prof_admin", "toner_readonly"} and fw.profiles["prof_admin"] == {"sysgrp": "read-write"}, fw.profiles)
+fw = FortiGate(readonly_profile=False, vdoms=True); token, note, err = make(fw)
+check("with VDOMs it covers all of them", token == KEY and fw.profiles["toner_readonly"].get("scope") == "global", (err, fw.profiles))
+fw = FortiGate(readonly_profile=False, lacks=("wanoptgrp",)); token, note, err = make(fw)
+check("a model without one of the parts still gets it", token == KEY and "wanoptgrp" not in fw.profiles["toner_readonly"], (err, fw.profiles))
+READS = dict.fromkeys(GROUPS, "read")
+fw = FortiGate(readonly_profile=False, profiles={"toner_readonly": READS}); token, note, err = make(fw)
+check("the one made last time is used again", token == KEY and fw.users["toner"] == OWN and "config system accprofile" not in fw.lines, (err, fw.lines))
+fw = FortiGate(readonly_profile=False, profiles={"toner_readonly": {**READS, "fwgrp": "read-write"}}); token, note, err = make(fw)
+used = fw.users.get("toner", {}).get("accprofile", "")
+check("... but not when someone has since let it change things: that one is left as it is, and a new one made", token == KEY and used.startswith("toner_readonly-") and "read-write" not in fw.profiles[used].values()
+      and fw.profiles["toner_readonly"]["fwgrp"] == "read-write" and used in note, (err, fw.users, fw.profiles))
+fw = FortiGate(readonly_profile=False, keeps={"fwgrp": "read-write"}); token, note, err = make(fw)
+check("a profile that doesn't read back as read-only is taken away, and no token is made", not token and not fw.users and "toner_readonly" not in fw.profiles, (err, fw.profiles))
+fw = FortiGate(readonly_profile=False, lacks=("sysgrp",)); token, note, err = make(fw)
+check("one that couldn't be made: nothing is left behind, and the firewall's own words are shown", not token and not fw.users and set(fw.profiles) == {"prof_admin"} and "entry not found in datasource" in err
+      and "command parse error before 'sysgrp'" in err and "web interface" in err, (err, fw.profiles))
+fw = FortiGate(readonly_profile=False, makes_key=False); token, note, err = make(fw)
+check("no key given: the administrator and the profile are both taken away again", not fw.users and set(fw.profiles) == {"prof_admin"}, (err, fw.users, fw.profiles))
+
 print("== when it does not work")
+fw = FortiGate(edits=False); _t, _n, err = make(fw)
+check("a refused new entry is said in the firewall's own words, and isn't blamed on the profile", "Maximum number of entries" in err and "super_admin_readonly" not in err and "config system accprofile" not in fw.lines, (err, fw.lines))
 fw = FortiGate(); _t, _n, err = make(fw, pw="wrong-pw")
 check("a wrong password is said so, and two-factor sign-in is explained", "refused that user name or password" in err and "two-factor" in err and "wrong-pw" not in err, err)
 fw = FortiGate(); _t, _n, err = make(fw, user=" ", pw="")
 check("nothing entered is caught before anything is sent", "Enter the administrator" in err and not fw.lines, err)
 fw = FortiGate(super_admin=False); _t, _n, err = make(fw)
 check("an administrator without the super_admin profile is told which one is needed", "super_admin" in err and not fw.users, (err, fw.lines))
-fw = FortiGate(readonly_profile=False); _t, _n, err = make(fw)
-check("no read-only profile: nothing is made, never a token that can change things", "super_admin_readonly" in err and not fw.users and not fw.keyed and "abort" in fw.lines, (err, fw.users))
 fw = FortiGate(makes_key=False); _t, _n, err = make(fw)
 check("no key given: the API administrator just made is taken away again", "did not give a key" in err and not fw.users and "still there" not in err, (err, fw.users))
 fw = FortiGate(makes_key=False, deletes=False); _t, _n, err = make(fw)
@@ -167,6 +213,14 @@ check("the window says what it will make, over SSH, and with which profile", "SS
 check("... and that the token works from any address until Trusted Hosts are set", "Trusted Hosts" in said, said)
 check("its button says it creates something", dlg.buttons.button(dlg.buttons.StandardButton.Ok).text() == "Create token")
 check("the device's SSH user name is filled in", dlg.user.text() == "netadmin")
+check("... and what it does when the firewall doesn't take that profile", "toner_readonly" in said, said)
+from PySide6.QtTest import QTest
+dlg.show(); QTest.qWait(60); words = [x for x in dlg.findChildren(QLabel) if x.wordWrap()]
+whole = lambda: all(x.height() >= x.heightForWidth(x.width()) for x in words)
+keydialog.KEYS["fortinet"]["fetch"], real = (lambda *a: (_ for _ in ()).throw(ValueError("The firewall said something long. " * 20))), keydialog.KEYS["fortinet"]["fetch"]
+opened = whole(); dlg.password.setText("x"); dlg.accept(); QTest.qWait(60)
+check("nothing it says is cut off, as it opens and when a long message comes under it", opened and whole(), [(x.height(), x.heightForWidth(x.width())) for x in words])
+keydialog.KEYS["fortinet"]["fetch"] = real
 dlg.user.setText("admin"); dlg.password.setText("right-pw"); dlg.accept()
 check("a good sign-in gives the key, and the password is cleared", dlg.key == KEY and dlg.result() == 1 and dlg.password.text() == "", dlg.status.text())
 d = I.DeviceDialog(); d.show(); app.processEvents()

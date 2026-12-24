@@ -24,8 +24,8 @@ KEYS = {
     "fortinet": dict(button="Create API token on the firewall...", title="Create an API token on the firewall", what="the firewall", secret="API token", user_hint="admin",
                      intro="The user name and password are sent once, over SSH, and are not kept. The administrator needs the super_admin profile."
                            "<br><br>Toner adds a REST API administrator called 'toner' to the firewall, with Fortinet's read-only profile "
-                           "(super_admin_readonly), so its token can read what Toner checks and change nothing. The token goes in the API token box and is "
-                           "saved with the device.<br><br>The token works from any address that reaches the firewall's management interface. To limit it, "
+                           "(super_admin_readonly), so its token can read what Toner checks and change nothing. If the firewall doesn't take that profile, "
+                           "Toner adds a read-only one of its own, 'toner_readonly'. The token goes in the API token box and is saved with the device.<br><br>The token works from any address that reaches the firewall's management interface. To limit it, "
                            "set Trusted Hosts for 'toner' in System > Administrators.", ok="Create token",
                      changes=True, fetch=fortikey.create_token),
 }
@@ -61,16 +61,29 @@ class KeyDialog(QDialog):
         lay.addWidget(self.status)
         lay.addWidget(self.buttons)
 
+    def _fit(self):
+        """At least as tall as its words need at this width: Qt keeps a dialog's height when a message comes in, and took the room from the text above."""
+        self.setMinimumHeight(max(0, self.layout().totalHeightForWidth(self.width())))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
+
+    def _say(self, text):
+        self.status.setText(text)
+        self.layout().activate()
+        self._fit()
+
     def accept(self):
-        self.status.setText("")
+        self._say("")
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             self.key, self.note = self.spec["fetch"](self.dev, self.user.text(), self.password.text())
         except (ValueError, perms.Denied) as e:
-            self.status.setText(str(e))
+            self._say(str(e))
             return                                   # stay open: a wrong password can be typed again
         except Exception as e:
-            self.status.setText(f"Could not get a key: {e}")
+            self._say(f"Could not get a key: {e}")
             return
         finally:
             QApplication.restoreOverrideCursor()
