@@ -266,6 +266,12 @@ class EdgeItem(QGraphicsItem):
         t = _t()
         l = self.link
         width = 1.6 + (0.9 if l.get("count", 1) > 1 else 0)
+        if l.get("kept"):                                              # its devices did not answer this time: as it was, faint
+            pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"))) if self.layer == "l3" else QColor(t.get("muted", "#8d9ea8")), width)
+            faint = pen.color()
+            faint.setAlphaF(0.45)
+            pen.setColor(faint)
+            return pen
         if l.get("change") == "gone":
             return QPen(QColor(DOWN), width, Qt.PenStyle.DotLine)
         if l.get("down"):
@@ -313,6 +319,40 @@ class EdgeItem(QGraphicsItem):
             p.drawText(QRectF(r), Qt.AlignmentFlag.AlignCenter, text)
 
 
+class LegendKey(QWidget):
+    """One entry of the legend: a sample (a tile's colour, or a line as the map draws it) and what it means."""
+    SAMPLE = 24
+
+    def __init__(self, kind, colour, text):
+        super().__init__()
+        self._kind, self._colour, self._text = kind, colour, text
+        self.setAccessibleName(text)
+
+    def text(self):
+        return self._text
+
+    def sizeHint(self):
+        fm = self.fontMetrics()
+        return QSize(self.SAMPLE + 6 + fm.horizontalAdvance(self._text) + 2, fm.height() + 2)
+
+    minimumSizeHint = sizeHint
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        mid = self.height() / 2
+        if self._kind == "swatch":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(self._colour))
+            p.drawRoundedRect(QRectF(self.SAMPLE - 14, mid - 6, 12, 12), 3, 3)
+        else:
+            style = {"dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine}.get(self._kind, Qt.PenStyle.SolidLine)
+            p.setPen(QPen(QColor(self._colour), 4 if self._kind == "thick" else 2, style))
+            p.drawLine(QPointF(0, mid), QPointF(self.SAMPLE, mid))
+        p.setPen(QColor(_t().get("muted", "#8d9ea8")))
+        p.drawText(self.rect().adjusted(self.SAMPLE + 6, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
+
+
 # =============================================================================== the map
 class MapView(QGraphicsView):
     def __init__(self, layer):
@@ -326,6 +366,8 @@ class MapView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.on_select = self.on_open = self.on_menu = self.on_moved = self.on_link = None
         self.boxes, self.lines = {}, []
+        self.placed = {}                                               # where draw put each tile: one that is elsewhere was dragged
+        self.whole = True                                              # the map is shown whole, until the person zooms or moves it
         self.legend = QFrame(self)
         self.legend.setProperty("card", True)
         from ui.widgets import FlowLayout
@@ -343,8 +385,8 @@ class MapView(QGraphicsView):
             b.setStyleSheet("padding: 0px;")                       # a button this small has no room for the usual padding
             b.setIconSize(QSize(16, 16))
             zl.addWidget(b)
-        self.zoom_in.clicked.connect(lambda: self.scale(1.2, 1.2))
-        self.zoom_out.clicked.connect(lambda: self.scale(1 / 1.2, 1 / 1.2))
+        self.zoom_in.clicked.connect(lambda: self.zoom(1.2))
+        self.zoom_out.clicked.connect(lambda: self.zoom(1 / 1.2))
         self.fit_btn.clicked.connect(self.fit)
         self.card = DetailCard(self)
         self.card.hide()
@@ -369,32 +411,44 @@ class MapView(QGraphicsView):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._place()
+        if self.whole:
+            self.fit()
 
     def _place(self):
         lay = self.legend_lay
         m = lay.contentsMargins()
         items = [lay.itemAt(i) for i in range(lay.count())]
         one_row = sum(it.sizeHint().width() for it in items) + 12 * max(0, len(items) - 1) + m.left() + m.right()
-        width = max(60, min(one_row, self.width() - 24))             # never wider than the map: the entries wrap instead
-        self.legend.resize(width, lay.heightForWidth(width))
+        edge = 4                                                     # the frame's own border, which the entries do not get
+        width = max(60, min(one_row + edge, self.width() - 24))      # never wider than the map: the entries wrap instead
+        self.legend.resize(width, lay.heightForWidth(width - edge) + edge)
         self.legend.move(12, self.height() - self.legend.height() - 12)
         self.zoom_box.adjustSize()
         self.zoom_box.move(12, 12)                                  # top left: the legend has the bottom, the card the top right
         self.card.move(self.width() - self.card.width() - 12, 12)
 
+    def zoom(self, factor):
+        self.whole = False
+        self.scale(factor, factor)
+
     def wheelEvent(self, e):
-        f = 1.15 if e.angleDelta().y() > 0 else 1 / 1.15
-        self.scale(f, f)
+        self.zoom(1.15 if e.angleDelta().y() > 0 else 1 / 1.15)
 
     def mouseReleaseEvent(self, e):
         super().mouseReleaseEvent(e)
-        if self.on_moved and self.boxes:
+        if self.on_moved and self.dragged():
             self.on_moved()
 
     def mousePressEvent(self, e):
+        self._grabbed = self.viewportTransform()
         if e.button() == Qt.MouseButton.LeftButton and self.itemAt(e.pos()) is None and self.on_select:
             self.on_select(None)
         super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        super().mouseMoveEvent(e)
+        if e.buttons() and self.viewportTransform() != getattr(self, "_grabbed", None):
+            self.whole = False                                         # the canvas was dragged
 
     def contextMenuEvent(self, e):
         it = self.itemAt(e.pos())
@@ -413,32 +467,25 @@ class MapView(QGraphicsView):
             if w:
                 w.deleteLater()
         for kind, colour, text in entries:
-            lab = QLabel()
-            if kind == "swatch":
-                lab.setText(f'<span style="background:{colour};border-radius:3px">&nbsp;&nbsp;&nbsp;</span> {text}')
-            else:
-                style = {"line": "solid", "dash": "dashed", "dot": "dotted", "thick": "solid"}[kind]
-                width = "4px" if kind == "thick" else "2px"
-                lab.setText(f'<span style="border-bottom:{width} {style} {colour}">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span> {text}')
-            lab.setProperty("muted", True)
-            self.legend_lay.addWidget(lab)
+            key = LegendKey(kind, colour, text)
+            self.legend_lay.addWidget(key)
+            key.show()                                             # Qt would show it later, and until then the layout gives it no room
         self._place()
 
     def draw(self, nodes, links, positions, roles, status, opts):
         sc = self.scene()
         sc.clear()
+        same = self.placed == {n: tuple(positions.get(n, (0, 0))) for n in nodes}      # the same tiles in the same places: the person's zoom stays
+        middle = self.mapToScene(self.viewport().rect().center())
         self.boxes, self.lines = {}, []
         devs = {d["key"]: d for d in db.list_devices()}
         for name, info in nodes.items():
             x, y = positions.get(name, (0, 0))
             caption = short_name(name, opts.get("drop_domain", True)) if not info.get("group") else name.split(" » ", 1)[1]
             dev = devs.get(name)
-            if opts.get("show_platform") and dev:
-                sub = dev.get("platform") or dev.get("details") or ""
-            elif opts.get("show_ip", True):
+            sub = (dev.get("platform") or dev.get("details") or "") if opts.get("show_platform") and dev else ""
+            if not sub and opts.get("show_ip", True):
                 sub = (dev.get("host") if dev else info.get("addr")) or ""
-            else:
-                sub = ""
             n = NodeItem(name, roles.get(name, "unknown"), status.get(name, "") if info.get("inventory") else "", info.get("inventory", False),
                          caption, sub, info.get("count") if info.get("group") else None)
             n.setPos(x, y)
@@ -455,15 +502,24 @@ class MapView(QGraphicsView):
         sc.setSceneRect(rect)                                      # the map itself: what Fit shows and Save as... draws
         room = max(rect.width(), rect.height()) * 2 + 2000         # the view's own, wider rectangle: a map that all fits in the window has
         self.setSceneRect(rect.adjusted(-room, -room, room, room))  # nowhere to scroll, so a drag would not move it
-        self.fit()
+        self.placed = self.current_positions()
+        if same and not self.whole:
+            self.centerOn(middle)
+        else:
+            self.fit()
 
     def fit(self):
+        self.whole = True
         self.resetTransform()
         if self.scene().items():
             self.fitInView(self.scene().sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
     def current_positions(self):
         return {name: (it.pos().x(), it.pos().y()) for name, it in self.boxes.items()}
+
+    def dragged(self):
+        """{name: (x, y)} of the tiles that are no longer where draw put them."""
+        return {n: p for n, p in self.current_positions().items() if p != self.placed.get(n)}
 
     def highlight(self, words):
         """Search: the boxes whose caption or address has every word stay bright, with their neighbours; the rest fade."""
@@ -502,7 +558,9 @@ def link_tip(l, layer):
         lines.append(f"Port-Channel: {l.get('count', 1)} member{'s' if l.get('count', 1) != 1 else ''} (click the line to see them)")
     elif l.get("count", 1) > 1:
         lines.append(f"{l['count']} links merged")
-    if not l.get("both") and not l.get("group_link") and l.get("change") != "gone":
+    if l.get("kept"):
+        lines.append(f"not checked since {l['kept'][:16]}")
+    elif not l.get("both") and not l.get("group_link") and l.get("change") != "gone":
         lines.append("seen from one end only")
     if l.get("down"):
         lines.append("a port is down" if layer == "l2" else "the adjacency is down")
@@ -652,6 +710,7 @@ class TopologyTab(QWidget):
     def __init__(self):
         super().__init__()
         self.worker = None
+        self.asked, self.errors = [], {}
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3, self.roles = {}, [], {}, [], {}
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
@@ -664,7 +723,7 @@ class TopologyTab(QWidget):
         rl.setSpacing(8)
         self.go = QPushButton("Discover neighbours")
         self.go.setProperty("primary", True)
-        self.go.setToolTip("Asks the devices shown that can report neighbours: SNMP, an SSH login, or a firewall's API")
+        self.go.setToolTip("Asks the devices the filter shows that can report neighbours: SNMP, an SSH login, or a firewall's API")
         self.status = _muted("")
         rl.addWidget(self.go)
         rl.addWidget(self.status)
@@ -816,7 +875,7 @@ class TopologyTab(QWidget):
     def _load(self):
         k = topology.last()
         if k["rows"] or k["l3"]:
-            self._apply(k["rows"], k["l3"], {}, k["at"], k["prev_rows"], k["prev_l3"])
+            self._apply(k["rows"], k["l3"], k["errors"], k["at"], k["prev_rows"], k["prev_l3"])
 
     def reset_view(self):
         """Another organization was picked: its own last discovery, or nothing."""
@@ -836,12 +895,13 @@ class TopologyTab(QWidget):
     def start(self):
         if self.running():
             return
-        devs = shown_devices(topology.devices(), self.find, self.funnel)
+        devs = shown_devices(topology.devices(), SearchBox("x"), self.funnel)      # the search only lights up the map
         if not devs:
             QMessageBox.information(self, "Topology", topology.NOTHING)
             return
         self.go.setEnabled(False)
         self.total, self.n = len(devs), 0
+        self.asked = [d.get("key") or d["name"] for d in devs]
         self.status.setText(f"Asking {len(devs)} device(s)...")
         self.worker = TopologyWorker(devs)
         self.worker.step.connect(self._step)
@@ -855,7 +915,8 @@ class TopologyTab(QWidget):
     def _done(self, rows, l3, errors):
         self.go.setEnabled(True)
         k = topology.last()
-        topology.remember(rows, l3)
+        rows, l3 = topology.keep_unanswered(rows, l3, [key for key in self.asked if key not in errors])
+        topology.remember(rows, l3, errors)
         self._apply(rows, l3, errors, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), k["rows"], k["l3"])
 
     def _apply(self, rows, l3, errors, at, prev_rows, prev_l3):
@@ -943,7 +1004,8 @@ class TopologyTab(QWidget):
     def _stats(self):
         nodes, links = self.drawn["l2"]
         live = [l for l in links if l["change"] != "gone"]
-        oneway = [l for l in live if not l.get("both") and not l.get("group_link")]
+        oneway = [l for l in live if not l.get("both") and not l.get("group_link") and not l.get("kept")]
+        kept = [l for l in live + self.drawn["l3"][1] if l.get("kept")]
         live3 = [l for l in self.drawn["l3"][1] if l["change"] != "gone"]
         self.stat_devices[1].setText(str(len({*nodes, *self.drawn["l3"][0]})))
         self.stat_links[1].setText(f"{len(live)} + {len(live3)}")
@@ -951,10 +1013,12 @@ class TopologyTab(QWidget):
         self.stat_oneway[1].setText(str(len(oneway)))
         new = sum(1 for l in links + self.drawn["l3"][1] if l["change"] == "new")
         gone = sum(1 for l in links + self.drawn["l3"][1] if l["change"] == "gone")
-        both = sum(1 for l in live if l.get("both"))
+        both = sum(1 for l in live if l.get("both") and not l.get("kept"))
         parts = [f"{both} confirmed from both ends, {len(oneway)} seen from one end"] if live else []
+        if kept:
+            parts.append(f"{len(kept)} not checked this time, shown as last seen")
         if new or gone:
-            parts.append(f"since the discovery before: {new} new, {gone} gone")
+            parts.append(f"Since the discovery before: {new} new, {gone} gone")
         self.changes_line.setText(". ".join(parts) + ("." if parts else ""))
         msg = (f"{self.at[:16]}: " if self.at else "") + f"{len(live)} link(s) between {len(nodes)} device(s)" + (f", {len(live3)} routing adjacencies." if live3 else ".")
         errors = getattr(self, "errors", {}) or {}
@@ -975,7 +1039,7 @@ class TopologyTab(QWidget):
             for l in links:
                 if l.get("group_link"):
                     continue
-                seen = "gone" if l["change"] == "gone" else "both ends" if l.get("both") else "one end"
+                seen = "gone" if l["change"] == "gone" else "not checked" if l.get("kept") else "both ends" if l.get("both") else "one end"
                 proto = l.get("protocol") if layer == "Layer 3" else ", ".join(sorted(l.get("protocols") or []))
                 link = ("down" if l.get("down") else l.get("speed", "")) if layer == "Layer 2" else (l.get("state", "") + (f" AS {l['as']}" if l.get("as") else ""))
                 out.append((layer, seen, db.label(l["a"]), port_text(l, "a"), db.label(l["b"]), port_text(l, "b"), proto, link, l["change"]))
@@ -999,7 +1063,10 @@ class TopologyTab(QWidget):
 
     def _moved(self, layer):
         view = self.l2 if layer == "l2" else self.l3
-        topology.save_positions(view.current_positions(), layer)
+        moved = view.dragged()
+        if moved:
+            topology.save_positions({**topology.positions(layer), **moved}, layer)
+            view.placed.update(moved)
 
     def _open(self, name):
         if self._info(name).get("inventory"):

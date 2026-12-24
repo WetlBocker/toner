@@ -11,7 +11,7 @@ from datetime import datetime
 from core import db, profiles, quiet, snmp, vendors
 from drivers import clichecks
 
-# the show commands per platform; a platform not listed (ASA) reports no neighbours
+# the show commands per platform; a platform not listed (ASA) reports no Layer 2 neighbours
 CLI = {"cisco_ios": ("show cdp neighbors detail", "show lldp neighbors detail"),
        "cisco_xe": ("show cdp neighbors detail", "show lldp neighbors detail"),
        "cisco_nxos": ("show cdp neighbors detail", "show lldp neighbors detail"),
@@ -33,8 +33,10 @@ def devices():
         v = d.get("vendor") or ""
         if profiles.snmp_configured(d) or vendors.is_snmp(v) or v in API_VENDORS or v in UNIFI:
             out.append(d)
-        elif vendors.get(v).get("kind") == "ssh" and (d.get("platform") or vendors.default_platform(v)) in CLI:
-            out.append(d)
+        elif vendors.get(v).get("kind") == "ssh":
+            plat = d.get("platform") or vendors.default_platform(v)
+            if plat in CLI or plat in L3_CLI:
+                out.append(d)
     return out
 
 
@@ -94,8 +96,6 @@ def _cli_rows(dev):
     cls = DRIVERS[dev["vendor"]]
     plat = dev.get("platform") or cls.DEFAULT_PLATFORM
     cmds = CLI.get(plat, ())
-    if not cmds:
-        return []
     opts = db.runtime_options()
     drv = cls(dev, {}, opts)
     drv.plat = plat
@@ -390,7 +390,8 @@ def parse_mikrotik(text):
 
 # ---------------------------------------------------------------- asking many
 def collect(devices, workers=6, on_done=None):
-    """Ask each device for its neighbours. Returns (Layer 2 rows, Layer 3 rows, errors) where errors is {device: message}."""
+    """Ask each device for its neighbours. Returns (Layer 2 rows, Layer 3 rows, errors) where errors is {device: message}. A row's
+    'from' is the inventory device that gave it (a console gives rows of the devices it manages)."""
     rows, l3, errors = [], [], {}
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         def one(d):
@@ -401,8 +402,8 @@ def collect(devices, workers=6, on_done=None):
             name = futs[f]
             try:
                 a, b = f.result()
-                rows.extend(a)
-                l3.extend(b)
+                rows.extend({**r, "from": name} for r in a)
+                l3.extend({**r, "from": name} for r in b)
             except Exception as e:
                 errors[name] = str(e)
             if on_done:
@@ -410,8 +411,47 @@ def collect(devices, workers=6, on_done=None):
     return rows, l3, errors
 
 
+_SERIAL = re.compile(r"^([^()]+)\([A-Za-z0-9]+\)$")                # a Nexus announces itself over CDP as name(serial number)
+_ADDRESS = re.compile(r"^(?:\d+\.\d+\.\d+\.\d+|[0-9a-f]*:[0-9a-f:.]+)$")      # an IP or MAC address is a name whole: its dots part nothing
+
+
 def _key(name):
-    return (name or "").strip().lower().split(".")[0]
+    """A device's name as it is compared: lower case, without a serial number in brackets or a last dot."""
+    s = (name or "").strip()
+    m = _SERIAL.match(s)
+    return (m.group(1) if m else s).strip().lower().rstrip(".")
+
+
+def _short(key):
+    return key if _ADDRESS.match(key) else key.split(".")[0]
+
+
+class Names:
+    """Which device a neighbour's name means. Names are the same when they are equal, or when one lacks the domain the other has and no
+    second device fits, or when the address is the same too: 'core.nyc' and 'core.bos' are two devices, and a bare 'core' is one of them
+    only when its address says which."""
+
+    def __init__(self, devices=()):
+        self.by = {}                                           # short name -> [(whole name, what it stands for, its address, its organization)]
+        for d in devices:
+            org = db.split_key(d["key"])[1]
+            for name in {_key(d["name"]), _key(d["key"])}:
+                self.add(name, d["key"], d.get("host") or "", org)
+
+    def add(self, name, value, addr="", org=None):
+        k = _key(name)
+        self.by.setdefault(_short(k), []).append((k, value, addr, org))
+
+    def find(self, name, addr="", org=None):
+        """What `name` stands for, or None. `org`: the organization of the device that said it, whose own devices come first."""
+        k = _key(name)
+        near = self.by.get(_short(k), ())
+        for fits in ([e for e in near if e[0] == k], [e for e in near if "." not in e[0] or "." not in k], [e for e in near if addr and e[2] == addr]):
+            for keep in (lambda e: True, lambda e: e[3] == org, lambda e: addr and e[2] == addr):
+                values = {e[1] for e in fits if keep(e)}
+                if len(values) == 1:
+                    return values.pop()
+        return None
 
 
 _IF_WORDS = (("tengigabitethernet", "te"), ("twentyfivegige", "twe"), ("fortygigabitethernet", "fo"),
@@ -437,37 +477,45 @@ def channel_members(channels):
     return out
 
 
+def _same_port(a, b):
+    """Two readings of one end of a cable: the same port, or one of them not known."""
+    return not a or not b or short_port(a) == short_port(b)
+
+
 def build_graph(rows):
     """Turn neighbour rows into (nodes, links). A node is an inventory device or an outside neighbour; a link is
-    one cable: the same cable reported from both ends is merged. nodes: {id: {'inventory': bool, 'addr': str}},
-    links: [{'a','b','a_port','b_port','a_channel','b_channel','protocols','rows' (indexes into rows),'down','speed','change'}];
-    a_channel / b_channel name the Port-Channel the port at that end belongs to, where the device reported one."""
-    inv = {_key(d["name"]): d["key"] for d in db.list_devices()}
-    inv.update({_key(d["key"]): d["key"] for d in db.list_devices()})
-    nodes, links = {}, []
+    one cable: the same cable reported from both ends is merged. nodes: {id: {'inventory': bool, 'addr': str, 'names': what it was
+    called}}, links: [{'a','b','a_port','b_port','a_channel','b_channel','protocols','rows' (indexes into rows),'down','speed','change',
+    'kept'}]; a_channel / b_channel name the Port-Channel the port at that end belongs to, where the device reported one; 'kept' is the
+    time of the discovery the link is from, when no device answered for it since (see keep_unanswered)."""
+    devs = db.list_devices()
+    keys, inv, others = {d["key"] for d in devs}, Names(devs), Names()
+    nodes, links, between = {}, [], {}
 
-    def node(name, addr=""):
-        canon = inv.get(_key(name), name)
-        n = nodes.setdefault(canon, {"inventory": canon in inv.values(), "addr": addr})
+    def node(name, addr="", org=None):
+        canon = name if name in keys else inv.find(name, addr, org) or others.find(name, addr)
+        if canon is None:
+            canon = name
+            others.add(name, canon, addr)
+        n = nodes.setdefault(canon, {"inventory": canon in keys, "addr": addr, "names": set()})
+        n["names"].add(_key(name))
         if addr and not n["addr"]:
             n["addr"] = addr
         return canon
 
-    def same_cable(link, a, ap, b, bp):
-        ports = {link["a"]: link["a_port"], link["b"]: link["b_port"]}
-        if {link["a"], link["b"]} != {a, b}:
-            return False
-        return all(not have or not want or short_port(have) == short_port(want)
-                   for have, want in ((ports[a], ap), (ports[b], bp)))
+    def same_cable(link, a, ap, bp):
+        have = (link["a_port"], link["b_port"]) if link["a"] == a else (link["b_port"], link["a_port"])
+        return _same_port(have[0], ap) and _same_port(have[1], bp)
 
     for i, r in enumerate(rows):
         a = node(r["device"])
-        b = node(r["remote_name"] or r.get("remote_addr") or "?", r.get("remote_addr", ""))
+        b = node(r["remote_name"] or r.get("remote_addr") or "?", r.get("remote_addr", ""), db.split_key(r["device"])[1])
         if a == b:
             continue
         ap, bp = r["local_port"], r["remote_port"]
         down, speed = r.get("local_up") is False, r.get("local_speed") or ""
-        found = next((l for l in links if same_cable(l, a, ap, b, bp)), None)
+        near = between.setdefault(frozenset((a, b)), [])
+        found = next((l for l in near if same_cable(l, a, ap, bp)), None)
         if found:
             found["protocols"].add(r["protocol"])
             found["rows"].append(i)
@@ -484,43 +532,86 @@ def build_graph(rows):
         else:
             links.append({"a": a, "b": b, "a_port": ap, "b_port": bp, "a_channel": r.get("local_channel") or "", "b_channel": "",
                           "protocols": {r["protocol"]}, "rows": [i], "down": down, "speed": speed, "change": ""})
+            near.append(links[-1])
     for l in links:
         l["both"] = len({rows[i]["device"] for i in l["rows"]}) >= 2        # seen from both ends, or from one device only
+        l["kept"] = _kept(rows, l)
     return nodes, links
+
+
+def _kept(rows, link):
+    """The time a link's rows are from when every one of them is kept from an earlier discovery, else ''."""
+    times = [rows[i].get("kept") or "" for i in link["rows"]]
+    return max(times) if all(times) else ""
 
 
 def link_key(l):
     return tuple(sorted(((l["a"], short_port(l["a_port"])), (l["b"], short_port(l["b_port"])))))
 
 
+_MAC = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$", re.I)
+
+
+def same_link(x, y):
+    """The same cable in two discoveries, though an end reads differently: its port was not known in one of them, or is a radio's address
+    in both (a wireless uplink is on whichever radio it joined last)."""
+    if {x["a"], x["b"]} != {y["a"], y["b"]}:
+        return False
+    other = (y["a_port"], y["b_port"]) if x["a"] == y["a"] else (y["b_port"], y["a_port"])
+    return all(_same_port(p, q) or (_MAC.match(p) and _MAC.match(q)) for p, q in zip((x["a_port"], x["b_port"]), other))
+
+
 def mark_changes(nodes, links, prev_links):
     """Compare with the discovery before: a link not seen then is 'new'; one seen then and not now is added as 'gone'
     (its nodes too, when they went with it). Returns (nodes, links) with 'change' set on every link."""
     now, before = {link_key(l): l for l in links}, {link_key(l): l for l in prev_links}
+    lost = {k: l for k, l in before.items() if k not in now}
     for k, l in now.items():
-        l["change"] = "new" if k not in before else ""
-    for k, l in before.items():
-        if k not in now:
-            links.append({**l, "protocols": set(), "rows": [], "down": False, "speed": "", "change": "gone", "both": False})
-            for n in (l["a"], l["b"]):
-                nodes.setdefault(n, {"inventory": False, "addr": ""})
+        was = k if k in before else next((o for o, x in lost.items() if same_link(l, x)), None)
+        lost.pop(was, None)
+        l["change"] = "new" if was is None else ""
+    for l in lost.values():
+        links.append({**l, "protocols": set(), "rows": [], "down": False, "speed": "", "change": "gone", "both": False, "kept": ""})
+        for n in (l["a"], l["b"]):
+            nodes.setdefault(n, {"inventory": False, "addr": ""})
     return nodes, links
 
 
 # ---------------------------------------------------------------- the discovery kept per organization
-def remember(rows, l3=()):
-    """Keep this discovery as the latest; the one before it becomes the previous one, for change marking."""
+def keep_unanswered(rows, l3, answered):
+    """(Layer 2 rows, Layer 3 rows) of a discovery, with the last known rows of every device that was not asked or did not answer added,
+    each marked 'kept': the time they are from. `answered`: the keys of the devices that did. Silence is not a change: only a device that
+    answers can say a link is gone, so a kept row is dropped when the device at the link's other end reported it before and now does not."""
+    k = last()
+    answered, askable = set(answered), {d["key"] for d in devices()}
+    source = lambda r: r.get("from") or r["device"]              # rows kept by an older Toner name no source: a console's own are let go
+    silent = lambda r: source(r) in askable and source(r) not in answered
+    old = [r for r in k["rows"] if silent(r)]
+    if old:
+        now = build_graph(rows)[1]
+        for l in build_graph(k["rows"])[1]:
+            mine = [k["rows"][i] for i in l["rows"]]
+            if any(source(r) in answered for r in mine) and not any(same_link(l, x) for x in now):
+                old = [r for r in old if not any(r is m for m in mine)]
+    stamp = lambda r: {**r, "kept": r.get("kept") or k["at"]}
+    return list(rows) + [stamp(r) for r in old], list(l3) + [stamp(r) for r in k["l3"] if silent(r)]
+
+
+def remember(rows, l3=(), errors=None):
+    """Keep this discovery as the latest, with why each device that failed did; the one before it becomes the previous one, for change
+    marking."""
     last_ = db.get_setting("topology_last")
     db.set_setting("topology_prev", last_ if isinstance(last_, dict) else None)
-    db.set_setting("topology_last", {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "rows": rows, "l3": list(l3)})
+    db.set_setting("topology_last", {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "rows": rows, "l3": list(l3),
+                                      "errors": dict(errors or {})})
 
 
 def last():
-    """{'rows', 'l3', 'at', 'prev_rows', 'prev_l3'} for this organization: the latest discovery and the one before it."""
+    """{'rows', 'l3', 'at', 'errors', 'prev_rows', 'prev_l3'} for this organization: the latest discovery and the one before it."""
     last_, prev = db.get_setting("topology_last"), db.get_setting("topology_prev")
     last_ = last_ if isinstance(last_, dict) else {}
     prev = prev if isinstance(prev, dict) else {}
-    return {"rows": last_.get("rows") or [], "l3": last_.get("l3") or [], "at": last_.get("at") or "",
+    return {"rows": last_.get("rows") or [], "l3": last_.get("l3") or [], "at": last_.get("at") or "", "errors": last_.get("errors") or {},
             "prev_rows": prev.get("rows") or [], "prev_l3": prev.get("l3") or []}
 
 
@@ -680,15 +771,13 @@ def roles_for(nodes, rows=(), devices=None):
     devices = devices if devices is not None else {d["key"]: d for d in db.list_devices()}
     said = {}
     for r in rows:
-        k = _key(r.get("remote_name") or r.get("remote_addr") or "")
-        if k and k not in said:
-            said[k] = (r.get("remote_desc") or "", r.get("remote_caps") or "")
+        said.setdefault(_key(r.get("remote_name") or r.get("remote_addr") or ""), (r.get("remote_desc") or "", r.get("remote_caps") or ""))
         if r.get("local_desc") or r.get("local_caps"):         # a console said what its own device is
             said.setdefault(_key(r["device"]), (r.get("local_desc") or "", r.get("local_caps") or ""))
     out = {}
     for name, info in nodes.items():
         dev = devices.get(name) if info.get("inventory") else None
-        desc, caps = said.get(_key(name), ("", ""))
+        desc, caps = next((said[k] for k in (_key(name), *sorted(info.get("names") or ())) if k in said), ("", ""))
         out[name] = role_of(db.label(name) if dev else name, desc + " " + (dev.get("details") or "" if dev else ""), caps, dev)
     return out
 
@@ -843,6 +932,7 @@ def build_l3(l3rows, l2nodes=None):
     for l in links:
         l["both"] = len({l3rows[i]["device"] for i in l["rows"]}) >= 2
         l["a_port"], l["b_port"] = l["interface"], ""
+        l["kept"] = _kept(l3rows, l)
         l["protocols"] = {l["protocol"]}
     return nodes, links
 
@@ -857,7 +947,7 @@ def mark_l3_changes(nodes, links, prev_links):
         l["change"] = "new" if k not in before else ""
     for k, l in before.items():
         if k not in now:
-            links.append({**l, "rows": [], "both": False, "change": "gone", "down": False, "up": True})
+            links.append({**l, "rows": [], "both": False, "change": "gone", "down": False, "up": True, "kept": ""})
             for n in (l["a"], l["b"]):
                 nodes.setdefault(n, {"inventory": False, "addr": ""})
     return nodes, links
