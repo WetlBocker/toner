@@ -1,0 +1,29 @@
+name: Lock window (temporary)
+on:
+  push:
+    branches: [claude/project-thread-t9ym3b]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [before, after]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: 'python -m pip install --require-hashes --only-binary=:all: -r requirements.lock'
+      - if: matrix.code == 'before'
+        run: git checkout origin/main -- app.py ui
+      - env:
+          PYTHONUTF8: "1"
+        run: python tests/test_lock_window.py
