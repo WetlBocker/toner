@@ -21,6 +21,9 @@ BY_HAND = "Make the token in its web interface with a read-only profile (System 
 READ_TIMEOUT = 30
 REFUSED = re.compile(r"command fail|command parse error|value parse error|unknown action|not found in datasource|permission denied", re.I)
 KEY = re.compile(r"New API key:\s*(\S+)", re.I)
+UNFINISHED = re.compile(r"temporary entry with the same name", re.I)
+QUESTION = re.compile(r"\(y/n\)\s*$", re.I)
+DRASTIC = re.compile(r"reboot|restart|shut ?down|reset|log ?out|disconnect|delete|remove|erase|format|overwrit", re.I)
 
 
 def create_token(dev, username, password):
@@ -33,13 +36,12 @@ def create_token(dev, username, password):
     where = f"{dev['host']}:{int(db.get_setting('default_ssh_port') or 22)}"
     try:
         with cmdrun.open_cli(dev, username, password, device_type="fortinet_readonly") as c:
-            return _make(c)
+            return _make(_Cli(c, where))
     except NetmikoAuthenticationException:
         raise ValueError("The firewall refused that user name or password. An administrator with two-factor sign-in cannot be used here: make the "
                          "token in the firewall's web interface instead (System > Administrators > Create New > REST API Admin).") from None
-    except ReadTimeout:
-        raise ValueError(f"The firewall at {where} stopped answering, or this is not a FortiGate. If System > Administrators now lists a REST API "
-                         f"administrator called '{NAME}' that you don't use, delete it.") from None
+    except ReadTimeout:                              # while signing in: nothing has been changed yet
+        raise ValueError(f"The firewall at {where} stopped answering, or this is not a FortiGate. Nothing was made.") from None
     except (NetmikoTimeoutException, OSError, EOFError) as e:
         problem = nettools.host_key_problem(e)
         if problem:
@@ -51,54 +53,121 @@ def create_token(dev, username, password):
                          "interface allows SSH from this computer.") from None
 
 
-def _make(c):
-    prompt = any_mode(c)
+class _Cli:
+    """The firewall's command line, one command at a time. Not netmiko's send_command: that waits for the command to come back exactly as it
+    was sent, which a FortiGate doesn't do with one longer than its screen is wide, and it doesn't know the questions FortiOS may put."""
 
-    def say(command):
-        return c.send_command(command, expect_string=prompt, read_timeout=READ_TIMEOUT)
+    def __init__(self, c, where):
+        self.c, self.where, self.prompt = c, where, re.compile(any_mode(c) or r"[#$]\s*$")
+        self.vdoms = getattr(c, "_vdoms", False)
+        self.editing = self.dead = False             # inside `config system ...`; no longer answering
+        self.asked = []
 
-    vdoms = getattr(c, "_vdoms", False)
-    if vdoms:
-        say("config global")                         # with VDOMs, administrators are kept there
-    name = _free(NAME, _names(say, "api-user"))
-    refused = _add_user(say, name, PROFILE)
-    own = made = ""                                  # Toner's own profile, when it is used, and when it was made just now
-    if refused:
-        own, made = _own_profile(say, vdoms, refused)
+    def say(self, command, timeout=None):
+        """What the firewall says to a command, without the command and the prompt. A question is answered with yes, as everything asked here
+        is about the entry Toner is adding, unless it speaks of something drastic. ValueError when it stops answering."""
+        if self.dead:
+            raise ValueError("The firewall stopped answering.")
+        self.c.read_channel()                        # whatever came after the last prompt
+        self.c.write_channel(command + "\n")
+        out, reply, answered, no = "", "", -1, ""
+        last = time.monotonic()
+        end = last + (timeout or READ_TIMEOUT)
+        while time.monotonic() < end:
+            new = self.c.read_channel()
+            if new:
+                out, last = out + new, time.monotonic()
+            elif out and time.monotonic() - last > 0.1:                         # it has paused: is it done, or asking?
+                text = re.sub(r"\r+\n", "\n", self.c.strip_ansi_escape_codes(out))
+                _, seen, reply = text.partition(command[:8])
+                _, entered, reply = reply.partition("\n")
+                if seen and entered and self.prompt.search(reply):
+                    reply = reply.rpartition("\n")[0]
+                    if no:
+                        raise ValueError(f"The firewall asked something Toner doesn't say yes to by itself, so nothing was made. It said: {no}")
+                    if command.startswith("config system") and not REFUSED.search(reply):
+                        self.editing = True
+                    elif command == "abort" or command == "end" and not REFUSED.search(reply):
+                        self.editing = False
+                    return reply
+                if QUESTION.search(reply) and len(out) > answered:
+                    drastic = DRASTIC.search(reply)
+                    no = _words(reply) if drastic else ""
+                    if not drastic:
+                        self.asked.append(_words(QUESTION.sub("", reply)))
+                    answered = len(out)
+                    self.c.write_channel("n" if drastic else "y")               # one key, no Enter
+            time.sleep(0.02)
+        words = _words(reply)
+        raise _Stopped(f"The firewall at {self.where} stopped answering after '{command}'." + (f" The last it said: {words}" if words else ""))
+
+    def back_out(self, stopped):
+        """Leave the entry being edited without keeping it: one left open stays on the firewall, unfinished, and blocks its name."""
+        try:
+            if stopped:
+                self.c.write_channel("\x03")
+                time.sleep(0.3)
+            if self.editing:
+                self.say("abort", 5)
+        except Exception:
+            quiet.ignored()
+            self.dead = True
+
+
+class _Stopped(ValueError):
+    pass
+
+
+def _make(cli):
+    if cli.vdoms:
+        cli.say("config global")                     # with VDOMs, administrators are kept there
+    user = own = made = ""                           # what is on the firewall now; Toner's own profile, and whether it was made just now
+    taken = _names(cli, "api-user")
+    first = NAME if NAME not in taken else _stamped(NAME)
     try:
-        if own:
-            again = _add_user(say, name, own)
+        name, refused = _add_user(cli, first, PROFILE)
+        if refused:
+            own, made = _own_profile(cli, refused)
+            name, again = _add_user(cli, first, own)
             if again:
                 raise ValueError(_neither(refused, again))
-        found = KEY.search(say(f"execute api-user generate-key {name}"))
+        user = name
+        found = KEY.search(cli.say(f"execute api-user generate-key {name}"))
         if not found:
-            raise ValueError(f"The firewall made the REST API administrator '{name}' but did not give a key" +
-                             (", so it was removed again." if _remove(say, "api-user", name) else ". It is still there: delete it in System > Administrators."))
-    except ValueError:
-        if made:
-            _remove(say, "accprofile", made)         # (refused while the administrator that uses it is still there)
-        raise
+            raise ValueError(f"The firewall made the REST API administrator '{name}' but did not give a key.")
+    except ValueError as e:
+        cli.back_out(isinstance(e, _Stopped))
+        said = str(e)
+        if user:
+            said += " It was taken away again." if _remove(cli, "api-user", user) else f" '{user}' is still there: delete it in System > Administrators."
+        if made and not _remove(cli, "accprofile", made):                       # (refused while the administrator that uses it is still there)
+            said += f" The profile Toner made, '{made}', is still there: delete it in System > Admin Profiles."
+        raise ValueError(said) from None
     notes = []
     if own:
         notes.append(f"This firewall did not take Fortinet's read-only profile ({PROFILE}), so the token uses one Toner made, '{own}'. It can read "
                      "everything and change nothing.")
-    if name != NAME:
+    if NAME in taken:
         notes.append(f"The firewall already had a REST API administrator called '{NAME}', which was left as it is. This token belongs to a new one, "
                      f"'{name}'. If nothing uses the old one, delete it in System > Administrators.")
+    elif name != NAME:
+        notes.append(f"The firewall still holds an unfinished '{NAME}' from an earlier try, so this token belongs to '{name}'. The unfinished one does nothing.")
+    if cli.asked:
+        notes.append("The firewall asked this, and Toner answered yes: " + " / ".join(dict.fromkeys(cli.asked)))
     return found.group(1), "\n\n".join(notes)
 
 
-def _names(say, table):
-    return re.findall(r'^\s*edit "?([^"\r\n]+?)"?\s*$', say(f"show system {table} | grep edit"), re.M)
+def _names(cli, table):
+    return re.findall(r'^\s*edit "?([^"\r\n]+?)"?\s*$', cli.say(f"show system {table} | grep edit"), re.M)
 
 
-def _free(name, taken):
-    return name if name not in taken else f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"
+def _stamped(name):
+    return f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"
 
 
 def _words(reply):
-    """The firewall's own words, on one line."""
-    return "; ".join(x.strip() for x in reply.splitlines() if x.strip())[:200]
+    """The firewall's own words, on one line, without a key."""
+    return "; ".join(x.strip() for x in KEY.sub("New API key: (hidden)", reply).splitlines() if x.strip())[:300]
 
 
 def _neither(refused, again):
@@ -106,66 +175,73 @@ def _neither(refused, again):
             f"so nothing was made. {BY_HAND}")
 
 
-def _add_user(say, name, profile):
-    """Add the REST API administrator. Returns '' or, when the firewall doesn't take the profile, what it said; nothing is kept then."""
-    if REFUSED.search(say("config system api-user")):
+def _edit(cli, name):
+    """Start a new entry: (its name, what the firewall said). A name it still holds unfinished, from a session that broke off, is left alone,
+    since someone may be editing it: another one is used."""
+    reply = cli.say(f'edit "{name}"')
+    if UNFINISHED.search(reply):
+        name = _stamped(name)
+        reply = cli.say(f'edit "{name}"')
+    return name, reply
+
+
+def _add_user(cli, name, profile):
+    """Add the REST API administrator. (its name, '' or, when the firewall doesn't take the profile, what it said; nothing is kept then)."""
+    if REFUSED.search(cli.say("config system api-user")):
         raise ValueError("This administrator may not add a REST API administrator. FortiOS allows that only with the super_admin profile.")
-    reply = say(f'edit "{name}"')
+    name, reply = _edit(cli, name)
     if REFUSED.search(reply):
-        say("abort")
         raise ValueError(f"The firewall did not accept a new REST API administrator, so nothing was made. It said: {_words(reply)}")
-    reply = say(f'set accprofile "{profile}"')
+    reply = cli.say(f'set accprofile "{profile}"')
     if REFUSED.search(reply):
-        say("abort")                                 # leaves without keeping the entry
-        return reply
-    say('set vdom "root"')                           # not every FortiOS takes it, and the profile covers every VDOM: a refusal doesn't matter
-    reply = say("end")
+        cli.say("abort")                             # leaves without keeping the entry
+        return name, reply
+    cli.say('set vdom "root"')                       # not every FortiOS takes it, and the profile covers every VDOM: a refusal doesn't matter
+    reply = cli.say("end")
     if REFUSED.search(reply):
-        say("abort")
         raise ValueError(f"The firewall did not accept the new REST API administrator, so nothing was made. It said: {_words(reply)}")
-    return ""
+    return name, ""
 
 
-def _reads_only(say, name):
+def _reads_only(cli, name):
     """Whether the profile on the firewall reads what the checks need and can change nothing."""
-    has = dict(re.findall(r"^\s*set (\S+) (.+?)\s*$", say(f'show system accprofile "{name}" | grep set'), re.M))
+    has = dict(re.findall(r"^\s*set (\S+) (.+?)\s*$", cli.say(f'show system accprofile "{name}" | grep set'), re.M))
     return all(has.get(x) == "read" for x in NEEDED) and not any(v in ("read-write", "custom") or k.startswith("cli-") and v == "enable" for k, v in has.items())
 
 
-def _own_profile(say, vdoms, refused):
+def _own_profile(cli, refused):
     """(its name, its name again when it was made just now). The one from an earlier time is used again as long as it still only reads."""
-    taken = _names(say, "accprofile")
-    if OWN_PROFILE in taken and _reads_only(say, OWN_PROFILE):
+    taken = _names(cli, "accprofile")
+    if OWN_PROFILE in taken and _reads_only(cli, OWN_PROFILE):
         return OWN_PROFILE, ""
-    name = _free(OWN_PROFILE, taken)
-    reply = say("config system accprofile")
+    reply = cli.say("config system accprofile")
     if REFUSED.search(reply):
         raise ValueError(_neither(refused, reply))
-    replies = [say(f'edit "{name}"')]
-    say('set comments "Made by Toner. Reads everything, changes nothing."')
-    if vdoms:
-        replies.append(say("set scope global"))
+    name, reply = _edit(cli, OWN_PROFILE if OWN_PROFILE not in taken else _stamped(OWN_PROFILE))
+    replies = [reply]
+    cli.say('set comments "Made by Toner"')
+    if cli.vdoms:
+        replies.append(cli.say("set scope global"))
     for part in PARTS:
-        reply = say(f"set {part} read")
+        reply = cli.say(f"set {part} read")
         if part in NEEDED:
             replies.append(reply)
     bad = next((x for x in replies if REFUSED.search(x)), "")
     if not bad:
-        reply = say("end")
+        reply = cli.say("end")
         bad = reply if REFUSED.search(reply) else ""
     if bad:
-        say("abort")
         raise ValueError(_neither(refused, bad))
-    if not _reads_only(say, name):
-        _remove(say, "accprofile", name)
+    if not _reads_only(cli, name):
+        _remove(cli, "accprofile", name)
         raise ValueError(f"The firewall did not keep Toner's profile '{name}' as read-only, so no token was made. {BY_HAND}")
     return name, name
 
 
-def _remove(say, table, name):
+def _remove(cli, table, name):
     try:
-        gone = not REFUSED.search(say(f"config system {table}") + say(f'delete "{name}"'))
-        return not REFUSED.search(say("end")) and gone
+        gone = not REFUSED.search(cli.say(f"config system {table}") + cli.say(f'delete "{name}"'))
+        return not REFUSED.search(cli.say("end")) and gone
     except Exception:
         quiet.ignored()
         return False

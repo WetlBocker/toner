@@ -39,7 +39,9 @@ class FortiGate:
     """The parts of the FortiOS command line this needs: config / edit / set / end / abort / delete on api-user and accprofile, `config global`
     when it has VDOMs, and `execute api-user generate-key`. An entry is kept only at `end`, as on the real one."""
     def __init__(self, vdoms=False, users=(), super_admin=True, readonly_profile=True, vdom_ok=True, makes_key=True, deletes=True, hangs="",
-                 profiles=None, lacks=(), edits=True, keeps=None):
+                 profiles=None, lacks=(), edits=True, keeps=None, asks=None, wraps=0, temps=()):
+        # asks: {(table, line): a question it puts before doing that}; wraps: the screen's width, 0 for none; temps: entries another session left unfinished
+        self.asks, self.wraps, self.temps = asks or {}, wraps, set(temps)
         self.profiles, self.lacks, self.edits, self.keeps = {"prof_admin": {"sysgrp": "read-write"}, **(profiles or {})}, lacks, edits, keeps or {}
         self.vdoms, self.super_admin, self.readonly_profile, self.vdom_ok = vdoms, super_admin, readonly_profile, vdom_ok
         self.makes_key, self.deletes, self.hangs = makes_key, deletes, hangs
@@ -57,18 +59,27 @@ class FortiGate:
             t = paramiko.Transport(c); t.add_server_key(HOSTKEY); t.start_server(server=Auth())
             ch = t.accept(10)
             if ch is None: return
-            self.where, self.entry, self.draft = [], None, None
+            self.where, self.entry, self.draft, waits = [], None, None, ""
             ch.send(self.prompt()); buf = b""
             while True:
                 d = ch.recv(1024)
                 if not d: return
                 for b in d:
-                    if b not in (13, 10): buf += bytes([b]); ch.send(bytes([b])); continue
+                    if waits:                                       # one key answers a question, with no Enter
+                        if b in b"yn": ch.send(bytes([b]) + b"\r\n" + (self.answer(waits) if b == 121 else self.answer("abort")).encode() + self.prompt().encode()); waits = ""
+                        continue
+                    if b == 3: buf = b""; ch.send("\r\n" + self.prompt()); continue
+                    if b not in (13, 10):
+                        buf += bytes([b]); ch.send(bytes([b]))
+                        if self.wraps and (len(self.prompt()) + len(buf)) % self.wraps == 0: ch.send(" \r")
+                        continue
                     line = buf.decode().strip(); buf = b""; ch.send("\r\n")
                     if line == "exit" and not self.where: ch.close(); return
                     if line:
                         self.lines.append(line)
-                        if self.hangs and line.startswith(self.hangs): continue
+                        if self.hangs and line.startswith(self.hangs): ch.send("Working on it"); continue
+                        waits = line if (self.where[-1:] + [line])[-2:] in [list(k) for k in self.asks] else ""
+                        if waits: ch.send("\r\n" + self.asks[(self.where[-1], line)]); continue
                         ch.send(self.answer(line))
                     ch.send(self.prompt())
         except (OSError, EOFError, paramiko.SSHException):
@@ -90,6 +101,8 @@ class FortiGate:
         if self.where[-1:] == ["accprofile"]:
             m = re.fullmatch(r'(edit|delete) "([\w-]+)"', line)
             if m and m[1] == "delete": self.profiles.pop(m[2], None); return ""
+            if m and ("accprofile", m[2]) in self.temps: return self.unfinished("system.accprofile", m[2])
+            if m: self.temps.add(("accprofile", m[2]))
             if m: self.entry = m[2]; self.draft = dict(self.profiles.get(m[2], {})); return f"new entry '{m[2]}' added\r\n"
             m = re.fullmatch(r'set ([\w-]+) (read|global|"[^"]+")', line)
             if m and self.entry:
@@ -97,6 +110,7 @@ class FortiGate:
                 self.draft[m[1]] = self.keeps.get(m[1], m[2]); return ""
             if line in ("end", "abort"):
                 if line == "end" and self.entry: self.profiles[self.entry] = self.draft
+                self.temps.discard(("accprofile", self.entry))
                 self.entry = None; self.where.pop(); return "\r\n"
         if line == "config system api-user" and reach:
             if not self.super_admin: return "\r\ncommand parse error before 'api-user'" + fail.format(-61)
@@ -104,7 +118,8 @@ class FortiGate:
         if self.where[-1:] == ["api-user"]:
             m = re.fullmatch(r'(edit|delete) "([\w-]+)"', line)
             if m and m[1] == "edit" and not self.edits: return "\r\nMaximum number of entries has been reached." + fail.format(-4)
-            if m and m[1] == "edit": self.entry = m[2]; self.draft = dict(self.users.get(m[2], {})); return "" if m[2] in self.users else f"new entry '{m[2]}' added\r\n"
+            if m and m[1] == "edit" and ("api-user", m[2]) in self.temps: return self.unfinished("system.api-user", m[2])
+            if m and m[1] == "edit": self.temps.add(("api-user", m[2])); self.entry = m[2]; self.draft = dict(self.users.get(m[2], {})); return "" if m[2] in self.users else f"new entry '{m[2]}' added\r\n"
             if m:
                 if self.deletes: self.users.pop(m[2], None); return ""
                 return fail.format(-23)
@@ -115,12 +130,16 @@ class FortiGate:
                 self.draft[m[1]] = m[2]; return ""
             if line in ("end", "abort"):
                 if line == "end" and self.entry: self.users[self.entry] = self.draft
+                self.temps.discard(("api-user", self.entry))
                 self.entry = None; self.where.pop(); return "\r\n"
         m = re.fullmatch(r"execute api-user generate-key ([\w-]+)", line)
         if m and reach and m[1] in self.users and self.makes_key:
             self.keyed.append(m[1])
             return f"\r\nNew API key: {KEY}\r\n\r\nNOTE: The bearer of this API key will be granted all access privileges assigned to the api-user {m[1]}.\r\n\r\n"
         return "\r\nUnknown action 0\r\n" + fail.format(-1)
+    def unfinished(self, table, name):                              # as a FortiGate said it on 24 December 2026
+        return (f"\r\nA temporary entry with the same name already exists.\r\nIf no user is currently editing it, delete it using 'diagnose sys cmdb force-delete-temp {table} {name}' "
+                "and then recreate it.\r\nInvalid table entry\r\n\r\nCommand fail. Return code -5\r\n")
     def dev(self, **more):
         db.set_setting("default_ssh_port", str(self.port))
         return {"name": "fw-1", "host": "127.0.0.1", "port": 8443, "vendor": "fortinet", "verify_ssl": 1, **more}
@@ -172,6 +191,26 @@ check("one that couldn't be made: nothing is left behind, and the firewall's own
       and "command parse error before 'sysgrp'" in err and "web interface" in err, (err, fw.profiles))
 fw = FortiGate(readonly_profile=False, makes_key=False); token, note, err = make(fw)
 check("no key given: the administrator and the profile are both taken away again", not fw.users and set(fw.profiles) == {"prof_admin"}, (err, fw.users, fw.profiles))
+
+print("== a firewall that asks, wraps, or still has an unfinished entry")
+ASK = "This administrator has no trusted hosts.\r\nDo you want to continue? (y/n)"
+fw = FortiGate(readonly_profile=False, asks={("api-user", "end"): ASK}); token, note, err = make(fw)
+check("a question about the entry Toner adds is answered with yes", token == KEY and fw.users == {"toner": OWN}, (err, fw.lines))
+check("... and the note says what was asked", "no trusted hosts" in note and "yes" in note, note)
+fw = FortiGate(asks={("api-user", "end"): "The system will reboot.\r\nDo you want to continue? (y/n)"}); token, note, err = make(fw)
+check("one about anything drastic is answered with no, and nothing is made", not token and not fw.users and not fw.temps and "will reboot" in err and fw.lines[-1] != "execute api-user generate-key toner", (err, fw.users, fw.temps))
+fw = FortiGate(readonly_profile=False, wraps=50); token, note, err = make(fw)
+check("a command longer than the firewall's screen is wide goes through", token == KEY and fw.users == {"toner": OWN}, (err, fw.lines))
+fw = FortiGate(readonly_profile=False, temps=[("api-user", "toner"), ("accprofile", "toner_readonly")]); token, note, err = make(fw)
+new = next(iter(fw.users), "")
+check("an entry an earlier try left unfinished: another name is used, and that one isn't touched", token == KEY and new.startswith("toner-") and fw.users[new]["accprofile"].startswith("toner_readonly-")
+      and fw.temps == {("api-user", "toner"), ("accprofile", "toner_readonly")}, (err, fw.users, fw.temps))
+check("... and the note says why, and doesn't tell anyone to delete an administrator that isn't there", "unfinished" in note and new in note and "delete it in System" not in note, note)
+fortikey.READ_TIMEOUT, was = 2, fortikey.READ_TIMEOUT
+fw = FortiGate(readonly_profile=False, hangs='set vdom'); _t, _n, err = make(fw); time.sleep(0.5)
+check("one that stops partway: the message has the command and the last thing it said", "stopped answering" in err and "set vdom" in err and "Working on it" in err, err)
+check("... and nothing is left on it, not even an unfinished entry", not fw.users and set(fw.profiles) == {"prof_admin"} and not fw.temps, (fw.users, fw.profiles, fw.temps, fw.lines))
+fortikey.READ_TIMEOUT = was
 
 print("== when it does not work")
 fw = FortiGate(edits=False); _t, _n, err = make(fw)
