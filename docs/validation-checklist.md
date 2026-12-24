@@ -27,7 +27,7 @@ administrator), do it on a lab machine.
 | Arista | temperature and CPU; BGP and OSPF |
 | HPE Aruba (AOS-CX, AOS-S) | CPU, memory, uptime, interface up/down count |
 | MikroTik | resource figures match `/system resource print`; RouterOS version |
-| Fortinet | CPU, memory, firmware, WAN link states, HA members, IPsec tunnels against the GUI; Edit device > Access > **Create API token on the firewall** adds a REST API administrator `toner` with `super_admin_readonly` (or `toner_readonly`, which it makes when the firewall doesn't take that), and the checks work with its key (try it with VDOMs on too) |
+| Fortinet | CPU, memory, firmware, WAN link states, HA members, IPsec tunnels against the GUI; Edit device > Access > **Create API token on the firewall** adds a REST API administrator `toner` with `super_admin_readonly` (or `toner_readonly`, which it makes when the firewall doesn't take that), and the checks work with its key (try it with VDOMs on too); a second try asks whether to replace the `toner` that is there, and Cancel changes nothing |
 | Palo Alto | sessions used against the maximum, HA state, uptime |
 | Meraki, UniFi | device status counts agree with the dashboard; firmware update flags |
 | Anything else | Generic SNMP: reachability, storage, interface table; try v2c then v3 |
