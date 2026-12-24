@@ -203,7 +203,9 @@ def shown(lock):
                   and x.isVisibleTo(lock) and x.text())
 
 main = FakeMain(); main.resize(600, 400); main.show()
-lock = LockScreen(main)
+from PySide6.QtWidgets import QStackedWidget
+swap = QStackedWidget(main); swap.resize(600, 400); swap.addWidget(QWidget()); swap.show()
+lock = LockScreen(main, swap)
 session._full_at = time.time() - 13 * 3600
 session.lock(); app.processEvents()
 P.force = 503

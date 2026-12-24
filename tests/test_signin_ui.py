@@ -351,107 +351,129 @@ passvault._old_backend = vault_kr
 check("the vault alone is never taken for Credential Manager", passvault.without_vault(passvault._old_backend) is None)
 passvault.sys, passvault._old_backend = real_sys, real_backend
 
-print("== the lock screen over Toner's window")
+print("== the lock swaps the window's contents for its page")
 db.init()
 A.apply_look(app)
 win = A.Main(); win.resize(1024, 700); win.show(); app.processEvents()
 lock = win.lock_screen
-check("open: no lock screen, the idle timer runs", not lock.isVisible() and lock.idle.isActive())
+check("open: no lock screen, the idle timer runs", not lock.isVisible() and win.desk.isVisible() and lock.idle.isActive())
 check("the user menu names who is signed in, then Lock, Security keys... and Sign out",
       [a.text() for a in win.user_menu.actions() if not a.isSeparator()] == ["Jordan", "Lock (Ctrl+Shift+L)", "Security keys...", "Sign out"])
+from PySide6.QtCore import QEvent, QPoint, QTimer
+from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QMenu, QMessageBox, QWidget
+from PySide6.QtTest import QTest
+from ui import modals
+def showing():
+    """Every widget of Toner's window that is visible."""
+    return [c for c in win.findChildren(QWidget) if c.isVisible() and c.window() is win]
+def others():
+    """The Toner windows on the screen besides its own."""
+    return [x for x in QApplication.topLevelWidgets() if x.isVisible() and x is not win]
+under = next(e for e in win.findChildren(QLineEdit) if e.isVisibleTo(win) and e.isEnabled() and not lock.isAncestorOf(e))
+win.activateWindow(); under.setFocus(); app.processEvents()
+win.ai_button.show()
 win.lock_shortcut.activated.emit(); app.processEvents()
-check("Ctrl+Shift+L locks the session and the lock fills Toner's window, as a page inside it", session.state() == "locked" and lock.isVisible()
-      and not lock.isWindow() and lock.parentWidget() is win and lock.geometry() == win.rect(), (lock.isWindow(), lock.geometry(), win.rect()))
-check("the window is covered underneath too", lock.covers[win].isVisible() and lock.covers[win].geometry() == win.rect())
+check("Ctrl+Shift+L locks the session, and the lock is what the window holds", session.state() == "locked" and lock.isVisible()
+      and not lock.isWindow() and lock.window() is win and win.centralWidget().currentWidget() is lock and lock.size() == win.size(), (lock.size(), win.size()))
+check("nothing else of the window is there: sections, status bar, the Assistant's button", not win.desk.isVisible() and not win.ai_button.isVisible()
+      and all(c is lock or lock.isAncestorOf(c) or c.isAncestorOf(lock) for c in showing()), [c for c in showing() if not lock.isAncestorOf(c)])
 check("the lock screen's words", lock.reason.text() == "Locked by Jordan." and lock.who.text() == "Jordan, local account" and lock.unlock.text() == "Unlock")
 check("the idle timer stops while locked", not lock.idle.isActive())
-check("nothing modal blocks Toner's window, so it can still be minimised, resized and closed", QApplication.activeModalWidget() is None)
+check("nothing modal blocks Toner's window", QApplication.activeModalWidget() is None)
+win.ai_button.setVisible(True); app.processEvents()
+check("a part of the page that shows itself meanwhile doesn't show", not win.ai_button.isVisible())
 win.resize(900, 640); app.processEvents()
-check("...and the lock follows its size", lock.geometry() == win.rect() and lock.covers[win].geometry() == win.rect(), (lock.geometry(), win.rect()))
-win.resize(1024, 700); app.processEvents()
-from PySide6.QtCore import QEvent
-from PySide6.QtWidgets import QLineEdit
-from PySide6.QtTest import QTest
-from ui import webchart
-under = next(e for e in win.findChildren(QLineEdit) if e.isVisibleTo(win) and e.isEnabled() and not lock.isAncestorOf(e))
-before = under.text()
-QTest.keyClicks(under, "typed under the lock"); QTest.mouseClick(under, Qt.MouseButton.LeftButton)
-check("what's under it can't be reached: keys and clicks meant for the page are dropped", under.text() == before, under.text())
+check("the lock follows the window's size", lock.size() == win.size(), (lock.size(), win.size()))
 check("...the window's shortcuts don't fire", lock.eventFilter(win.lock_shortcut, QEvent(QEvent.Type.Shortcut)) is True)
-win.activateWindow(); under.setFocus(); app.processEvents(); app.processEvents()
-check("...and the focus comes back to the lock's box when something under it takes it", win.focusWidget() is lock.pw, win.focusWidget())
-check("the charts are blanked too (they are drawn above everything else in a window, the cover included)", webchart._blank is True)
+under.setFocus(); app.processEvents()
+QApplication.sendEvent(win, QEvent(QEvent.Type.WindowActivate)); app.processEvents(); app.processEvents()
+check("...and coming back to the window puts the focus in the lock's box, whatever asked for it meanwhile", win.focusWidget() is lock.pw, win.focusWidget())
 lock.keyask.arm()
-check("a security key's prompt sits over Toner's window: the lock gets no window of its own for it",
-      not lock.testAttribute(Qt.WidgetAttribute.WA_NativeWindow) and (sys.platform != "win32" or lock.keyask.window == int(win.winId())))
+check("a security key's prompt sits over Toner's window", sys.platform != "win32" or lock.keyask.window == int(win.winId()))
 win.hide(); win.show_window(); app.processEvents()
-check("the tray's Open Toner shows the lock screen", win.isVisible() and lock.isVisible())
+check("the tray's Open Toner shows the lock screen", win.isVisible() and lock.isVisible() and not win.desk.isVisible())
 lock.pw.setText("wrong password 123"); lock.unlock.click(); settle(lock)
 check("a wrong password says so", lock.error.text() == datakey.WRONG and session.state() == "locked")
-lock.pw.setText(PW2); lock.unlock.click(); settle(lock)
-check("the right password uncovers the window", session.state() == "open" and not lock.isVisible() and not lock.covers
-      and QApplication.activeModalWidget() is None)
-QTest.keyClicks(under, "ab")
-check("...and the page and its charts are back", under.text() == before + "ab" and webchart._blank is False, (under.text(), webchart._blank))
-under.setText(before)
+lock.pw.setText(PW2); lock.unlock.click(); settle(lock); app.processEvents()
+check("the right password brings the window's contents back", session.state() == "open" and not lock.isVisible() and win.desk.isVisible())
+check("...the focus is where it was", win.focusWidget() is under, win.focusWidget())
+check("...and the Assistant's button is at the edge of the window as it is now", win.ai_button.isVisible()
+      and win.width() - 80 < win.ai_button.x() + win.ai_button.width() <= win.width(), (win.ai_button.geometry(), win.width()))
+win.ai_button.hide(); win.resize(1024, 700); app.processEvents()
 check("...and undo can't bring the password back into the lock's box", undone(lock.pw) == "")
 
-print("== a dialog that was open when Toner locked")
-from PySide6.QtWidgets import QDialog, QLineEdit
-from PySide6.QtTest import QTest
-from ui.toast import Toast, toast
-for parent, kind in ((win, "inside the window"), (None, "on its own")):
-    d = QDialog(parent); d.setWindowModality(Qt.WindowModality.ApplicationModal); typed = QLineEdit(d); d.resize(400, 200); d.show(); app.processEvents()
+print("== the other windows go, and come back as they were")
+def unlock():
+    lock.pw.setText(PW2); lock.unlock.click(); settle(lock); app.processEvents()
+loose = QDialog(win); loose.setWindowTitle("a device"); loose.resize(300, 200); loose.show(); loose.move(40, 50); app.processEvents()
+menu = QMenu(win); menu.addAction("Delete..."); menu.popup(QPoint(10, 10)); app.processEvents()
+check("set-up: a menu is open", menu.isVisible())
+win.lock(); app.processEvents()
+check("an open menu is closed, not left over the lock", not menu.isVisible() and others() == [], others())
+unlock()
+check("...and stays closed", not menu.isVisible() and loose.isVisible())
+menu.deleteLater()
+answers = []
+def outer():
+    d = QDialog(win); typed = QLineEdit(d); d.resize(400, 200)
+    QTimer.singleShot(0, lambda: answers.append(("inner", QMessageBox.question(d, "Toner", "Discard?") == QMessageBox.StandardButton.Yes)))
     typed.setText("half typed")
+    answers.append(("outer", d.exec(), typed.text()))
+def while_open():
+    question = QApplication.activeModalWidget()
+    form = question.parentWidget()
+    check("set-up: a question over a form over the window", isinstance(question, QMessageBox) and form.isVisible())
     win.lock(); app.processEvents()
-    check(f"a modal dialog {kind}: the lock is a window above it and takes input", lock.isWindow() and QApplication.activeModalWidget() is lock
-          and QApplication.focusWidget() is lock.pw and lock.geometry() == win.geometry(), (QApplication.activeModalWidget(), QApplication.focusWidget()))
-    check("...the dialog stays open, covered", d.isVisible() and lock.covers[d].isVisible() and lock.covers[d].geometry() == d.rect())
-    QTest.keyClicks(lock.pw, PW2); QTest.keyClick(lock.pw, Qt.Key.Key_Return); settle(lock)
-    check("...unlock gives it back with what was typed", session.state() == "open" and d.isVisible() and typed.text() == "half typed"
-          and QApplication.activeModalWidget() is d and not lock.covers)
-    d.close(); d.deleteLater(); app.processEvents()
+    check("locked: every other window is hidden", others() == [] and lock.isVisible(), others())
+    check("...nothing modal is left, so Toner's title bar works", QApplication.activeModalWidget() is None)
+    check("...and nothing was answered", answers == [], answers)
+    QTest.keyClicks(lock.pw, PW2); QTest.keyClick(lock.pw, Qt.Key.Key_Return); settle(lock); app.processEvents()
+    check("unlocked: the question is on top again, over its form", QApplication.activeModalWidget() is question and form.isVisible() and form.isModal(), others())
+    check("...and the device's window is back where it was", loose.isVisible() and not loose.isModal() and loose.pos().toTuple() == (40, 50), loose.pos())
+    question.button(QMessageBox.StandardButton.Yes).click(); app.processEvents()
+    check("...and answered as usual", answers == [("inner", True)] or answers == [], answers)
+    QTimer.singleShot(0, form.accept)
+QTimer.singleShot(150, while_open)
+outer()
+check("both waits ended with their own answers, what was typed kept", answers == [("inner", True), ("outer", 1, "half typed")], answers)
+
+shown = QMessageBox(QMessageBox.Icon.Warning, "Toner", "open(), not exec()", parent=win); shown.open(); app.processEvents()
+win.lock(); app.processEvents()
+check("a dialog opened without exec() goes too", others() == [] and lock.waiting())
+shown.reject(); loose.close(); app.processEvents()
+check("one that is answered, or closed, by its own code while hidden is done with", not lock.waiting())
+unlock()
+check("...and doesn't come back", others() == [], others())
+loose.deleteLater(); shown.deleteLater()
 
 print("== what appears while locked")
+from ui.toast import Toast, toast
 win.lock(); app.processEvents()
-check("with no dialog open the lock is a page inside Toner's window again", lock.isVisible() and not lock.isWindow() and lock.geometry() == win.rect())
-check("a toast doesn't show over the lock", toast(win.inventory, "Saved") is None
-      and not any(t.isVisible() for t in win.findChildren(Toast)))
-late = QDialog(win); late.setWindowModality(Qt.WindowModality.ApplicationModal); QLineEdit("a device's details", late); late.show(); app.processEvents()
-check("a modal window opened while locked is covered, and the lock goes on top of it", late in lock.covers and lock.covers[late].isVisible()
-      and lock.isWindow() and QApplication.activeModalWidget() is lock)
-session.unlock(PW2); app.processEvents()
-check("...and is there after unlocking", late.isVisible() and QApplication.activeModalWidget() is late)
+check("a toast doesn't show", toast(win.inventory, "Saved") is None and not any(t.isVisible() for t in win.findChildren(Toast)))
+late = QDialog(win); late.setWindowModality(Qt.WindowModality.ApplicationModal); QLineEdit("a device's details", late); late.show()
+check("a window opened while locked is never drawn", late.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen) or not late.isVisible())
+app.processEvents()
+check("...it is hidden, and the lock keeps the window", others() == [] and lock.isVisible() and QApplication.activeModalWidget() is None and lock.waiting())
+unlock()
+check("...and it is there after unlocking", late.isVisible() and not late.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+      and QApplication.activeModalWidget() is late)
 late.close(); late.deleteLater(); app.processEvents()
 
 print("== a proxy's one-time code asked while locked (scheduled work)")
 from ui import otpprompt
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QInputDialog
 win.lock(); app.processEvents()
 seen_otp = {}
 def look_at_prompt():
-    dlg = next(w for w in QApplication.topLevelWidgets() if isinstance(w, QInputDialog) and w.isVisible())
-    seen_otp.update(parent=dlg.parentWidget(), covered=dlg in lock.covers and lock.covers[dlg].isVisible(),
-                    modal=QApplication.activeModalWidget(), focus=QApplication.focusWidget(),
-                    on_top=bool(dlg.windowHandle().flags() & Qt.WindowType.WindowStaysOnTopHint))
-    QTest.keyClicks(QApplication.focusWidget(), "typed at the lock")
-    seen_otp["prompt_text"] = dlg.textValue()
-    dlg.reject()
+    seen_otp.update(hidden=others() == [], waiting=lock.waiting())
+    QTest.keyClicks(lock.pw, PW2); QTest.keyClick(lock.pw, Qt.Key.Key_Return); settle(lock); app.processEvents()
+    dlg = QApplication.activeModalWidget()
+    seen_otp.update(back=isinstance(dlg, QInputDialog), text=dlg.textValue())
+    dlg.setTextValue("123456"); dlg.accept()
 QTimer.singleShot(200, look_at_prompt)
-real_active = QApplication.activeWindow
-QApplication.activeWindow = staticmethod(lambda: lock)  # what a real desktop reports while locked (offscreen has no active window)
 answer_otp = otpprompt.ask("Proxy one-time code", "Enter the code for the proxy.", secret=True)
-QApplication.activeWindow = real_active
-check("it belongs to Toner's window, not the lock", seen_otp.get("parent") is win, seen_otp.get("parent"))
-check("...is covered, and the lock stays the active modal with the focus", seen_otp.get("covered") and seen_otp.get("modal") is lock
-      and seen_otp.get("focus") is lock.pw, seen_otp)
-check("...doesn't stay on top of the lock while covered", seen_otp.get("on_top") is False)
-check("...and what is typed goes to the lock's box, not the prompt", seen_otp.get("prompt_text") == "" and lock.pw.text() == "typed at the lock")
-lock.pw.clear()
-app.processEvents(); app.processEvents()
-check("when the prompt has gone the lock is back inside Toner's window", lock.isVisible() and not lock.isWindow() and QApplication.activeModalWidget() is None)
-session.unlock(PW2); app.processEvents()
+check("it waits, hidden, for the unlock", seen_otp.get("hidden") and seen_otp.get("waiting"), seen_otp)
+check("...then asks, with nothing of the password in it, and its answer arrives", seen_otp.get("back") and seen_otp.get("text") == ""
+      and answer_otp == "123456", (seen_otp, answer_otp))
 
 print("== the idle timer")
 from ui import lockscreen

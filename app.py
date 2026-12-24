@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QSplitter, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QSplitter, QStackedWidget, QStatusBar, QSystemTrayIcon, QVBoxLayout, QWidget
 from core import agents, audit, checks, db, demarc, dircheck, display, legacyssh, notify, paths, perms, reports, roles, session, sessionlog, sessions, threads, trends, trust, tunnel, updates
 from ui import theme
 from ui.about import AboutTab
@@ -18,7 +18,7 @@ from ui.device_view import DeviceView
 from ui.history import HistoryTab
 from ui.nav import NavStack
 from ui.inventory import InventoryTab
-from ui import otpprompt, scheduler
+from ui import modals, otpprompt, scheduler
 from ui.widgets import while_alive
 from ui.notifier import Notifier
 from ui.palette import CommandPalette
@@ -98,6 +98,16 @@ def plain_look(app):
     look = theme.plain_look()
     theme.apply(app, look, ctx=theme.context(app, look))
     app.setWindowIcon(app_icon())
+
+
+class Desk(QWidget):
+    """Everything Toner shows: the lock swaps it for the sign-in page (ui/lockscreen.py), so whatever floats over the sections is its
+    child, not the window's."""
+    resized = Signal()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resized.emit()
 
 
 class Main(QMainWindow):
@@ -228,12 +238,20 @@ class Main(QMainWindow):
         self.body.setStretchFactor(1, 0)
         remember_sizes(self.body, "assistant_panel")
         self.body.splitterMoved.connect(lambda *_: self._place_ai_button())
-        self.setCentralWidget(self.body)
-        self.ai_button = SideButton(self)                  # the round button at the right edge, on every section, while connected (a child of
-        self.ai_button.setAutoFillBackground(True)         # the window, not of the splitter, which would make it a pane)
+        self.desk = Desk()
+        desk = QVBoxLayout(self.desk)
+        desk.setContentsMargins(0, 0, 0, 0)
+        desk.setSpacing(0)
+        desk.addWidget(self.body, 1)
+        self.swap = QStackedWidget()
+        self.swap.addWidget(self.desk)
+        self.setCentralWidget(self.swap)
+        self.ai_button = SideButton(self.desk)             # the round button at the right edge, on every section, while connected (not a
+        self.ai_button.setAutoFillBackground(True)         # child of the splitter, which would make it a pane)
         self.ai_button.hide()
         self.ai_button.clicked.connect(lambda: self.show_assistant(not self.assistant_open()))
         self.ai_button.moved.connect(self._ai_button_moved)
+        self.desk.resized.connect(self._place_ai_button)   # (also when the window was resized while the desk was away)
         self.ai_state_changed.connect(self._ai_state)
         while_alive(self, AI.add_listener, AI.remove_listener, lambda on, text: self.ai_state_changed.emit(on, text))
         self.automation.assistant_page.open_requested.connect(self.open_assistant_conversation)
@@ -241,9 +259,11 @@ class Main(QMainWindow):
         self.assistant.turn_done.connect(self.automation.assistant_page.refresh)
         from ui.statusstrip import StatusStrip
         self.strip = StatusStrip(self)
-        self.statusBar().addWidget(self.strip, 1)
-        self.statusBar().setSizeGripEnabled(False)
-        self.statusBar().setStyleSheet("QStatusBar { border: 0; padding: 0; } QStatusBar::item { border: 0; }")
+        status = QStatusBar()
+        status.addWidget(self.strip, 1)
+        status.setSizeGripEnabled(False)
+        status.setStyleSheet("QStatusBar { border: 0; padding: 0; } QStatusBar::item { border: 0; }")
+        desk.addWidget(status)
         self.strip.navigate.connect(self._strip_go)
         self.results.progress.connect(self.strip.on_progress)
         self.results.progress.connect(self.dashboard.set_progress)       # the Overview's Run checks says Checking... and fills a line
@@ -293,7 +313,7 @@ class Main(QMainWindow):
         self.fill_user_menu()
         self.lock_shortcut = QShortcut(QKeySequence("Ctrl+Shift+L"), self, activated=self.lock)
         from ui.lockscreen import LockScreen
-        self.lock_screen = LockScreen(self)             # last, so it is above everything else in the window
+        self.lock_screen = LockScreen(self, self.swap)
         self.apply_permissions()
         self.rules_changed.connect(lambda: (self.apply_permissions(), self.settings.apply_role()),
                                    Qt.ConnectionType.QueuedConnection)
@@ -382,7 +402,7 @@ class Main(QMainWindow):
         motion.stop(getattr(self, "_panel_slide", None))                # a slide under way ends at once, where it was going
         if getattr(self, "_panel_finish", None):
             self._panel_finish()
-        if on == self.assistant.isVisible():
+        if on != self.assistant.isHidden():               # (not isVisible(): that says no while Toner is locked or in the tray)
             return
         width = 0
         if on:
@@ -395,7 +415,7 @@ class Main(QMainWindow):
     def assistant_open(self):
         """Is the panel open, or on its way open? (While it slides the real panel is hidden; this is where it is going.)"""
         target = getattr(self, "_panel_target", None)
-        return self.assistant.isVisible() if target is None else target
+        return not self.assistant.isHidden() if target is None else target
 
     def _slide_panel(self, on, width):
         """The panel slides in from the right edge (or out), ease-out, no bounce, no fade, and the page narrows (or widens) with it frame
@@ -435,9 +455,9 @@ class Main(QMainWindow):
             self.assistant.layout().activate()
         shot = self.assistant.grab()
         self.assistant.setVisible(False)                                # the picture stands in for it until the end
-        top, full = self.body.mapTo(self, QPoint(0, 0)), self.body.width()
+        top, full = self.body.mapTo(self.desk, QPoint(0, 0)), self.body.width()
         edge = top.x() + full
-        cover = QLabel(self)                                            # a child of the window, not of the splitter (which would adopt it)
+        cover = QLabel(self.desk)                                       # a child of the desk, not of the splitter (which would adopt it)
         cover.setObjectName("assistantSlide")
         cover.setPixmap(shot)
         cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -491,19 +511,12 @@ class Main(QMainWindow):
         elif slide_x is not None:
             x = slide_x
         else:
-            x = (self.assistant.x() - b.width() // 2) if self.assistant.isVisible() else (self.body.width() - b.width() - 8)
+            x = (self.assistant.x() - b.width() // 2) if not self.assistant.isHidden() else (self.body.width() - b.width() - 8)
         y = int(round(frac * self.body.height() - b.height() / 2))
         y = max(HEADER_CLEAR, y)                                                # never over a section's title row and its buttons
         from PySide6.QtCore import QPoint
-        b.settle(self.body.mapTo(self, QPoint(max(0, x), min(max(0, y), max(0, self.body.height() - b.height())))))   # by rubber band after a drop
+        b.settle(self.body.mapTo(self.desk, QPoint(max(0, x), min(max(0, y), max(0, self.body.height() - b.height())))))   # by rubber band after a drop
         b.raise_()
-        if getattr(self, "lock_screen", None) is not None:
-            self.lock_screen.keep_covered()            # the button never shows over the lock's cover
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if getattr(self, "ai_button", None) is not None:
-            self._place_ai_button()
 
     def screen_context(self):
         """What the Assistant is told about the screen: the section and page, the organization, and what the page says about itself."""
@@ -928,6 +941,8 @@ class Main(QMainWindow):
             return "some changes haven't reached the password vault yet.", True
         if self.settings.unsaved_count():
             return "there are unsaved settings.", True
+        if self.lock_screen.waiting():
+            return "a dialog is still open.", True
         return "", False
 
     def discard_and_close(self):
@@ -1098,8 +1113,7 @@ class Main(QMainWindow):
         self.remember_layout()
         if not self._quitting and self.background_mode():
             event.ignore()                         # keep scheduled checks and backups running from the tray
-            self.hide()
-            self.lock_screen._cover_all()          # a lock up goes with the window and comes back when Toner is opened
+            self.hide()                            # (a lock up goes with the window and is there when Toner is opened)
             self.update_tray()
             if not self._told_about_tray:
                 self._told_about_tray = True
@@ -1110,7 +1124,7 @@ class Main(QMainWindow):
         if self.lock_screen.locked and not self.lock_screen._passing:
             reason, pending = self.close_blocker()
             discard = bool(reason) and pending and self._discarding
-            if reason and not discard:                       # no question while locked: it would sit under the lock
+            if reason and not discard:                       # no question while locked: it would wait for the unlock
                 self._quitting = self._signing_out = self._discarding = False
                 if not self.isVisible():
                     self.show_window()                       # quitting from the tray: the lock comes back with the line
@@ -1165,7 +1179,7 @@ class Main(QMainWindow):
         if not self._signing_out:
             self.about.apply_on_exit()     # a downloaded update installs as Toner closes, if automatic updating is on (not at Sign out: Toner stays)
         self.about.shutdown()
-        self.lock_screen.release()     # the lock goes with Toner, or it would keep the app alive
+        self.lock_screen.release()
         super().closeEvent(event)
 
 
@@ -1293,6 +1307,7 @@ def main():
     tablefit.install_everywhere(app)               # every table and tree: columns fit their text and can always be dragged
     from ui import dialogframe
     dialogframe.install_everywhere(app)            # every dialog and message box: the same margins, spacing and marks
+    modals.install()                               # a dialog's exec() goes on waiting while the lock has it out of sight
     from ui import ipmenu
     ipmenu.install(app)                            # right-click on a selected IP address anywhere: Ping and WHOIS Lookup
     from core import passvault

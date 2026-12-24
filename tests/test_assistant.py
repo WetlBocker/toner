@@ -333,7 +333,7 @@ check("connected: the strip says so and the round button appears at the right ed
       and abs(w.ai_button.y() + w.ai_button.height() // 2 - (w.body.y() + w.body.height() // 2)) <= 2, (w.ai_button.pos().toTuple(), w.body.height()))
 for sec in ("Inventory", "Results", "Configs", "Settings"):
     w.go(sec); settle()
-check("the button stays on every section", w.ai_button.isVisible() and w.ai_button.parent() is w)
+check("the button stays on every section", w.ai_button.isVisible() and w.ai_button.parent() is w.desk)
 w.go("Inventory"); settle()
 tabs_before = w.tabs.width()
 w.ai_button.click(); settle()

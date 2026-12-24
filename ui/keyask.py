@@ -29,7 +29,7 @@ class KeyAsk(QObject):
 
     def arm(self):
         if sys.platform == "win32":                             # (on the window's thread, once it is shown: not at build time; read
-            self.window = int(self.parent().window().winId())   # each time: the lock is a page of Toner's window or a window itself)
+            self.window = int(self.parent().window().winId())   # each time)
         with self._mutex:
             self._wait = Wait()
             return self._wait
