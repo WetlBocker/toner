@@ -19,10 +19,12 @@ NEEDED = ("sysgrp", "netgrp")                        # what the checks can't do 
 PARTS = NEEDED + ("secfabgrp", "ftviewgrp", "authgrp", "loggrp", "fwgrp", "vpngrp", "utmgrp", "wanoptgrp", "wifi")
 BY_HAND = "Make the token in its web interface with a read-only profile (System > Administrators > Create New > REST API Admin)."
 READ_TIMEOUT = 30
-REFUSED = re.compile(r"command fail|command parse error|value parse error|unknown action|not found in datasource|permission denied", re.I)
+REFUSED = re.compile(r"command fail|command parse error|value parse error|unknown action|not found in datasource|permission denied|"
+                     r"incorrect password|password (?:is )?(?:incorrect|invalid)|authentication fail", re.I)
 KEY = re.compile(r"New API key:\s*(\S+)", re.I)
 UNFINISHED = re.compile(r"temporary entry with the same name", re.I)
-QUESTION = re.compile(r"\(y/n\)\s*$", re.I)
+QUESTION = re.compile(r"\(y/n\)[ \t]*\Z", re.I)
+PASSWORD = re.compile(r"\badmin\w*(?: \w+)? password[ \t]*:[ \t]*\Z", re.I)      # 'Please enter current administrator password:', before it saves an administrator
 DRASTIC = re.compile(r"reboot|restart|shut ?down|reset|log ?out|disconnect|delete|remove|erase|format|overwrit", re.I)
 
 
@@ -36,7 +38,7 @@ def create_token(dev, username, password):
     where = f"{dev['host']}:{int(db.get_setting('default_ssh_port') or 22)}"
     try:
         with cmdrun.open_cli(dev, username, password, device_type="fortinet_readonly") as c:
-            return _make(_Cli(c, where))
+            return _make(_Cli(c, where, password))
     except NetmikoAuthenticationException:
         raise ValueError("The firewall refused that user name or password. An administrator with two-factor sign-in cannot be used here: make the "
                          "token in the firewall's web interface instead (System > Administrators > Create New > REST API Admin).") from None
@@ -57,20 +59,21 @@ class _Cli:
     """The firewall's command line, one command at a time. Not netmiko's send_command: that waits for the command to come back exactly as it
     was sent, which a FortiGate doesn't do with one longer than its screen is wide, and it doesn't know the questions FortiOS may put."""
 
-    def __init__(self, c, where):
-        self.c, self.where, self.prompt = c, where, re.compile(any_mode(c) or r"[#$]\s*$")
+    def __init__(self, c, where, password):
+        self.c, self.where, self.password, self.prompt = c, where, password, re.compile(any_mode(c) or r"[#$]\s*$")
         self.vdoms = getattr(c, "_vdoms", False)
         self.editing = self.dead = False             # inside `config system ...`; no longer answering
         self.asked = []
 
     def say(self, command, timeout=None):
         """What the firewall says to a command, without the command and the prompt. A question is answered with yes, as everything asked here
-        is about the entry Toner is adding, unless it speaks of something drastic. ValueError when it stops answering."""
+        is about the entry Toner is adding, unless it speaks of something drastic. When it wants the administrator's password again before it saves,
+        it gets the one it was just signed in to with, once. ValueError when it stops answering."""
         if self.dead:
             raise ValueError("The firewall stopped answering.")
         self.c.read_channel()                        # whatever came after the last prompt
         self.c.write_channel(command + "\n")
-        out, reply, answered, no = "", "", -1, ""
+        out, reply, answered, no, given = "", "", -1, "", False
         last = time.monotonic()
         end = last + (timeout or READ_TIMEOUT)
         while time.monotonic() < end:
@@ -79,6 +82,8 @@ class _Cli:
                 out, last = out + new, time.monotonic()
             elif out and time.monotonic() - last > 0.1:                         # it has paused: is it done, or asking?
                 text = re.sub(r"\r+\n", "\n", self.c.strip_ansi_escape_codes(out))
+                if given:
+                    text = text.replace(self.password, "(hidden)")              # in case it shows what is typed
                 _, seen, reply = text.partition(command[:8])
                 _, entered, reply = reply.partition("\n")
                 if seen and entered and self.prompt.search(reply):
@@ -90,7 +95,12 @@ class _Cli:
                     elif command == "abort" or command == "end" and not REFUSED.search(reply):
                         self.editing = False
                     return reply
-                if QUESTION.search(reply) and len(out) > answered:
+                if PASSWORD.search(reply) and len(out) > answered:
+                    if given:
+                        raise _Stopped(f"The firewall asked for the administrator's password again after '{command}' and did not take it, so nothing was made. It said: {_words(reply)}")
+                    given, answered = True, len(out)
+                    self.c.write_channel(self.password + "\r")                  # (what the Enter key sends)
+                elif QUESTION.search(reply) and len(out) > answered:
                     drastic = DRASTIC.search(reply)
                     no = _words(reply) if drastic else ""
                     if not drastic:
@@ -132,9 +142,10 @@ def _make(cli):
             if again:
                 raise ValueError(_neither(refused, again))
         user = name
-        found = KEY.search(cli.say(f"execute api-user generate-key {name}"))
+        reply = cli.say(f"execute api-user generate-key {name}")
+        found = KEY.search(reply)
         if not found:
-            raise ValueError(f"The firewall made the REST API administrator '{name}' but did not give a key.")
+            raise ValueError(f"The firewall made the REST API administrator '{name}' but did not give a key. It said: {_words(reply)}")
     except ValueError as e:
         cli.back_out(isinstance(e, _Stopped))
         said = str(e)

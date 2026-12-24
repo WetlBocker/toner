@@ -39,7 +39,9 @@ class FortiGate:
     """The parts of the FortiOS command line this needs: config / edit / set / end / abort / delete on api-user and accprofile, `config global`
     when it has VDOMs, and `execute api-user generate-key`. An entry is kept only at `end`, as on the real one."""
     def __init__(self, vdoms=False, users=(), super_admin=True, readonly_profile=True, vdom_ok=True, makes_key=True, deletes=True, hangs="",
-                 profiles=None, lacks=(), edits=True, keeps=None, asks=None, wraps=0, temps=()):
+                 profiles=None, lacks=(), edits=True, keeps=None, asks=None, wraps=0, temps=(), again=(), knows="right-pw", slow=0):
+        # again: the (table, line) it asks the administrator's password for, not shown as it is typed; knows: the one it takes; slow: how long it thinks
+        self.again, self.knows, self.slow, self.typed = again, knows, slow, []
         # asks: {(table, line): a question it puts before doing that}; wraps: the screen's width, 0 for none; temps: entries another session left unfinished
         self.asks, self.wraps, self.temps = asks or {}, wraps, set(temps)
         self.profiles, self.lacks, self.edits, self.keeps = {"prof_admin": {"sysgrp": "read-write"}, **(profiles or {})}, lacks, edits, keeps or {}
@@ -59,7 +61,7 @@ class FortiGate:
             t = paramiko.Transport(c); t.add_server_key(HOSTKEY); t.start_server(server=Auth())
             ch = t.accept(10)
             if ch is None: return
-            self.where, self.entry, self.draft, waits = [], None, None, ""
+            self.where, self.entry, self.draft, waits, secret = [], None, None, "", ""
             ch.send(self.prompt()); buf = b""
             while True:
                 d = ch.recv(1024)
@@ -67,6 +69,13 @@ class FortiGate:
                 for b in d:
                     if waits:                                       # one key answers a question, with no Enter
                         if b in b"yn": ch.send(bytes([b]) + b"\r\n" + (self.answer(waits) if b == 121 else self.answer("abort")).encode() + self.prompt().encode()); waits = ""
+                        continue
+                    if secret and b == 3: secret = ""
+                    if secret:
+                        if b not in (13, 10): buf += bytes([b]); continue
+                        self.typed.append(buf.decode()); buf = b""; ch.send("\r\n"); time.sleep(self.slow)
+                        ch.send(self.answer(secret) if self.typed[-1] == self.knows else "Incorrect password.\r\nPlease enter current administrator password:")
+                        if self.typed[-1] == self.knows: secret = ""; ch.send(self.prompt())
                         continue
                     if b == 3: buf = b""; ch.send("\r\n" + self.prompt()); continue
                     if b not in (13, 10):
@@ -78,6 +87,7 @@ class FortiGate:
                     if line:
                         self.lines.append(line)
                         if self.hangs and line.startswith(self.hangs): ch.send("Working on it"); continue
+                        if (self.where[-1:] + [line])[-2:] in [list(k) for k in self.again]: secret = line; ch.send("Please enter current administrator password:"); continue
                         waits = line if (self.where[-1:] + [line])[-2:] in [list(k) for k in self.asks] else ""
                         if waits: ch.send("\r\n" + self.asks[(self.where[-1], line)]); continue
                         ch.send(self.answer(line))
@@ -199,6 +209,13 @@ check("a question about the entry Toner adds is answered with yes", token == KEY
 check("... and the note says what was asked", "no trusted hosts" in note and "yes" in note, note)
 fw = FortiGate(asks={("api-user", "end"): "The system will reboot.\r\nDo you want to continue? (y/n)"}); token, note, err = make(fw)
 check("one about anything drastic is answered with no, and nothing is made", not token and not fw.users and not fw.temps and "will reboot" in err and fw.lines[-1] != "execute api-user generate-key toner", (err, fw.users, fw.temps))
+END = [("api-user", "end"), ("accprofile", "end")]
+fw = FortiGate(readonly_profile=False, again=END, slow=0.4); token, note, err = make(fw)
+check("it asks for the administrator's password again before it saves: it gets the one typed in the window, once each time", token == KEY and fw.users == {"toner": OWN} and fw.typed == ["right-pw"] * 2, (err, fw.typed, fw.lines))
+check("... which is not in the note", "right-pw" not in note, note)
+fw = FortiGate(readonly_profile=False, again=END, knows="other"); token, note, err = make(fw)
+check("... and when it doesn't take it, it isn't sent over and over, the message says so without it, and nothing is left behind", not token and fw.typed == ["right-pw"] and "password" in err and "Incorrect password" in err
+      and "right-pw" not in err and not fw.users and set(fw.profiles) == {"prof_admin"} and not fw.temps, (err, fw.typed, fw.temps))
 fw = FortiGate(readonly_profile=False, wraps=50); token, note, err = make(fw)
 check("a command longer than the firewall's screen is wide goes through", token == KEY and fw.users == {"toner": OWN}, (err, fw.lines))
 fw = FortiGate(readonly_profile=False, temps=[("api-user", "toner"), ("accprofile", "toner_readonly")]); token, note, err = make(fw)
