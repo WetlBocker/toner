@@ -265,6 +265,36 @@ def interface_bytes(text):
     return {n: (c["in"], c["out"], c["bw"]) for n, c in out.items() if c["in"] is not None and c["out"] is not None}
 
 
+_RATE = {"bits/sec": 1, "bps": 1, "kbps": 1e3, "mbps": 1e6, "gbps": 1e9}
+
+
+def interface_live(text):
+    """`show interfaces` (IOS, IOS XE, EOS) / `show interface` (NX-OS, ASA) as it is now: {name: {'up', 'speed' (bps), 'in', 'out' (the device's
+    own average rate in bps, None when it prints none), 'errors' (in and out, since they were cleared)}}. Where a device prints averages over
+    two periods, the first, which is the shorter."""
+    out, cur = {}, None
+    for line in (text or "").splitlines():
+        m = re.match(r'(?:Interface\s+)?([A-Za-z][\w./:-]*\d[\w./:-]*)(?:\s+"[^"]*")?,?\s+is\s+(administratively down|up|down)\b(.*)', line)
+        if m:
+            cur = out[m.group(1)] = {"up": m.group(2) == "up" and ("line protocol is" not in m.group(3) or "line protocol is up" in m.group(3)), "speed": 0.0, "in": None, "out": None, "errors": None}
+            continue
+        if cur is None:
+            continue
+        bw = re.search(r"\bBW\s+(\d+)\s+(Kbit/sec|Kbit|Mbps|Gbps)", line, re.I)
+        if bw and not cur["speed"]:
+            cur["speed"] = int(bw.group(1)) * _BW[bw.group(2).lower()]
+        for way, n, unit in re.findall(r"\b(input|output) rate\s+([\d.]+)\s+([kmg]?bps|bits/sec)", line, re.I):
+            way = "in" if way.lower() == "input" else "out"
+            if cur[way] is None:
+                cur[way] = float(n) * _RATE[unit.lower()]
+        asa = re.search(r"\b(input|output) rate\s+\d+\s+pkts/sec,\s+(\d+)\s+bytes/sec", line)
+        if asa and cur["in" if asa.group(1) == "input" else "out"] is None:
+            cur["in" if asa.group(1) == "input" else "out"] = int(asa.group(2)) * 8.0
+        for n in re.findall(r"\b(\d+) (?:input|output) errors?\b", line):
+            cur["errors"] = (cur["errors"] or 0) + int(n)
+    return out
+
+
 def _junos(node, key):
     """A value from Junos JSON, where every field is a list of {'data': ...}: node[key][0]['data'], or None."""
     try:

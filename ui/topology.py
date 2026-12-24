@@ -5,13 +5,13 @@ the inventory's own device actions. The data comes from core/topology (discovery
 import csv
 from datetime import datetime
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView,
                                QGridLayout, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import db, l3map, perms, periods, topodraw, topology
+from core import db, l3map, perms, periods, toprates, topodraw, topology
 from core.threads import Thread
 from ui import icons, theme
 from ui import status as st
@@ -31,6 +31,7 @@ ONE_WAY = "#E79B4B"                         # a link seen from one end only: das
 WIRELESS = "#6FB7E9"
 NEW = "#3FBF7F"
 DOWN = "#D9534F"
+LOAD = (("#2F86D1", 1.8), ("#C27A12", 3.2), ("#C2409E", 5.0))      # Live: how full a link is, by colour and by width (toprates.band)
 LAYERS = ("l2", "l3")
 
 
@@ -173,6 +174,7 @@ class NodeItem(QGraphicsObject):
     def __init__(self, name, role, status, inventory, caption, sub="", group=None):
         super().__init__()
         self.name, self.role, self.status, self.inventory, self.caption, self.sub, self.group = name, role, status, inventory, caption, sub, group
+        self.health, self.tip = status, ""                             # status is FAIL while Live finds the device down
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, True)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
@@ -254,7 +256,8 @@ class EdgeItem(QGraphicsItem):
     """A link: a line whose colour and dash say what it is, with a port label at each end in monospace. MapView.route says where it runs."""
     def __init__(self, a, b, link, layer, short_ports=True, tip=""):
         super().__init__()
-        self.a, self.b, self.link, self.layer, self.short_ports = a, b, link, layer, short_ports
+        self.a, self.b, self.link, self.layer, self.short_ports, self.tip = a, b, link, layer, short_ports, tip
+        self.live = None                                               # None: Live is off; else what toprates.Readings.link says, or False when it was not read
         self.points, self.labels, self.run = [a.pos(), b.pos()], [], None
         self.marks = PortLabels(self)
         self.setZValue(1)
@@ -321,9 +324,26 @@ class EdgeItem(QGraphicsItem):
             return
         super().mousePressEvent(e)
 
+    def _live_pen(self):
+        """Live: how full the link is. One that was not read is thin and faint, or on Layer 3 as always; one that is gone stays gone."""
+        r = self.live
+        if r and r["down"]:
+            return QPen(QColor(DOWN), 2.4, Qt.PenStyle.DotLine)
+        if r and r["util"] is not None:
+            colour, width = LOAD[toprates.band(r["util"], self.limits)]
+            return QPen(QColor(colour), width)
+        if self.layer == "l3" and not r:
+            return None
+        faint = QColor(_t().get("muted", "#8d9ea8"))
+        faint.setAlphaF(0.9 if r else 0.5)
+        return QPen(faint, 1.6)
+
     def _pen(self):
         t = _t()
         l = self.link
+        live = self._live_pen() if self.live is not None and l.get("change") != "gone" else None
+        if live:
+            return live
         width = 1.6 + (0.9 if l.get("count", 1) > 1 else 0)
         if l.get("kept"):                                              # its devices did not answer this time: as it was, faint
             pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))), width)
@@ -590,6 +610,7 @@ class MapView(QGraphicsView):
             n.setToolTip(f"{topology.label_of(name, nodes)}\n{topology.ROLE_NAMES[info['role']]}\nClick to see what is in it" if info.get("net") else
                          f"{db.label(name)}\n{topology.ROLE_NAMES.get(roles.get(name, 'unknown'))}" + (f"\n{info['addr']}" if info.get("addr") else "")
                          + ("" if info.get("inventory") else "\nnot in the inventory") + "\nClick for details, double-click to open, right-click for actions")
+            n.tip = n.toolTip()
             sc.addItem(n)
             self.boxes[name] = n
         for l in links:
@@ -621,6 +642,18 @@ class MapView(QGraphicsView):
     def dragged(self):
         """{name: (x, y)} of the tiles that are no longer where draw put them."""
         return {n: p for n, p in self.current_positions().items() if p != self.placed.get(n)}
+
+    def show_live(self, readings, thresholds):
+        """What the devices say now over the drawn map; readings None: Live is off."""
+        for e in self.lines:
+            e.live, e.limits = None if readings is None else readings.link(e.link) or False, thresholds
+            e.setToolTip("\n".join(x for x in (e.tip, "" if not e.live else "down now" if e.live["down"] else toprates.traffic(e.live)) if x))
+            e.update()
+        for n, it in self.boxes.items():
+            down = readings is not None and readings.down(n)
+            it.status = "FAIL" if down else it.health
+            it.setToolTip(it.tip + ("\ndoes not answer now" if down else ""))
+            it.update()
 
     def light_path(self, keep, links=None):
         """A path: its tiles and lines stay bright, the rest fade. links: only these (else every line between two of its tiles)."""
@@ -812,6 +845,18 @@ class TopologyWorker(Thread):
         self.done.emit(rows, l3, errors)
 
 
+class LiveWorker(Thread):
+    """One round of Live: the ports of the devices that are due."""
+    done = Signal(object, dict)
+
+    def __init__(self, readings, devices):
+        super().__init__()
+        self.readings, self.devices = readings, devices
+
+    def run(self):
+        self.done.emit(self.readings, self.readings.ask(self.devices))
+
+
 ROUTE_COLS = ["Router", "Destination", "Network", "Next hop", "Interface", "Source", "Distance", "Metric", "Table", "Change"]
 LINK_COLS = ["Layer", "Seen from", "Device A", "Port A", "Device B", "Port B", "Protocol", "Link", "Change"]
 
@@ -833,6 +878,10 @@ class TopologyTab(QWidget):
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
         self.selected = {"l2": None, "l3": None}
         self.on_path = None                                            # the layer whose map has a path lit up
+        self.readings = self.live_worker = self.card_link = None       # Live: what was read (None while it is off), its thread, and the (link, layer) on the card
+        self.live_timer = QTimer(self)
+        self.live_timer.setSingleShot(True)
+        self.live_timer.timeout.connect(self._ask_live)
         self.path_from = None                                          # (a tile, its layer) while the other end of a path is asked for
         self.since = None                                              # the time of the discovery this one is compared with; None: the one before
         # ---- the rail
@@ -912,6 +961,9 @@ class TopologyTab(QWidget):
         rl.addLayout(row)
         self.changes_line = _muted("")
         rl.addWidget(self.changes_line)
+        self.live_line = _muted("")
+        self.live_line.hide()
+        rl.addWidget(self.live_line)
         self.oneway_list = QListWidget()
         self.oneway_list.setMaximumHeight(120)
         self.oneway_list.setToolTip("Links one device reported and the other did not: the other's data was not loaded, CDP or LLDP is off on that port, or the cabling changed")
@@ -938,6 +990,10 @@ class TopologyTab(QWidget):
         self.find = SearchBox("Find device", "Type part of a name or address: the matching boxes and their neighbours stay bright, the rest fade.", page=self)
         self.relayout_btn = QPushButton("Re-run layout")
         self.relayout_btn.setToolTip("Lays the boxes out afresh and forgets where you dragged them")
+        self.live = QPushButton("Live")
+        self.live.setCheckable(True)
+        self.live.setToolTip("Reads each port's traffic, errors and state from the devices on the map every 30 seconds while the map is open, and colours the links by how full they are. "
+                             "Devices read over SSH are asked every 5 minutes, a UniFi console with a user name every 2")
         self.save_btn = QPushButton("Save as...")
         self.save_btn.setToolTip("Save the map as a picture, or as a diagram draw.io or Visio can open and edit")
         menu = QMenu(self.save_btn)
@@ -989,7 +1045,7 @@ class TopologyTab(QWidget):
         stage = QVBoxLayout()
         stage.setContentsMargins(0, 0, 0, 0)
         stage.setSpacing(8)
-        stage.addWidget(CommandBar().add(views).add_right(self.find, self.relayout_btn, self.save_btn))
+        stage.addWidget(CommandBar().add(views).add_right(self.find, self.live, self.relayout_btn, self.save_btn))
         stage.addWidget(self.stack, 1)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -1006,6 +1062,7 @@ class TopologyTab(QWidget):
         self.route_find.textChanged.connect(lambda _t: self._fill_routes())
         self.routes_csv.clicked.connect(self.download_routes)
         self.relayout_btn.clicked.connect(self.relayout)
+        self.live.toggled.connect(self._live)
         self.find.textChanged.connect(lambda _t: self._highlight())
         self.funnel.changed.connect(self.redraw)
         for seg in (self.protocol, self.seen, self.endpoints, self.layout_mode, self.links_filter):
@@ -1056,6 +1113,57 @@ class TopologyTab(QWidget):
         db.set_setting("topology_alert", self.auto_alert.isChecked())
         self.refresh()
 
+    # ---------------------------------------------------------------- Live
+    def _live(self, on):
+        self.live_timer.stop()
+        self.readings = toprates.Readings() if on else None
+        self._show_live()
+        if on:
+            self._ask_live()
+
+    def _ask_live(self):
+        """Ask the devices that told of the map and are due, on a thread; not while the map is out of sight or a discovery asks them."""
+        if self.readings is None:
+            return
+        if not self.isVisible() or self.running() or (self.live_worker and self.live_worker.isRunning()):
+            self.live_timer.start(2000)
+            return
+        told = {r.get("from") or r["device"] for r in self.rows + self.l3rows}
+        due = self.readings.due([d for d in topology.devices() if d["key"] in told])
+        if not due:
+            self.live_timer.start(toprates.EVERY * 1000)
+            return
+        self.live_worker = LiveWorker(self.readings, due)
+        self.live_worker.done.connect(self._live_read)
+        self.live_worker.start()
+
+    def _live_read(self, readings, answers):
+        if readings is not self.readings:                              # turned off, or another organization's, meanwhile
+            return
+        readings.take(answers)
+        self._show_live()
+        soon = any(again for _t2, again in readings.asked.values())    # counters give a rate at the second reading
+        self.live_timer.start(1000 * (10 if soon else toprates.EVERY))
+
+    def _show_live(self):
+        r, limits = self.readings, db.get_thresholds()
+        for v in (self.l2, self.l3):
+            v.show_live(r, limits)
+        self._legends()
+        self.live_line.setVisible(r is not None)
+        if r is not None:
+            lines = [e for e in self.l2.lines if e.link.get("change") != "gone" and not e.link.get("group_link")]
+            called = lambda n: topology.label_of(n, self.nodes)
+            down = [called(n) for n in sorted({*self.l2.boxes, *self.l3.boxes}) if r.down(n)] + [f"{called(e.link['a'])} to {called(e.link['b'])}" for e in lines if e.live and e.live["down"]]
+            some = lambda xs: "; ".join(xs[:5]) + (f"; and {len(xs) - 5} more" if len(xs) > 5 else "")
+            self.live_line.setText("Live: reading the ports..." if r.at is None else ". ".join(x for x in (
+                f"Live at {datetime.fromtimestamp(r.at):%H:%M:%S}: {sum(bool(e.live) for e in lines)} of {len(lines)} links read", f"Down now: {some(down)}" if down else "",
+                "Not read: " + some([f"{db.label(k)} ({why[:80]})" for k, why in r.errors.items() if not r.down(k)]) if any(not r.down(k) for k in r.errors) else "") if x) + ".")
+        if self.card_link and any(e.link is self.card_link[0] for e in (self.l2 if self.card_link[1] == "l2" else self.l3).lines):
+            view = self.l2 if self.card_link[1] == "l2" else self.l3
+            if view.card.isVisibleTo(view):
+                self.select_link(*self.card_link)
+
     # ---------------------------------------------------------------- data in
     def _load(self):
         k = topology.last()
@@ -1070,7 +1178,8 @@ class TopologyTab(QWidget):
         self._list_routers()
         self.status.setText("")
         self.changes_line.setText("")
-        self.path_from = self.since = None
+        self.path_from = self.since = self.card_link = None
+        self.live.setChecked(False)
         self.refresh()
         self._load()
 
@@ -1209,7 +1318,7 @@ class TopologyTab(QWidget):
             self.drawn[layer] = (nodes, links)
             view.draw(nodes, links, pos, roles, status, o, columns)
             view.card.hide()
-        self._legends()
+        self._show_live()
         self._fill_table()
         self._stats()
         self._highlight()
@@ -1236,10 +1345,16 @@ class TopologyTab(QWidget):
                  (any(l.get("unasked") and not l.get("wireless") for l in links) or not links, ("dash", quiet, "Neighbour Toner can't ask")),
                  (some(links, "oneway"), ("dash", ONE_WAY, "One-way")), (some(links, "wireless"), ("dot", WIRELESS, "Wireless")),
                  (same(links, "new"), ("thick", NEW, "New")), (same(links, "gone"), ("dot", DOWN, "Gone")), (some(links, "down"), ("line", DOWN, "Port down"))]
+        load = []
+        if self.readings is not None:
+            limits = db.get_thresholds()["utilization"]
+            load = [("line", LOAD[0][0], f"Under {limits['warn']:g}% full"), ("thick", LOAD[1][0], f"From {limits['warn']:g}%"), ("thick", LOAD[2][0], f"From {limits['fail']:g}%"), ("dot", DOWN, "Down now")]
+            kinds = [(True, k) for k in load] + [(True, ("line", quiet, "Not read"))] + ([(True, ("dot", DOWN, "Gone"))] if any(l.get("change") == "gone" for l in links) else [])
         self.l2.set_legend(tiles(nodes) + [k for on, k in kinds if on])
         kinds = [(not links3 or any(l.get("protocol") == p for l in links3), ("line", topology.L3_COLORS[p], p)) for p in topology.L3_PROTOCOLS]
         kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (any(l.get("net") for l in links3), ("line", quiet, "Link")), (same(links3, "new"), ("thick", NEW, "New")),
                   (some(links3, "down"), ("line", DOWN, "Down")), (same(links3, "gone"), ("dot", DOWN, "Gone"))]
+        kinds += [(any(e.live for e in self.l3.lines), k) for k in load]
         self.l3.set_legend(tiles(nodes3) + [k for on, k in kinds if on])
 
     def _highlight(self):
@@ -1434,12 +1549,20 @@ class TopologyTab(QWidget):
             sub = "Link" + ("" if link.get("both") else ", the other end is a device Toner can't ask" if link.get("unasked") else ", seen from one end only") + (", a port is down" if link.get("down") else "")
             facts = [("Ports", f"{link.get('a_port') or '?'}  ⇄  {link.get('b_port') or '?'}"), ("Protocol", ", ".join(sorted(link.get("protocols") or []))),
                      ("Speed", link.get("speed", "") or ("wireless" if link.get("wireless") else ""))]
+        if self.readings is not None and link.get("change") != "gone":
+            r = self.readings.link(link)
+            new = {s: n for s, n in (r["new"] if r else {}).items()}
+            facts += [("Now", "not read" if not r else "down" if r["down"] else f"{a}: {toprates.traffic(r)}" if r["in"] is not None else "up, its traffic comes with the next reading"),
+                      ("New errors", ", ".join(f"{n} at {x}" for s, x in (("a", a), ("b", b)) if (n := new.get(s))) or ("none" if new else ""))]
+            if r and r["part"]:
+                facts.append(("Members", "some are down"))
         view.card.show_link(f"{a}  ⇄  {b}", sub, [f for f in facts if f[1]])
+        self.card_link = (link, layer)
         view._place()
 
     def select(self, name, layer):
         view = self.l2 if layer == "l2" else self.l3
-        start, self.path_from = self.path_from, None
+        start, self.path_from, self.card_link = self.path_from, None, None
         if start and name and start[1] == layer and name != start[0]:
             self.show_path(start[0], name, layer)
             return
