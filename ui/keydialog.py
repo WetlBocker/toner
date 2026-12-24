@@ -22,7 +22,7 @@ KEYS = {
                           "box and is saved with the device. An account with two-factor sign-in cannot be used.",
                     changes=True, fetch=pvekey.create_token),
     "fortinet": dict(button="Create API token on the firewall...", title="Create an API token on the firewall", what="the firewall", secret="API token", user_hint="admin",
-                     intro="The user name and password are sent once, over SSH, and are not kept. The administrator needs the super_admin profile."
+                     intro="The user name and password are sent only to the firewall, over SSH, and are not kept. The administrator needs the super_admin profile."
                            "<br><br>Toner adds a REST API administrator called 'toner' to the firewall, with Fortinet's read-only profile "
                            "(super_admin_readonly), so its token can read what Toner checks and change nothing. If the firewall doesn't take that profile, "
                            "Toner adds a read-only one of its own, 'toner_readonly'. The token goes in the API token box and is saved with the device.<br><br>The token works from any address that reaches the firewall's management interface. To limit it, "
