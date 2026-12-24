@@ -233,7 +233,7 @@ def dev2(name, vendor, platform="", snmp_=""):
     d["id"] = db.save_device(d); return d
 dev2("sw-ssh", "cisco", "cisco_ios"); dev2("asa", "cisco", "cisco_asa"); dev2("fw", "fortinet"); dev2("pa", "paloalto"); dev2("win", "windows"); dev2("mt", "mikrotik")
 names = {d["name"] for d in topology.devices()}
-check("asked: SSH vendors with commands, the API firewalls, SNMP devices; not an ASA or a Windows computer", {"sw-ssh", "fw", "pa", "mt"} <= names and "asa" not in names and "win" not in names, names)
+check("asked: SSH vendors with commands, the API firewalls, SNMP devices, an ASA for its routing; not a Windows computer", {"sw-ssh", "fw", "pa", "mt", "asa"} <= names and "win" not in names, names)
 first = [{"device": "core1", "protocol": "LLDP", "local_port": "Gi1/0/1", "remote_name": "dist1", "remote_port": "Te1/1", "remote_addr": "", "local_up": True, "local_speed": "10 Gbps"},
          {"device": "dist1", "protocol": "LLDP", "local_port": "Te1/1", "remote_name": "core1", "remote_port": "Gi1/0/1", "remote_addr": ""},
          {"device": "core1", "protocol": "LLDP", "local_port": "Gi1/0/2", "remote_name": "dist2", "remote_port": "Te1/1", "remote_addr": "", "local_up": False, "local_speed": "1 Gbps"}]
