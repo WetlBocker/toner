@@ -96,7 +96,7 @@ check("Layer 2 groups the two phones into one tile per switch and keeps the acce
 check("tiles carry roles: the core switch by its name, the access point, the phones", P.roles["core1"] == "l3switch" and P.roles["ap-1"] == "ap" and P.roles["SEP0011223344AA"] == "phone", P.roles)
 check("the map draws a tile per node and a line per link, the group tile with its count", len(P.l2.boxes) == len(nodes) and len(P.l2.lines) == len(links)
       and next(b for b in P.l2.boxes.values() if b.group).group == 2, (len(P.l2.boxes), len(nodes), len(P.l2.lines), len(links)))
-check("the legend names the roles in use and the line kinds", P.l2.legend_lay.count() >= 8)
+check("the legend names the roles and the lines in use", {"Layer 3 switch", "Access point", "IP phone", "Link", "Neighbour Toner can't ask"} <= {P.l2.legend_lay.itemAt(i).widget().text() for i in range(P.l2.legend_lay.count())})
 nodes3, links3 = P.drawn["l3"]
 check("Layer 3 draws the OSPF adjacency to dist1 (its address learned on Layer 2 is not known, so by address) and the BGP peer outside", {l["protocol"] for l in links3} == {"OSPF", "BGP"} and "198.51.100.1" in nodes3 and len(P.l3.boxes) == 3, (list(nodes3), links3))
 P.endpoints.set("each"); QCoreApplication.processEvents()

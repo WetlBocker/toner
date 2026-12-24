@@ -112,9 +112,10 @@ check("the tile says who made it, with its address under it", (tile.caption, til
 tab.select(box, "l2")
 card = [tab.l2.card.grid.itemAt(i).widget().text() for i in range(tab.l2.card.grid.count())]
 check("its card has every address and the maker", tab.l2.card.title.text() == "Example Networks Shanghai device" and f"{box}, 02:aa:11:00:00:ef" in card and "Example Networks Shanghai" in card, card)
-style = {(e.link["a"], e.link["b"]): e._pen().style() for e in tab.l2.lines}
+style = {(e.link["a"], e.link["b"]): (e._pen().style(), e._pen().color().name().upper()) for e in tab.l2.lines}
 from PySide6.QtCore import Qt
-check("one-way is dashed, wireless is dash and dot, a neighbour that can't be asked is a plain line", style[("core", "access")] == Qt.PenStyle.DashLine and style[("Garage AP", "Office AP")] == Qt.PenStyle.DashDotLine and style[("gw", box)] == Qt.PenStyle.SolidLine, style)
+check("one-way is dashed amber, wireless dotted blue, a neighbour that can't be asked dashed in the colour of any link", style[("core", "access")] == (Qt.PenStyle.DashLine, U.ONE_WAY)
+      and style[("Garage AP", "Office AP")] == (Qt.PenStyle.DotLine, U.WIRELESS) and style[("gw", box)] == (Qt.PenStyle.DashLine, style[("gw", "Switch")][1]), style)
 keys = [tab.l2.legend_lay.itemAt(i).widget().text() for i in range(tab.l2.legend_lay.count())]
 check("the legend has wireless when the map does", "Wireless" in keys, keys)
 seen = {r[4]: (r[1], r[7]) for r in tab._table_rows()}

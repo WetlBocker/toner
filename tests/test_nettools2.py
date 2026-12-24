@@ -302,9 +302,10 @@ check("Merge parallel links: one link listing both ports, counted, down if eithe
 tn = {"rtr": {"inventory": True, "addr": ""}, "core": {"inventory": True, "addr": ""}, "acc1": {"inventory": True, "addr": ""}, "acc2": {"inventory": True, "addr": ""}, "ap": {"inventory": False, "addr": ""}}
 tl = [{"a": "rtr", "b": "core", "a_port": "", "b_port": ""}, {"a": "core", "b": "acc1", "a_port": "", "b_port": ""}, {"a": "core", "b": "acc2", "a_port": "", "b_port": ""}, {"a": "acc1", "b": "ap", "a_port": "", "b_port": ""}]
 tr = {"rtr": "router", "core": "l3switch", "acc1": "switch", "acc2": "switch", "ap": "ap"}
-pos = topology.tiers_layout(tn, tl, tr)
+from core import topodraw
+pos = topodraw.tree(tn, tl, tr)[0]
 check("Tiers: the router on top, the core under it, the access switches on one row, the endpoint on the bottom row", pos["rtr"][1] < pos["core"][1] < pos["acc1"][1] == pos["acc2"][1] < pos["ap"][1], pos)
-pos2 = topology.tiers_layout(tn, tl, tr, pinned={"acc2"})
+pos2 = topodraw.tree(tn, tl, tr, pinned={"acc2"})[0]
 check("...a pinned tile takes the top row instead", pos2["acc2"][1] < pos2["core"][1] and pos2["acc2"][1] < pos2["rtr"][1], pos2)
 check("short names drop the domain when asked", topology.short_name("sw1.corp.local") == "sw1" and topology.short_name("sw1.corp.local", False) == "sw1.corp.local" and topology.short_name("10.0.0.1") == "10.0.0.1")
 
