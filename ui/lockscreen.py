@@ -131,7 +131,7 @@ class LockScreen(QWidget):
 
     # ---------------------------------------------------------------- following the session
     def follow(self):
-        """Read the state (callbacks can arrive out of order): open uncovers and runs the idle timer; locked covers."""
+        """Read the state (callbacks can arrive out of order): open puts the window's contents back and runs the idle timer; locked swaps them out."""
         state = session.state()
         if state == "open":
             self.last = _now()

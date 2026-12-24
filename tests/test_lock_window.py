@@ -19,7 +19,8 @@ if len(sys.argv) < 2:
                                env=dict(os.environ, QT_QPA_PLATFORM=platform))
             out = r.stdout + (f"  FAIL {platform} {c}: exit code {r.returncode} {r.stderr[-600:]}\n" if r.returncode else "")
         except subprocess.TimeoutExpired as e:
-            out = (e.stdout or b"").decode("utf-8", "replace") + f"  FAIL {platform} {c}: hung\n"
+            so_far = e.stdout or ""                          # (text on Windows, bytes elsewhere)
+            out = (so_far if isinstance(so_far, str) else so_far.decode("utf-8", "replace")) + f"  FAIL {platform} {c}: hung\n"
         print(out, end="")
         ok += out.count("  ok  "); bad += out.count("  FAIL") + (0 if "  ok  " in out or "  FAIL" in out else 1)
     print(f"\n{ok} passed, {bad} failed"); sys.exit(1 if bad else 0)
