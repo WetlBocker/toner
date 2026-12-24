@@ -1,6 +1,6 @@
 """Get an API key or token from the device itself with an administrator's sign-in, instead of making it in a browser (Palo Alto, Proxmox, FortiGate)."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout)
 
 from core import fortikey, panos, perms, pvekey
 from ui import status as st
@@ -25,8 +25,9 @@ KEYS = {
                      intro="The user name and password are sent only to the firewall, over SSH, and are not kept. The administrator needs the super_admin profile."
                            "<br><br>Toner adds a REST API administrator called 'toner' to the firewall, with Fortinet's read-only profile "
                            "(super_admin_readonly), so its token can read what Toner checks and change nothing. If the firewall doesn't take that profile, "
-                           "Toner adds a read-only one of its own, 'toner_readonly'. The token goes in the API token box and is saved with the device.<br><br>The token works from any address that reaches the firewall's management interface. To limit it, "
-                           "set Trusted Hosts for 'toner' in System > Administrators.", ok="Create token",
+                           "Toner adds a read-only one of its own, 'toner_readonly'. If there already is a 'toner', Toner asks whether to replace it. The token goes "
+                           "in the API token box and is saved with the device.<br><br>The token works from any address that reaches the firewall's "
+                           "management interface. To limit it, set Trusted Hosts for 'toner' in System > Administrators.", ok="Create token",
                      changes=True, fetch=fortikey.create_token),
 }
 
@@ -74,11 +75,40 @@ class KeyDialog(QDialog):
         self.layout().activate()
         self._fit()
 
-    def accept(self):
+    def _replace(self, found):
+        """An account of Toner's is already on the firewall: True to replace it, False to keep it and add another, None to do nothing."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(self.windowTitle())
+        if found.unfinished:
+            box.setText("The firewall still holds an unfinished 'toner' account, from an earlier try or from someone who is adding it right now.")
+            box.setInformativeText("Replace throws it away and makes a new one. Keep and add another gives the new account a longer name, with the date and time.")
+        else:
+            names = ", ".join(f"'{x}'" for x in found.names)
+            if len(found.names) == 1:
+                box.setText(f"The firewall already has an account for Toner: {names}.")
+                ends = "removes it from the firewall and makes a new 'toner'. Its token then stops working wherever it is used, such as in Toner on another computer."
+            else:
+                box.setText(f"The firewall already has accounts for Toner: {names}.")
+                ends = "removes them all from the firewall and makes a new 'toner'. Their tokens then stop working wherever they are used, such as in Toner on another computer."
+            box.setInformativeText(f"Replace {ends} Keep and add another leaves what is there.")
+        swap = box.addButton("Replace", QMessageBox.ButtonRole.DestructiveRole)
+        keep = box.addButton("Keep and add another", QMessageBox.ButtonRole.ActionRole)
+        cancel = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return {swap: True, keep: False}.get(box.clickedButton())
+
+    def accept(self, replace=None):
+        """`replace` is the person's answer about an account that is already there; they are asked when there is one."""
         self._say("")
+        found = None
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            self.key, self.note = self.spec["fetch"](self.dev, self.user.text(), self.password.text())
+            self.key, self.note = self.spec["fetch"](self.dev, self.user.text(), self.password.text(), **({} if replace is None else {"replace": replace}))
+        except fortikey.Existing as e:
+            found = e
         except (ValueError, perms.Denied) as e:
             self._say(str(e))
             return                                   # stay open: a wrong password can be typed again
@@ -87,5 +117,12 @@ class KeyDialog(QDialog):
             return
         finally:
             QApplication.restoreOverrideCursor()
+        if found:
+            replace = self._replace(found)
+            if replace is None:
+                self._say("Nothing was changed on the firewall.")
+            else:
+                self.accept(replace)
+            return
         self.password.clear()
         super().accept()

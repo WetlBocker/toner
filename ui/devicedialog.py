@@ -654,7 +654,7 @@ class DeviceDialog(QDialog):
         dlg = KeyDialog(dev, kind, self)
         if dlg.exec() and dlg.key:
             self.secret.setText(dlg.key)
-            audit.log("api key requested", f"{dev['name']}: from {dev['host']}")
+            audit.log("api key requested", f"{dev['name']}: from {dev['host']}" + (f" ({' '.join(dlg.note.split())})" if dlg.note else ""))
             if dlg.note:
                 QMessageBox.information(self, "API key", dlg.note)
             toast(self, "Key filled in. Press Test connection, then Save to keep it.")

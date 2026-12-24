@@ -325,11 +325,12 @@ two-factor sign-in cannot be used.
 
 For **FortiGate**, the **Create API token on the firewall** button does the same over SSH (the SSH port in Settings), since FortiOS gives
 out keys only on its command line and web interface. Sign in with an administrator that has the `super_admin` profile and no two-factor
-sign-in; the password is not kept (FortiOS may ask for it again before it saves an administrator, and Toner then gives it). Toner adds a REST API administrator called `toner` with Fortinet's read-only profile
-(`super_admin_readonly`) and fills in its key. An administrator already called `toner` is left as it is and the new one gets a longer name.
-If the firewall doesn't take Fortinet's profile, Toner adds a read-only one of its own, `toner_readonly`, and says so; it never uses a
-profile that can change something. The token works from any address that reaches the management interface, so set **Trusted Hosts** for it in System > Administrators to limit it to this
-computer. FortiOS may refuse a full configuration backup to a read-only token; store an SSH login on the device for those. The role needs
+sign-in; the password is not kept (FortiOS may ask for it again before it saves an administrator, and Toner then gives it). Toner adds a
+REST API administrator called `toner` with Fortinet's read-only profile (`super_admin_readonly`) and fills in its key. When the firewall
+already has one that Toner made, Toner asks first: **Replace** removes it, and its token stops working wherever it is used; **Keep and add
+another** leaves it and gives the new one a longer name, with the date and time. If the firewall doesn't take Fortinet's profile, Toner adds
+a read-only one of its own, `toner_readonly`, and says so; it never uses a profile that can change something. The token works from any
+address that reaches the management interface, so set **Trusted Hosts** for it in System > Administrators to limit it to this computer. FortiOS may refuse a full configuration backup to a read-only token; store an SSH login on the device for those. The role needs
 permission to change devices, for this and for Proxmox. For other products paste a key made in their own interface.
 
 **Command line on firewalls.** Fortinet and Palo Alto are checked through their API, so for the Command Runner their device dialog also has an

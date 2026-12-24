@@ -142,6 +142,8 @@ class FortiGate:
                 if line == "end" and self.entry: self.users[self.entry] = self.draft
                 self.temps.discard(("api-user", self.entry))
                 self.entry = None; self.where.pop(); return "\r\n"
+        m = re.fullmatch(r"diagnose sys cmdb force-delete-temp system.api-user ([\w-]+)", line)
+        if m and reach and self.where in ([], ["global"]): self.temps.discard(("api-user", m[1])); return "\r\n"
         m = re.fullmatch(r"execute api-user generate-key ([\w-]+)", line)
         if m and reach and m[1] in self.users and self.makes_key:
             self.keyed.append(m[1])
@@ -154,8 +156,8 @@ class FortiGate:
         db.set_setting("default_ssh_port", str(self.port))
         return {"name": "fw-1", "host": "127.0.0.1", "port": 8443, "vendor": "fortinet", "verify_ssl": 1, **more}
 
-def make(fw, user="admin", pw="right-pw"):
-    try: return (*fortikey.create_token(fw.dev(), user, pw), "")
+def make(fw, user="admin", pw="right-pw", replace=False):
+    try: return (*fortikey.create_token(fw.dev(), user, pw, replace), "")
     except ValueError as e: return "", "", str(e)
 READONLY = {"accprofile": "super_admin_readonly", "vdom": "root"}
 
@@ -169,6 +171,26 @@ fw = FortiGate(users=("toner", "backup")); token, note, err = make(fw)
 new = [u for u in fw.users if u not in ("toner", "backup")]
 check("an API administrator called toner is left alone, with its key: another name is used", token == KEY and len(new) == 1 and new[0].startswith("toner-") and fw.users["toner"] == {"accprofile": "old"} and fw.keyed == new, (fw.users, fw.keyed, err))
 check("... and the note names both", new and new[0] in note and "'toner'" in note, note)
+def existing(fw, **kw):
+    try: fortikey.create_token(fw.dev(), "admin", "right-pw", **kw)
+    except fortikey.Existing as e: return e.names, e.unfinished
+OLD = "toner-20261224-163348"
+fw = FortiGate(users=("toner", "backup", "toner-lab", OLD)); got = existing(fw)
+check("without an answer about an existing one, nothing is changed: it says which there are, and only those Toner makes", got == (["toner", OLD], False) and not any(l.startswith(("config", "exec")) for l in fw.lines), (got, fw.lines))
+fw = FortiGate(users=("toner", "backup", "toner-lab", OLD), again=[("api-user", "end")]); token, note, err = make(fw, replace=True)
+check("replaced: the old ones are removed, the new one is called toner, and no other is touched", token == KEY and fw.users == {"toner": READONLY, "backup": {"accprofile": "old"}, "toner-lab": {"accprofile": "old"}} and fw.keyed == ["toner"], (err, fw.users, fw.lines))
+check("... the one with the longer name only once the new token is there", fw.lines.index(f'delete "{OLD}"') > fw.lines.index("execute api-user generate-key toner") > fw.lines.index('delete "toner"'), fw.lines)
+check("... and the note says so", "Removed" in note and "'toner'" in note and OLD in note, note)
+fw = FortiGate(users=("toner",), asks={("api-user", 'delete "toner"'): "This will delete the entry.\r\nDo you want to continue? (y/n)"}); token, note, err = make(fw, replace=True)
+check("the firewall asking whether to delete it gets yes, as the person has said so", token == KEY and fw.users == {"toner": READONLY}, (err, fw.users))
+fw = FortiGate(users=("toner",), deletes=False); token, note, err = make(fw, replace=True)
+check("one that can't be removed: nothing is changed", not token and fw.users == {"toner": {"accprofile": "old"}} and "no new one was made" in err, (err, fw.users))
+fw = FortiGate(users=("toner",), makes_key=False); token, note, err = make(fw, replace=True)
+check("no new token after the old one is gone: the message says the old one no longer works", not token and not fw.users and "no longer works" in err, (err, fw.users))
+fw = FortiGate(temps=[("api-user", "toner")]); got = existing(fw)
+check("an unfinished one is asked about too, and nothing is left behind", got == ([], True) and not fw.users and fw.temps == {("api-user", "toner")}, (got, fw.users, fw.temps))
+fw = FortiGate(temps=[("api-user", "toner")], vdoms=True); token, note, err = make(fw, replace=True)
+check("... replaced: it is discarded and the new one is called toner", token == KEY and fw.users == {"toner": READONLY} and not fw.temps, (err, fw.users, fw.temps, fw.lines))
 fw = FortiGate(vdoms=True); token, note, err = make(fw)
 check("a firewall with VDOMs: made in config global", token == KEY and fw.users == {"toner": READONLY} and "config global" in fw.lines, (err, fw.lines))
 fw = FortiGate(vdom_ok=False); token, note, err = make(fw)
@@ -277,6 +299,25 @@ keydialog.KEYS["fortinet"]["fetch"], real = (lambda *a: (_ for _ in ()).throw(Va
 opened = whole(); dlg.password.setText("x"); dlg.accept(); QTest.qWait(60)
 check("nothing it says is cut off, as it opens and when a long message comes under it", opened and whole(), [(x.height(), x.heightForWidth(x.width())) for x in words])
 keydialog.KEYS["fortinet"]["fetch"] = real
+seen = []
+def answers(label):
+    """Press this button in the question that comes up."""
+    def press(box):
+        seen.append((box.text() + " " + box.informativeText(), box.defaultButton().text())); b = next(b for b in box.buttons() if b.text() == label); box.clickedButton = lambda: b; return 0
+    QMessageBox.exec = press
+real_exec = QMessageBox.exec
+def dialog(fw):
+    d = keydialog.KeyDialog(fw.dev(), "fortinet"); d.user.setText("admin"); d.password.setText("right-pw"); return d
+fw = FortiGate(users=("toner",)); d = dialog(fw); answers("Cancel"); d.accept()
+check("an existing toner is asked about, naming it and what stops working, with Cancel as the default", len(seen) == 1 and "'toner'" in seen[0][0] and "stops working" in seen[0][0] and seen[0][1] == "Cancel", seen)
+check("... Cancel changes nothing and leaves the window open", not d.key and d.result() == 0 and fw.users == {"toner": {"accprofile": "old"}} and "Nothing was changed" in d.status.text(), (d.status.text(), fw.users))
+answers("Replace"); d.accept(); check("... Replace makes the new toner", d.key == KEY and fw.users == {"toner": READONLY}, (d.status.text(), fw.users))
+fw = FortiGate(users=("toner",)); d = dialog(fw); answers("Keep and add another"); d.accept()
+check("... Keep leaves it and adds one with a longer name", d.key == KEY and len(fw.users) == 2 and fw.users["toner"] == {"accprofile": "old"}, (d.status.text(), fw.users))
+fw = FortiGate(temps=[("api-user", "toner")]); d = dialog(fw); seen.clear(); answers("Replace"); d.accept()
+check("... and an unfinished one is called that", "unfinished" in seen[0][0] and d.key == KEY and list(fw.users) == ["toner"], (seen, d.status.text()))
+QMessageBox.exec = real_exec
+FortiGate().dev()                 # the port is a setting, so the last one made is the one dlg reaches
 dlg.user.setText("admin"); dlg.password.setText("right-pw"); dlg.accept()
 check("a good sign-in gives the key, and the password is cleared", dlg.key == KEY and dlg.result() == 1 and dlg.password.text() == "", dlg.status.text())
 d = I.DeviceDialog(); d.show(); app.processEvents()
