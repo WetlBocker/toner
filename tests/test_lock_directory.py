@@ -142,7 +142,9 @@ def shown(lock):
                   and w.isVisibleTo(lock) and w.text())
 
 main = FakeMain(); main.resize(600, 400); main.show()
-lock = LockScreen(main)
+from PySide6.QtWidgets import QStackedWidget
+swap = QStackedWidget(main); swap.resize(600, 400); swap.addWidget(QWidget()); swap.show()
+lock = LockScreen(main, swap)
 
 print("== reachable: opens the connection, never binds")
 binds = []

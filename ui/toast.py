@@ -93,7 +93,8 @@ def toast(widget, text, problem=False):
         return None
     from core import session
     if session.state() == "locked":
-        return None                               # nothing shows over the lock screen (ui/lockscreen.py)
+        return None                               # nobody could read it (ui/lockscreen.py)
+    win = getattr(win, "desk", win)               # Toner's own window: on what the lock swaps out, never over the lock
     t = win.findChild(Toast, "toast", Qt.FindChildOption.FindDirectChildrenOnly)
     if t is None:
         t = Toast(win)

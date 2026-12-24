@@ -1,21 +1,22 @@
-"""The lock screen (layout B of the sign-in mockups): while the session is locked it fills Toner's window and asks the
-signed-in account's password again. It also runs the idle lock: no mouse or key input for Settings' signin_idle_minutes locks.
+"""The lock (layout B of the sign-in mockups): while the session is locked Toner's window holds this page, which asks the signed-in
+account's password again, in place of everything it held. It also runs the idle lock: no mouse or key input for Settings'
+signin_idle_minutes locks.
 
-It is a page inside Toner's window, so it cannot end up anywhere else and the window can still be minimised, resized and closed.
-Only while a modal dialog is open is it an application-modal window of its own, the newest modal (that dialog's exec() goes on,
-blocked, and keeps what was typed): a page of the window underneath would get no keys or clicks. Every Toner window, Main
-included, gets an opaque cover over its contents until unlock, the charts are blanked (ui/webchart.py), and keys and clicks meant
-for anything under a cover are dropped. A window that opens while locked is covered too.
+Nothing is laid over anything. The window's own contents (app.Main.desk) are swapped for this page, and every other Toner window,
+dialogs included, is hidden until unlock, as is one that opens meanwhile. So there is nothing underneath to see, click or type in,
+and Toner's window is an ordinary one: it moves, resizes, minimises and closes. A hidden dialog's exec() goes on waiting and what
+was typed in it is kept (ui/modals.py); only an open file picker, the system's own window, is cancelled.
 
-Locking keeps the data key open (core/session.py), so scheduled checks and backups go on underneath; only the windows are hidden.
+Locking keeps the data key open (core/session.py), so scheduled checks and backups go on; only the windows are hidden.
 An account with security keys touches one after its password or PIN (ui/keyask.py): the unlock runs on a Job meanwhile."""
 import time
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QLineEdit, QVBoxLayout, QWidget
+from shiboken6 import Shiboken
 
 from core import datakey, db, dirpin, dirsignin, fidokey, pinslot, session
-from ui import theme, webchart
+from ui import modals, theme
 from ui.keyask import KeyAsk
 from ui.widgets import while_alive
 from ui.signinwindow import (DAMAGED, DAMAGED_ERRORS, KEY_TEXT, KEY_TITLE, Job, Wait, card, centred, error_label, heading, link, primary,
@@ -23,10 +24,7 @@ from ui.signinwindow import (DAMAGED, DAMAGED_ERRORS, KEY_TEXT, KEY_TITLE, Job, 
 
 _now = time.time                                         # wall-clock: it keeps counting while the computer sleeps (the tests move it)
 _INPUT = {QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.Wheel, QEvent.Type.TouchBegin}
-_HELD = _INPUT | {QEvent.Type.KeyRelease, QEvent.Type.ShortcutOverride, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick,
-                  QEvent.Type.ContextMenu, QEvent.Type.InputMethod, QEvent.Type.DragEnter, QEvent.Type.Drop,
-                  QEvent.Type.TouchUpdate, QEvent.Type.TouchEnd}     # what a covered window doesn't get while locked
-_NOT_WINDOWS = (Qt.WindowType.Popup, Qt.WindowType.ToolTip, Qt.WindowType.Desktop)    # menus, drop-downs and tips are not covered
+_NOT_WINDOWS = (Qt.WindowType.Popup, Qt.WindowType.ToolTip, Qt.WindowType.Desktop)    # menus, drop-downs and tips
 LOCKED = "Toner is locked"
 NOT_TOUCHED = "The key wasn't touched. Try again."
 
@@ -34,11 +32,12 @@ NOT_TOUCHED = "The key wasn't touched. Try again."
 class LockScreen(QWidget):
     changed = Signal()                                   # the session changed (on any thread): followed on the window's thread
 
-    def __init__(self, main):
-        super().__init__(main)                           # a page of Toner's window (see _place)
-        self.hide()                                      # (or it would show with the window)
-        self.main = main
-        self.setWindowTitle("Toner")
+    def __init__(self, main, swap):
+        """swap: the QStackedWidget that fills Toner's window; the page it shows now is what the lock takes the place of."""
+        super().__init__()
+        modals.install()
+        self.main, self.swap, self.desk = main, swap, swap.currentWidget()
+        swap.addWidget(self)
         self.setObjectName("lockScreen")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         frame, lay = card()
@@ -93,9 +92,9 @@ class LockScreen(QWidget):
         self.idle.timeout.connect(self.check_idle)
         self.last = _now()
         self._idle_minutes = None                        # set when the idle lock is what locked
-        self.covers = {}                                 # each covered window -> its cover
-        self._on_top = []                                # covered windows that stayed on top, so they don't sit over the lock
-        self.locked = False                              # the lock is up (it may be hidden while every Toner window is)
+        self.away = []                                   # the windows the lock hid, in the order they come back
+        self._had_focus = None                           # the box the person was in, which gets the focus back
+        self.locked = False                              # the lock is up (Toner's window itself may be in the tray)
         self._passing = False                            # Sign in as someone else: Main's closing questions must show
         QApplication.instance().installEventFilter(self)
         self.changed.connect(self.follow)
@@ -115,52 +114,30 @@ class LockScreen(QWidget):
         if not self.locked or self._passing:
             return False
         if kind == QEvent.Type.Shortcut:
-            return True                                  # the lock has none of its own
-        if not isinstance(obj, QWidget):
-            return False
-        if kind in (QEvent.Type.Show, QEvent.Type.Hide) and obj.isWindow() and obj is not self:
-            QTimer.singleShot(0, self._cover_all)        # a window that opened, came back or went while locked
-        elif kind in (QEvent.Type.Resize, QEvent.Type.Move) and obj in self.covers:
-            self.covers[obj].setGeometry(obj.rect())
-            if obj is self.main:
-                self._fit()
-        elif (kind in _HELD or kind == QEvent.Type.FocusIn) and obj is not self and not self.isAncestorOf(obj) \
-                and obj.window().windowType() not in _NOT_WINDOWS:
-            if kind != QEvent.Type.FocusIn:
-                return True                              # under a cover: nothing typed or clicked arrives
-            if obj.window() is self.window():
-                QTimer.singleShot(0, self._focus)        # Tab left the lock, or something under it took the focus
+            return True                                  # the window's own (Ctrl+K, Ctrl+1...); the lock has none
+        if kind == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow() and obj is not self.main \
+                and obj.windowType() not in _NOT_WINDOWS:
+            obj.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)     # never drawn: this comes before it is on the screen
+            QTimer.singleShot(0, obj, lambda: self._opened(obj))
+        elif kind == QEvent.Type.WindowActivate and obj is self.main:
+            QTimer.singleShot(0, self, self._focus)      # (Qt gives it to whatever hidden box asked for it last)
+        elif kind == QEvent.Type.Close:
+            modals.forget(obj)                           # closed by its own code while hidden: it doesn't come back
         return False
 
     def _focus(self):
-        if self.locked and not self._passing and self.isVisible():
-            (self.pw if self.pw.isVisible() and self.pw.isEnabled() else self).setFocus()
-
-    def _place(self):
-        """A page of Toner's window; a modal window of its own only while a modal dialog is open, which would otherwise keep
-        every key and click from it."""
-        modal = any(w.isModal() and w.isVisible() for w in QApplication.topLevelWidgets() if w is not self)
-        if modal != self.isWindow():                     # (setParent hides it; _cover_all shows it again)
-            self.setParent(self.main, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint if modal else Qt.WindowType.Widget)
-            self.setWindowModality(Qt.WindowModality.ApplicationModal if modal else Qt.WindowModality.NonModal)
-        self._fit()
-
-    def _fit(self):
-        self.setGeometry(self.main.geometry() if self.isWindow() else self.main.rect())
-
-    def closeEvent(self, event):
-        if self.locked:
-            event.ignore()                               # Alt+F4 on the lock doesn't unlock anything
+        if self.locked and not self._passing:
+            (self.pw if not self.pw.isHidden() and self.pw.isEnabled() else self).setFocus()
 
     # ---------------------------------------------------------------- following the session
     def follow(self):
-        """Read the state (callbacks can arrive out of order): open uncovers and runs the idle timer; locked covers."""
+        """Read the state (callbacks can arrive out of order): open puts the window's contents back and runs the idle timer; locked swaps them out."""
         state = session.state()
         if state == "open":
             self.last = _now()
             self.idle.start()
             if self.locked:
-                self._uncover()
+                self._swap_out()
         else:
             self.idle.stop()
         if state == "locked" and not self.locked:
@@ -200,7 +177,7 @@ class LockScreen(QWidget):
         show_name(self.who, user if directory_user else f"{user}, local account")
         self.avatar.setText("".join(w[0] for w in user.split()[:2]).upper())
         t = theme.current()
-        self.setStyleSheet(f"QWidget#lockScreen, QWidget#lockCover {{ background: {t.get('bg', '#081420')}; }}")
+        self.setStyleSheet(f"QWidget#lockScreen {{ background: {t.get('bg', '#081420')}; }}")
         self.avatar.setStyleSheet(f"background: {t.get('surface2', '#12283d')}; border: 1px solid {t.get('edge', '#3d5a76')}; "
                                   f"border-radius: 22px; color: {t.get('accent_ink', '#22d3ee')}; font-weight: 600;")
         say(self.error, "")
@@ -208,7 +185,7 @@ class LockScreen(QWidget):
         self.pw.setText("")
         self._arrange("refused" if session.refused() else "directory" if directory_user else "local")
         self.locked = True
-        self._cover_all()
+        self._swap_in()
 
     def _arrange(self, mode):
         """What the screen shows: "local" (password), "directory" (PIN), "again" (the session is over and the directory is
@@ -230,74 +207,74 @@ class LockScreen(QWidget):
             self.pw.setText("")
             self._reason_is(dirsignin.refused_text() if mode == "refused" else "Please sign in again.")
 
-    def _cover_all(self):
-        """An opaque cover over every visible Toner window (dialogs included, which stay open underneath) and the charts
-        blanked, then the lock over Main (see _place), with the focus in its password box."""
-        if not self.locked or self._passing:
-            return
-        webchart.blank(True)
-        bg = theme.current().get("bg", "#081420")
+    # ---------------------------------------------------------------- the swap
+    def _swap_in(self):
+        """This page in place of the window's contents, and every other Toner window hidden."""
+        while (menu := QApplication.activePopupWidget()) is not None and menu.close():
+            pass
+        in_use = QApplication.activeWindow() is not None
+        self._had_focus = self.main.focusWidget()
+        self.swap.setCurrentWidget(self)
+        dialogs = []                                     # the modal ones, newest first: they come back oldest first, after the others
+        while (d := QApplication.activeModalWidget()) is not None and d not in dialogs:
+            dialogs.append(d)
+            self._put_away(d)
         for w in QApplication.topLevelWidgets():
-            if isinstance(w, LockScreen) or w in self.covers or not w.isVisible() or w.windowType() in _NOT_WINDOWS:
-                continue
-            cover = QWidget(w)
-            cover.setObjectName("lockCover")
-            cover.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-            cover.setStyleSheet(f"QWidget#lockCover {{ background: {bg}; }}")
-            cover.setGeometry(w.rect())
-            cover.show()
-            cover.raise_()
-            self.covers[w] = cover
-            handle = w.windowHandle()
-            if handle is not None and handle.flags() & Qt.WindowType.WindowStaysOnTopHint:
-                handle.setFlags(handle.flags() & ~Qt.WindowType.WindowStaysOnTopHint)   # (native flags: the widget isn't hidden)
-                self._on_top.append(w)
-            w.destroyed.connect(lambda *_a, w=w: self.covers.pop(w, None))
-        self.keep_covered()
-        if not any(w.isVisible() for w in self.covers):
-            self.hide()                                  # every Toner window is in the tray: the lock waits for one to show
-            return
-        self._place()
-        if self.isWindow() and self.isVisible() and QApplication.activeModalWidget() is not self:
-            self.hide()                                  # a modal opened since: showing again makes the lock the newest one
-        self.show()
-        self.raise_()
-        self.window().activateWindow()
+            if w is not self.main and w not in dialogs and w.isVisible() and w.windowType() not in _NOT_WINDOWS:
+                self._put_away(w)
+        self.away.sort(key=lambda w: dialogs[::-1].index(w) if w in dialogs else -1)
+        if in_use:                                       # (Toner in the background stays there)
+            self.main.activateWindow()
         self._focus()
 
-    def keep_covered(self):
-        """Something in a covered window raised itself (the Assistant's button): the cover goes back on top, and the lock on it."""
-        for cover in self.covers.values():
-            cover.raise_()
-        if not self.isWindow():
-            self.raise_()
+    def _opened(self, w):
+        """A window that opened while locked: hidden before it was drawn, and there after unlocking."""
+        opened = w.isVisible()                           # (closed again at once: nothing to hide)
+        if opened:
+            self._put_away(w)
+        w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, False)
+        if opened and (not self.locked or self._passing):         # unlocked in the meantime
+            self.away.remove(w)
+            modals.bring_back(w)
+        elif opened and isinstance(w, QDialog) and not self.main.isVisible():
+            self.main.show_window()                      # scheduled work has a question (a proxy's code) and Toner is in the tray
 
-    def _uncover(self):
+    def _put_away(self, w):
+        if isinstance(w, QFileDialog):
+            w.reject()                                   # the system's own window: it can't be hidden and shown again
+            return
+        if not w.isModal() and not w.windowState():
+            w.move(w.pos())                              # where the person put it (a dialog never moved by Toner would be centred again)
+        if w not in self.away:
+            self.away.append(w)
+        modals.put_away(w)
+
+    def waiting(self):
+        """Is a dialog hidden here that still wants its answer?"""
+        return any(modals.is_away(w) and Shiboken.isValid(w) and w.isModal() for w in self.away)
+
+    def _swap_out(self):
         self.locked = False
         self.pw.setText("")
         say(self.error, "")
         self.discard.hide()
-        self.hide()
-        for cover in self.covers.values():
-            cover.hide()
-            cover.deleteLater()
-        for w in self._on_top:
-            try:
-                w.windowHandle().setFlags(w.windowHandle().flags() | Qt.WindowType.WindowStaysOnTopHint)
-            except (RuntimeError, AttributeError):
-                pass                                     # closed meanwhile
-        self.covers, self._on_top = {}, []
-        webchart.blank(False)
+        self.swap.setCurrentWidget(self.desk)
+        if self._had_focus is not None and Shiboken.isValid(self._had_focus):
+            self._had_focus.setFocus()
+        self._had_focus = None
+        away, self.away = self.away, []
+        for w in away:
+            modals.bring_back(w)
 
     def ask_unlock(self, reason, pending=False):
         say(self.error, f"Unlock to close Toner: {reason}")
         self.discard.setVisible(pending)
 
     def release(self):
-        """Toner is closing: the lock and its covers go, so it isn't the last window left."""
+        """Toner is closing: nothing comes back, and what was behind the lock isn't shown on the way out."""
         self._end_jobs()
-        self._uncover()
-        self.close()
+        self.idle.stop()
+        self.locked = False
 
     def _unlock(self):
         pw = self.pw.text()
@@ -356,7 +333,8 @@ class LockScreen(QWidget):
                 self._reason_is(*self._reason)
             for w in (self.pw, self.unlock, self.other):
                 w.setEnabled(True)
-            self.pw.setFocus()                           # (turning the field off moved the focus away)
+            if self.locked:
+                self._focus()                            # (turning the field off moved the focus away)
             if e is None or turn != self._locks or session.state() != "locked":
                 return                                   # open: follow() uncovers (changed); or signed out, or a later lock
             try:
@@ -399,15 +377,12 @@ class LockScreen(QWidget):
             j.wait()
 
     def _sign_out(self):
-        """Sign in as someone else: Main's closing questions (unsaved settings, a running playbook) must be answerable, so the
-        lock steps aside for them, the windows staying covered; if one is refused, the lock comes back."""
+        """Sign in as someone else: Main's closing questions (unsaved settings, a running playbook) must be answerable, so they show
+        over this page; if one is refused, the lock goes on."""
         self._end_jobs()
         self._passing = True
         self.pw.setText("")
-        self.hide()
         try:
             self.main.sign_out()
         finally:
             self._passing = False
-        if session.state() == "locked":
-            self._cover_all()

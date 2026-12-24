@@ -9,7 +9,7 @@ _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import os, subprocess, sys, time
 from _leave import leave
 CASES = ["close", "unsaved", "vault", "settings", "running", "firmware", "both", "bg", "tray_no", "tray_yes", "signout", "locked_tray", "update",
-         "discard_unsaved", "discard_vault", "discard_settings"]
+         "discard_unsaved", "discard_vault", "discard_settings", "dialog", "discard_dialog"]
 if len(sys.argv) < 2:
     ok = bad = 0
     for c in CASES:
@@ -32,7 +32,7 @@ PW = "correct horse battery 42"
 datakey.create("Admin", PW); db.init()
 session.sign_out(); session.sign_in("admin", PW)
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 app = QApplication([])
 import app as A
 A.apply_look(app)
@@ -56,8 +56,10 @@ if case == "bg":
 reasons = {"unsaved": ("a playbook has unsaved changes.", lambda: setattr(w.tools.playbooks, "dirty", lambda: True)),
            "vault": ("some changes haven't reached the password vault yet.", lambda: setattr(__import__("core.extstore", fromlist=["x"]), "unsent", lambda: 2)),
            "settings": ("there are unsaved settings.", lambda: setattr(w.settings, "unsaved_count", lambda: 1)),
+           "dialog": ("a dialog is still open.", lambda: form.open()),
            "running": ("a playbook is running.", lambda: setattr(w.automation, "running", lambda: True)),
            "firmware": ("a firmware transfer is still running.", lambda: setattr(w.tools.firmware, "transferring", lambda: True))}
+form = QDialog(w)
 asked = []                                                       # questions Main's closing steps would ask or act on
 base = case.replace("discard_", "")
 if base in reasons: reasons[base][1]()
@@ -78,7 +80,7 @@ elif case.startswith("discard_"):
     check("nothing asked, saved or sent", not boxes and not asked, f"{boxes} {asked}")
 elif case in reasons or case == "both":
     r = reasons["running" if case == "both" else case][0]
-    pending = case in ("unsaved", "vault", "settings")
+    pending = case in ("unsaved", "vault", "settings", "dialog")
     check("close refused", w.close() is False); spin(200)
     check("button only for pending changes", lock.discard.isHidden() == (not pending))
     check("no question asked", not boxes, str(boxes))
@@ -86,7 +88,9 @@ elif case in reasons or case == "both":
     check("one line says why", lock.error.text() == "Unlock to close Toner: " + r, lock.error.text())
     session.unlock(PW); spin(200)
     check("unlocked clears the line and button", lock.error.text() == "" and not lock.locked and lock.discard.isHidden())
-    if pending:
+    if case == "dialog":
+        check("unlocked: the dialog is back", form.isVisible() and form.isModal())
+    elif pending:
         w.close(); spin(200)
         check("unlocked: close asks as usual", bool(asked or boxes), str((asked, boxes)))
 elif case == "bg":
@@ -108,7 +112,7 @@ elif case == "signout":
     check("signed out", session.state() != "locked" and bool(quits), f"{session.state()} {quits}")
 elif case == "locked_tray":
     w.settings.unsaved_count = lambda: 1
-    w.hide(); lock._cover_all(); spin(200)
+    w.hide(); spin(200)
     w.quit_for_real(); spin(300)
     check("nothing quit", not quits and not asked, str((quits, asked)))
     check("line and button visible", lock.isVisible() and not lock.discard.isHidden() and lock.error.text() == "Unlock to close Toner: there are unsaved settings.", lock.error.text())

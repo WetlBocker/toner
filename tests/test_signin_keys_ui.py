@@ -236,7 +236,9 @@ class FakeMain(QWidget):
 
 
 main = FakeMain(); main.resize(600, 400); main.show()
-lock = LockScreen(main)
+from PySide6.QtWidgets import QStackedWidget
+swap = QStackedWidget(main); swap.resize(600, 400); swap.addWidget(QWidget()); swap.show()
+lock = LockScreen(main, swap)
 session.sign_in("Admin1", PW, key=fake.value)
 session.lock(); app.processEvents()
 fidokey.present, gate = held(real_present)
