@@ -53,6 +53,7 @@ class Device:
             self.seen.append(("error", str(e)))
 
 def connect(dev):
+    before = len(dev.seen)
     cl = paramiko.SSHClient(); cl.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
         cl.connect("127.0.0.1", port=dev.port, username="admin", password="pw", timeout=8, allow_agent=False, look_for_keys=False)
@@ -60,6 +61,8 @@ def connect(dev):
     except Exception as e:
         out = ("error", type(e).__name__, str(e))
     cl.close()
+    end = time.monotonic() + 10                       # (the device notes what was agreed in its own thread, at times just after this side is in)
+    while len(dev.seen) == before and time.monotonic() < end: time.sleep(0.01)
     return out
 
 print("== the lists")
