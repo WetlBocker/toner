@@ -167,16 +167,17 @@ import app as A, logging
 class Catch(logging.Handler):
     def __init__(self): super().__init__(); self.lines = []
     def emit(self, r): self.lines.append(r.getMessage())
+stand_in = lambda scanning: types.SimpleNamespace(scanning=scanning, tools=types.SimpleNamespace(topology=types.SimpleNamespace(running=lambda: False, reload=lambda: None)), notifier=types.SimpleNamespace(tray_available=False))
 def housekeeping():
-    """Main.do_housekeeping on a stand-in window (it only needs .scanning); returns what it did and what it logged."""
+    """Main.do_housekeeping on a stand-in window (it only needs .scanning, .tools.topology and .notifier); returns what it did and what it logged."""
     did, catch = [], Catch()
-    real = (A.scheduler.start_scan, A.agents.running, A.agents.check_cert)
-    A.scheduler.start_scan = lambda tab: did.append("scan"); A.agents.running = lambda: True; A.agents.check_cert = lambda: did.append("cert")
+    real = (A.scheduler.start_scan, A.agents.running, A.agents.check_cert, A.scheduler.start_topology)
+    A.scheduler.start_scan = lambda tab: did.append("scan"); A.agents.running = lambda: True; A.agents.check_cert = lambda: did.append("cert"); A.scheduler.start_topology = lambda tab, desktop=None: did.append("topology")
     A.log.addHandler(catch)
     try:
-        attempt(A.Main.do_housekeeping, types.SimpleNamespace(scanning=None))
+        attempt(A.Main.do_housekeeping, stand_in(None))
     finally:
-        A.log.removeHandler(catch); A.scheduler.start_scan, A.agents.running, A.agents.check_cert = real
+        A.log.removeHandler(catch); A.scheduler.start_scan, A.agents.running, A.agents.check_cert, A.scheduler.start_topology = real
     return did, catch.lines
 for k in ("trend", "vuln_report", "hardening_report"): db.set_setting(f"{k}_schedule", "weekly"); db.set_setting(f"{k}_last", "")
 made = []
@@ -192,12 +193,12 @@ did, lines = housekeeping()
 scanreports.make, trends.make = real_make, real_tmake
 check("the window's hook: a trend report and a vulnerability report that fail do not stop the hardening report", made == ["trend", "vuln_report", "hardening_report"]
       and gs("hardening_report_last") != "" and gs("vuln_report_last") == "", made)
-check("...nor the scheduled scan and the certificate check", did == ["scan", "cert"], did)
+check("...nor the scheduled scan, the certificate check and the topology discovery", did == ["scan", "cert", "topology"], did)
 check("...and each failure is logged once, by name", lines == ["trend report failed", "vulnerability report failed"], lines)
 hard_last = gs("hardening_report_last")
 did, lines = housekeeping()
 check("next time the failed ones are tried again and made (the window's housekeeping runs every 30 minutes); the one made is not due", not lines
-      and gs("trend_last") != "" and gs("vuln_report_last") != "" and gs("hardening_report_last") == hard_last and did == ["scan", "cert"], (lines, gs("trend_last"), gs("vuln_report_last")))
+      and gs("trend_last") != "" and gs("vuln_report_last") != "" and gs("hardening_report_last") == hard_last and did == ["scan", "cert", "topology"], (lines, gs("trend_last"), gs("vuln_report_last")))
 for rep in ("trend", "vuln_report", "hardening_report"): db.set_setting(f"{rep}_schedule", ""); db.set_setting(f"{rep}_last", "")
 
 print("== Send now (the core)")
@@ -381,7 +382,7 @@ held = threading.Event(); orig_run = scheduler.ScanJob.run
 scheduler.ScanJob.run = lambda self: (held.wait(10), orig_run(self))[1]          # hold the scan's thread so the test can look while it runs
 tab = types.SimpleNamespace(running=lambda: False, reload=lambda: None)
 real_agents = A.agents.running; A.agents.running = lambda: False
-win = types.SimpleNamespace(scanning=tab)
+win = stand_in(tab)
 A.Main.do_housekeeping(win)
 job = scheduler.ScanJob.current
 check("window: a housekeeping pass with the scan due starts the scan and makes neither scan report, nor stamps it",

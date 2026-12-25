@@ -1012,11 +1012,14 @@ class Main(QMainWindow):
                 log.exception("%s failed", label.lower())
         try:
             scheduler.start_scan(self.scanning)
-            scheduler.start_topology(self.tools.topology, self.notifier.desktop.emit if self.notifier.tray_available else None)
             if agents.running():
                 agents.check_cert()
         except Exception:
             log.exception("housekeeping failed")
+        try:
+            scheduler.start_topology(self.tools.topology, self.notifier.desktop.emit if self.notifier.tray_available else None)
+        except Exception:
+            log.exception("topology discovery failed")
 
     def set_theme(self, name):
         """Switch the theme (System, Light, Dark) from Ctrl+K; the same setting as Settings > Appearance. Every Settings page is read
