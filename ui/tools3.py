@@ -929,7 +929,6 @@ class XcopyTab(QWidget):
 
         from ui import installdlg
         self.install = installdlg.button("rsync", self, done=self._rsync_installed)
-        self.install.setVisible(not WINDOWS and not self.exe and installdlg.offered("rsync"))
         lay = tool_page(self)
         self.intro = _muted(
             "Copy a folder, or files matching a pattern, on this computer or to and from a network share, using Windows "
@@ -941,6 +940,7 @@ class XcopyTab(QWidget):
             "be copied without copying anything." + ("" if self.exe else "  rsync was not found on this computer."))
         lay.addWidget(self.intro)
         lay.addWidget(self.install, 0, Qt.AlignmentFlag.AlignLeft)
+        self.install.setVisible(not WINDOWS and not self.exe and installdlg.offered("rsync"))
         form = tool_form()
         form.add("Copy from", Joined(self.source, self.src_file, self.src_folder), span=2)
         form.add("Copy to", Joined(self.dest, self.dst_folder), span=2)
