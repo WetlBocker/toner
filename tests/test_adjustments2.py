@@ -259,7 +259,7 @@ tp = T.topology
 check("Save as... offers PNG, SVG, draw.io and Visio", tp.save_btn.text() == "Save as..." and [a.text() for a in tp.save_btn.menu().actions()] == ["PNG image", "SVG drawing", "Draw.io diagram (.drawio)", "Visio drawing (.vsdx)"])
 nodes = {"core-sw1": {"inventory": True, "addr": "10.0.0.2"}, "edge-fw": {"inventory": True, "addr": "10.0.0.3"}, "ap1": {"inventory": False, "addr": "10.0.0.9"}}
 glinks = [{"a": "core-sw1", "b": "edge-fw", "a_port": "Gi1/0/1", "b_port": "port1", "protocols": {"LLDP"}, "both": True, "down": False, "change": "", "speed": "1G", "rows": []},
-          {"a": "core-sw1", "b": "ap1", "a_port": "Gi1/0/5", "b_port": "eth0", "protocols": {"CDP"}, "both": False, "down": False, "change": "new", "rows": []}]
+          {"a": "core-sw1", "b": "ap1", "a_port": "Gi1/0/5", "b_port": "eth0", "protocols": {"CDP"}, "both": False, "oneway": True, "down": False, "change": "new", "rows": []}]
 tp.l2.draw(nodes, glinks, {"core-sw1": (0, 0), "edge-fw": (300, 0), "ap1": (150, 200)}, {"core-sw1": "l3switch", "edge-fw": "firewall", "ap1": "ap"}, {"core-sw1": "WARN"}, {})
 tiles2, links2 = tp.diagram(tp.l2)
 by = {t["id"]: t for t in tiles2}
