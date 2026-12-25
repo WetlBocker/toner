@@ -87,11 +87,11 @@ print("== a box low on the screen, with no room for the whole list on either sid
 screen = app.primaryScreen().availableGeometry()
 for where in ("above", "below"):
     win = QWidget(); box = QComboBox(win); box.setGeometry(10, 10, 200, 40)
-    box.addItems([f"row {i}" for i in range(10)]); box.setMaxVisibleItems(10)
+    box.addItems([f"row {i}" for i in range(20)]); box.setMaxVisibleItems(20)      # (more than half the screen holds, in any font)
     win.resize(240, 60); win.move(50, screen.center().y() + (10 if where == "above" else -70)); win.show(); app.processEvents()
     box.showPopup(); app.processEvents()
     v = box.view(); g, row = v.window().geometry(), v.sizeHintForRow(0); top = box.mapToGlobal(box.rect().topLeft()).y()
-    check(f"{where}: it ends at a whole row and scrolls", 0 < v.viewport().height() < 10 * row and v.viewport().height() % row == 0 and v.verticalScrollBar().isVisible(), (v.viewport().height(), row))
+    check(f"{where}: it ends at a whole row and scrolls", 0 < v.viewport().height() < 20 * row and v.viewport().height() % row == 0 and v.verticalScrollBar().isVisible(), (v.viewport().height(), row))
     check(f"{where}: it touches the box and stays on the screen", screen.contains(g) and (abs(g.bottom() - top) <= 4 if where == "above" else abs(g.top() - top - box.height()) <= 4), (g, top))
     box.hidePopup(); win.close()
 
