@@ -498,6 +498,10 @@ class MapView(QGraphicsView):
         if len(pts) < 20000:
             p.drawPoints(pts)
 
+    def sizeHint(self):
+        """A fair size for a map. Qt's own is that of the scene, up to most of the screen: the tool then scrolled in any window that was not as high."""
+        return QSize(480, 300)
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._place()
@@ -597,7 +601,7 @@ class MapView(QGraphicsView):
         sc = self.scene()
         sc.clear()
         same = self.placed == {n: tuple(positions.get(n, (0, 0))) for n in nodes}      # the same tiles in the same places: the person's zoom stays
-        middle = self.mapToScene(self.viewport().rect().center())
+        bars = [(b, b.value()) for b in (self.horizontalScrollBar(), self.verticalScrollBar())]
         self.boxes, self.lines = {}, []
         self.tiers, self.columns = opts.get("layout", "tiers") == "tiers", dict(columns or {})
         texts, self.subnets = self.texts(nodes, opts), {n: info["subnet"] for n, info in nodes.items() if info.get("net")}
@@ -626,7 +630,8 @@ class MapView(QGraphicsView):
         room = max(rect.width(), rect.height()) * 2 + 2000         # the view's own, wider rectangle: a map that all fits in the window has
         self.setSceneRect(rect.adjusted(-room, -room, room, room))  # nowhere to scroll, so a drag would not move it
         if same and not self.whole:
-            self.centerOn(middle)
+            for bar, value in bars:                                # the very pixel: centerOn rounds, and the map crept with every redraw
+                bar.setValue(value)
         else:
             self.fit()
 
