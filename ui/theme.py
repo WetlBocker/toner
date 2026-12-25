@@ -90,7 +90,7 @@ def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
     t.update(SHAPE)
     t.update({k: round(points * share, 1) for k, share in TYPE.items()})
     t["ctl"] = max(24, math.ceil(points * 96 / 72 * 1.4) + 4)          # the inside of a button or box: 24 px (32 with its edges), more when large text needs
-    t["ctl_less"], t["ctl_combo"], t["ctl_spin"], t["ctl_bare"] = t["ctl"] - 3, t["ctl"] - 2, t["ctl"] - 1, t["ctl"] - 4    # it; room for Windows' font, whose lines are taller
+    t["ctl_less"], t["ctl_spin"], t["ctl_bare"] = t["ctl"] - 3, t["ctl"] - 1, t["ctl"] - 4    # it; room for Windows' font, whose lines are taller
     return t
 
 
@@ -188,10 +188,10 @@ QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { border-color: %(bo
 QTextEdit[bare="true"], QTextEdit[bare="true"]:focus { background: transparent; border: 0; padding: 0; }      /* (it stands in a card) */
 QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid %(ring)s; padding: %(pad_text_ring)s; }
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: %(muted)s; background: %(bg)s; border-color: %(border)s; }
-QComboBox { padding-right: 26px; }
-/* (Qt makes the open list as high as the box's padding says: with 1 px less for the ring at the top and bottom, as a text box has, the list comes out
-   2 px short of its rows, and its scroll arrow then hides half of one. So the ring takes its room from the height inside) */
-QComboBox:focus { padding: %(pad_input)s; padding-left: 9px; padding-right: 25px; min-height: %(ctl_combo)spx; }
+/* (combobox-popup 0: the list opens under the box, with ten rows and a scroll bar when it has more. Else Qt opens it over the box, as high as the
+   screen when it is long, and 2 px short of its rows when the box has the focus ring) */
+QComboBox { padding-right: 26px; combobox-popup: 0; }
+QComboBox:focus { padding-right: 25px; }
 QComboBox::drop-down, QDateTimeEdit::drop-down { border: 0; width: 26px; subcontrol-origin: padding; subcontrol-position: center right; }
 QComboBox::down-arrow, QDateTimeEdit::down-arrow { image: url(%(chev_down)s); width: 12px; height: 12px; }
 QComboBox QAbstractItemView {

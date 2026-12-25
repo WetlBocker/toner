@@ -834,7 +834,7 @@ class MenuPlacer(QObject):
     """A menu that drops down from a button (New session, More, Add channel, the filters) opens above the button when there is
     not room for it below, inside Toner's window as well as on the screen. Qt only checks the screen, and under WSLg (and some
     Linux desktops) the screen it is told about is not the one shown, so a menu near the bottom was cut off.
-    A window or dialog gets its title bar in the page's colour here too, as it first shows (Windows 11)."""
+    A window or dialog gets its title bar in the page's colour here too, as it first shows (Windows 11), and a drop-down's list its size."""
 
     def eventFilter(self, obj, event):
         if event.type() != QEvent.Type.Show:
@@ -845,6 +845,8 @@ class MenuPlacer(QObject):
             button = obj.parentWidget()
             if isinstance(button, QAbstractButton) and button.isVisible():
                 place_menu(obj, button)
+        elif isinstance(obj, QWidget) and obj.windowType() == Qt.WindowType.Popup and isinstance(obj.parentWidget(), QComboBox):
+            fit_list(obj, obj.parentWidget())
         return False
 
 
@@ -969,6 +971,27 @@ def place_menu(menu, button):
     limit = min(r.bottom() for r in (bounds, screen) if r is not None) if (bounds or screen) else None
     if limit is not None and below + h > limit and above - h >= ((screen.top() if screen else 0)):
         menu.move(menu.x(), above - h)
+
+
+def fit_list(popup, box):
+    """A drop-down's open list, as it shows: as wide as its longest line (Qt makes it as wide as the box, which cuts a long device name), and
+    ending at a whole row where the screen has no room for all of them."""
+    view, screen = box.view(), box.screen().availableGeometry()
+    want = view.sizeHintForColumn(box.modelColumn()) + popup.width() - view.width() + 2 * view.frameWidth()
+    if box.count() > box.maxVisibleItems():
+        want += view.verticalScrollBar().sizeHint().width()
+    g = popup.geometry()
+    if want > g.width():
+        want = min(want, screen.width())
+        g = QRect(max(screen.left(), min(g.x(), screen.right() + 1 - want)), g.y(), want, g.height())
+    inside, row = view.height() - 2 * view.frameWidth(), view.sizeHintForRow(0)
+    if row > 0 and row < inside < row * min(box.count(), box.maxVisibleItems()):
+        part = inside % row
+        g.setHeight(g.height() - part)
+        if g.y() < box.mapToGlobal(QPoint(0, 0)).y():               # it opened above the box: it stays against it
+            g.translate(0, part)
+    if g != popup.geometry():
+        popup.setGeometry(g)
 
 
 def gate_push(btn, enabled=True, needed=True):
