@@ -65,7 +65,7 @@ def setup_logging():
 
 
 def app_icon(accent=None):
-    """The Toner logo: a tone probe sending out signal waves (see ui/logo.py). It keeps its own colours."""
+    """The Toner logo: a network plug with one lit pin, sending out signal waves (see ui/logo.py). It keeps its own colours."""
     from ui import logo
     return logo.icon()
 
