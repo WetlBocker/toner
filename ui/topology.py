@@ -1,17 +1,17 @@
 """Tools > Discover > Topology: a workbench with a left rail (filters, diagram options, checks) and a stage with three tabs:
 the Layer 2 map (LLDP / CDP), the Layer 3 map (BGP, OSPF, EIGRP) and the Links table. Tiles are coloured by role with a
-glyph, a status dot and the name and address beneath; a click opens a detail card, a double-click the device, a right-click
+glyph, a status dot and the name and address beside it; a click opens a detail card, a double-click the device, a right-click
 the inventory's own device actions. The data comes from core/topology (discovery, roles, layouts, the kept discovery)."""
 import csv
 from datetime import datetime
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPainterPathStroker, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView,
                                QGridLayout, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import db, perms, topology
+from core import db, perms, topodraw, topology
 from core.threads import Thread
 from ui import icons, theme
 from ui import status as st
@@ -28,6 +28,8 @@ def role_ok(label):
 
 TILE = 40                                   # a tile's side
 ONE_WAY = "#E79B4B"                         # a link seen from one end only: dashed amber, as the legend says
+WIRELESS = "#6FB7E9"
+NEW = "#3FBF7F"
 DOWN = "#D9534F"
 LAYERS = ("l2", "l3")
 
@@ -40,6 +42,24 @@ def _mono():
     f = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
     f.setPointSizeF(8.0)
     return f
+
+
+def _caption_font():
+    f = QFont()
+    f.setPointSizeF(9.0)
+    f.setBold(True)
+    return f
+
+
+def _sub_font():
+    f = QFont()
+    f.setPointSizeF(8.5)
+    return f
+
+
+def text_width(caption, sub):
+    """How wide the two lines beside a tile are."""
+    return max(QFontMetricsF(_caption_font()).horizontalAdvance(caption or ""), QFontMetricsF(_sub_font()).horizontalAdvance(sub or ""))
 
 
 def _muted(text=""):
@@ -138,23 +158,20 @@ def _glyph(role):
 
 class NodeItem(QGraphicsObject):
     """A device tile: a rounded square in its role colour with a glyph, a status dot at the corner, the caption and a
-    second line (address or platform) beneath on a translucent backing."""
+    second line (address or platform) beside it: the lines leave above and below."""
     def __init__(self, name, role, status, inventory, caption, sub="", group=None):
         super().__init__()
         self.name, self.role, self.status, self.inventory, self.caption, self.sub, self.group = name, role, status, inventory, caption, sub, group
-        self.edges = []
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, True)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
         self.setZValue(2)
         self.setAcceptHoverEvents(True)
-        self._font = QFont()
-        self._font.setPointSizeF(8.5)
-        self._mono = _mono()
-        self._w = max(TILE + 20, 8 * max(len(caption), len(sub or "")) + 10)
+        self._font, self._small = _caption_font(), _sub_font()
+        self._w = text_width(caption, sub)
 
     def boundingRect(self):
-        return QRectF(-self._w / 2, -TILE / 2 - 4, self._w, TILE + 46)
+        return QRectF(-TILE / 2 - 6, -TILE / 2 - 6, TILE / 2 + topodraw.TEXT + self._w + 12, TILE + 12)
 
     def paint(self, p, option, widget=None):
         t = _t()
@@ -181,26 +198,25 @@ class NodeItem(QGraphicsObject):
             p.setPen(QPen(QColor(t.get("accent", "#55b6d4")), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(tile.adjusted(-4, -4, 4, 4), 11, 11)
-        y = TILE / 2 + 4
-        for text, font, color in ((self.caption, self._font, t.get("text", "#e1e8ec")), (self.sub, self._mono, t.get("muted", "#93a3ad"))):
-            if not text:
-                continue
-            p.setFont(font)
-            r = p.fontMetrics().boundingRect(text).adjusted(-3, -1, 3, 1)
-            r.moveCenter(QPointF(0, y + r.height() / 2).toPoint())
+        lines = [(text, QFontMetricsF(font), font, color) for text, font, color in
+                 ((self.caption, self._font, t.get("text", "#e1e8ec")), (self.sub, self._small, t.get("muted", "#93a3ad"))) if text]
+        high = sum(fm.height() for _t2, fm, _f, _c in lines)
+        if lines:                                                    # a line that has to pass behind the name does not strike it out
             bg = QColor(t.get("bg", "#0f171b"))
             bg.setAlphaF(0.85)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QBrush(bg))
-            p.drawRoundedRect(QRectF(r), 3, 3)
+            p.drawRoundedRect(QRectF(topodraw.TEXT - 4, -high / 2 - 1, self._w + 8, high + 2), 3, 3)
+        y = -high / 2
+        for text, fm, font, color in lines:
+            p.setFont(font)
             p.setPen(QColor(color))
-            p.drawText(QRectF(r), Qt.AlignmentFlag.AlignCenter, text)
-            y += r.height() + 1
+            p.drawText(QPointF(topodraw.TEXT, y + fm.ascent()), text)
+            y += fm.height()
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
-            for e in self.edges:
-                e.refresh()
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged and self._view() is not None:
+            self._view().route()
         return super().itemChange(change, value)
 
     def _view(self):
@@ -221,37 +237,64 @@ class NodeItem(QGraphicsObject):
 
 
 class EdgeItem(QGraphicsItem):
-    """A link: a line whose colour and dash say what it is, with a port label at each end in monospace."""
+    """A link: a line whose colour and dash say what it is, with a port label at each end in monospace. MapView.route says where it runs."""
     def __init__(self, a, b, link, layer, short_ports=True, tip=""):
         super().__init__()
         self.a, self.b, self.link, self.layer, self.short_ports = a, b, link, layer, short_ports
+        self.points, self.labels, self.run = [a.pos(), b.pos()], [], None
+        self.marks = PortLabels(self)
         self.setZValue(1)
         self.setToolTip(tip)
         self.setAcceptHoverEvents(True)
         self._mono = _mono()
-        a.edges.append(self)
-        b.edges.append(self)
-        self.refresh()
 
-    def _ends(self):
-        return self.a.pos(), self.b.pos()
+    def texts(self):
+        """What the link's two ends are labelled with on the map; Layer 3 has one label."""
+        l = self.link
+        if self.layer == "l3":
+            return l.get("protocol", "") + (f" AS {l['as']}" if l.get("as") else "") + (f", {l['state']}" if l.get("state") else ""), ""
+        if l.get("wireless") and not (l.get("a_port") and l.get("b_port")):
+            return "wireless", ""
+        return self._port(l.get("a_port") or ""), self._port(l.get("b_port") or "")
 
-    def refresh(self):
+    def _port(self, text):
+        if topology._MAC.match(text):                                  # a port known by its address only: its card has it
+            return ""
+        if not self.short_ports:
+            return text
+        text = topology.short_port(text).upper()
+        return text[:1] + text[1:].lower() if text[:2] in ("GI", "TE", "FA", "PO", "HU", "FO") else text.lower()
+
+    def set_route(self, points, labels):
         self.prepareGeometryChange()
+        self.marks.prepareGeometryChange()
+        fm = QFontMetricsF(self._mono)
+        self.points, self.labels = [QPointF(*xy) for xy in points], []
+        for text, x, y, side in labels:
+            w, h = fm.horizontalAdvance(text) + 12, fm.height() + 4
+            self.labels.append((text, QRectF(x - w * (1 - side) / 2, y - h / 2, w, h)))
         self.update()
 
     def boundingRect(self):
-        p1, p2 = self._ends()
-        return QRectF(p1, p2).normalized().adjusted(-70, -24, 70, 24)
+        r = QPolygonF(self.points).boundingRect()
+        for _text, box in self.labels:
+            r = r.united(box)
+        return r.adjusted(-8, -8, 8, 8)
+
+    def _path(self):
+        path = QPainterPath(self.points[0] if self.points else QPointF())
+        for q in self.points[1:]:
+            path.lineTo(q)
+        return path
 
     def shape(self):
-        """Where a click lands on the link: a band along the line (the bounding box would catch clicks far from it)."""
-        p1, p2 = self._ends()
-        path = QPainterPath(p1)
-        path.lineTo(p2)
+        """Where a click lands on the link: a band along the line (the bounding box would catch clicks far from it), and its labels."""
         stroker = QPainterPathStroker()
         stroker.setWidth(14)
-        return stroker.createStroke(path)
+        band = stroker.createStroke(self._path())
+        for _text, box in self.labels:
+            band.addRect(box)
+        return band
 
     def mousePressEvent(self, e):
         views = self.scene().views() if self.scene() else []
@@ -279,46 +322,52 @@ class EdgeItem(QGraphicsItem):
         if self.layer == "l3":
             pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))), width + 0.4)
         else:
-            pen = QPen(QColor(t.get("accent", "#55b6d4")) if l.get("change") == "new" else QColor(t.get("muted", "#8d9ea8")), width + (1.0 if l.get("change") == "new" else 0))
+            pen = QPen(QColor(t.get("muted", "#8d9ea8")), width)
         if l.get("wireless"):
-            pen.setStyle(Qt.PenStyle.DashDotLine)
-        if l.get("oneway"):
+            pen.setStyle(Qt.PenStyle.DotLine)
+            pen.setColor(QColor(WIRELESS))
+        if l.get("oneway") or l.get("unasked") and not l.get("wireless"):
             pen.setStyle(Qt.PenStyle.DashLine)
-            if self.layer == "l2":
+            if self.layer == "l2" and l.get("oneway"):
                 pen.setColor(QColor(ONE_WAY))
+        if l.get("change") == "new":                                   # new keeps its dash: what is new may be one-way or wireless too
+            pen.setColor(QColor(NEW))
+            pen.setWidthF(width + 1)
         return pen
+
+    def paint(self, p, option, widget=None):
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = self._pen()
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(self._path())
+
+
+class PortLabels(QGraphicsItem):
+    """A link's labels, over every line: another link that crosses does not strike them out. A click goes to the link."""
+    def __init__(self, edge):
+        super().__init__()
+        self.edge = edge
+        self.setZValue(1.5)
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+
+    def boundingRect(self):
+        r = QRectF()
+        for _text, box in self.edge.labels:
+            r = r.united(box)
+        return r.adjusted(-2, -2, 2, 2)
 
     def paint(self, p, option, widget=None):
         t = _t()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p1, p2 = self._ends()
-        p.setPen(self._pen())
-        p.drawLine(p1, p2)
-        labels = ((self.link.get("a_port") or "", p1, p2), (self.link.get("b_port") or "", p2, p1))
-        if self.layer == "l3":
-            mid = (p1 + p2) / 2
-            text = self.link.get("protocol", "") + (f" AS {self.link['as']}" if self.link.get("as") else "") + (f", {self.link['state']}" if self.link.get("state") else "")
-            labels = ((text, mid, mid),)
-        p.setFont(self._mono)
-        fm = p.fontMetrics()
-        for text, at, toward in labels:
-            if not text:
-                continue
-            text = topology.short_port(text).upper() if self.short_ports and self.layer == "l2" else text
-            if self.short_ports and self.layer == "l2":
-                text = text[:1] + text[1:].lower() if text[:2] in ("GI", "TE", "FA", "PO", "HU", "FO") else text.lower()
-            d = toward - at
-            n = (d.x() ** 2 + d.y() ** 2) ** 0.5 or 1
-            centre = QPointF(at.x() + d.x() / n * 56, at.y() + d.y() / n * 30) if at != toward else at
-            r = fm.boundingRect(text).adjusted(-3, -1, 3, 1)
-            r.moveCenter(centre.toPoint())
-            bg = QColor(t.get("bg", "#0f171b"))
-            bg.setAlphaF(0.9)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(bg))
-            p.drawRoundedRect(QRectF(r), 3, 3)
-            p.setPen(QColor(t.get("muted", "#93a3ad")))
-            p.drawText(QRectF(r), Qt.AlignmentFlag.AlignCenter, text)
+        p.setFont(self.edge._mono)
+        for text, box in self.edge.labels:
+            p.setPen(QPen(QColor(t.get("border", "#33424a")), 1))
+            p.setBrush(QBrush(QColor(t.get("bg", "#0f171b"))))
+            p.drawRoundedRect(box, 6, 6)
+            p.setPen(QColor(t.get("text", "#e1e8ec")))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
 
 class LegendKey(QWidget):
@@ -348,7 +397,7 @@ class LegendKey(QWidget):
             p.setBrush(QColor(self._colour))
             p.drawRoundedRect(QRectF(self.SAMPLE - 14, mid - 6, 12, 12), 3, 3)
         else:
-            style = {"dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine, "air": Qt.PenStyle.DashDotLine}.get(self._kind, Qt.PenStyle.SolidLine)
+            style = {"dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine}.get(self._kind, Qt.PenStyle.SolidLine)
             p.setPen(QPen(QColor(self._colour), 4 if self._kind == "thick" else 2, style))
             p.drawLine(QPointF(0, mid), QPointF(self.SAMPLE, mid))
         p.setPen(QColor(_t().get("muted", "#8d9ea8")))
@@ -368,6 +417,7 @@ class MapView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.on_select = self.on_open = self.on_menu = self.on_moved = self.on_link = None
         self.boxes, self.lines = {}, []
+        self.columns, self.tiers = {}, True                            # the tiles in columns, each with its upright line's x; right-angled lines
         self.placed = {}                                               # where draw put each tile: one that is elsewhere was dragged
         self.whole = True                                              # the map is shown whole, until the person zooms or moves it
         self.legend = QFrame(self)
@@ -405,6 +455,8 @@ class MapView(QGraphicsView):
         p.fillRect(rect, QColor(t.get("bg", "#0f171b")))
         p.setPen(QPen(QColor(t.get("border", "#1b262c")), 1.2))
         step = 22
+        if rect.width() * rect.height() / step ** 2 > 20000:           # zoomed far out the dots would be a grey haze, and slow
+            return
         x0, y0 = int(rect.left()) - int(rect.left()) % step, int(rect.top()) - int(rect.top()) % step
         pts = [QPointF(x, y) for x in range(x0, int(rect.right()) + step, step) for y in range(y0, int(rect.bottom()) + step, step)]
         if len(pts) < 20000:
@@ -475,20 +527,43 @@ class MapView(QGraphicsView):
             key.show()                                             # Qt would show it later, and until then the layout gives it no room
         self._place()
 
-    def draw(self, nodes, links, positions, roles, status, opts):
-        sc = self.scene()
-        sc.clear()
-        same = self.placed == {n: tuple(positions.get(n, (0, 0))) for n in nodes}      # the same tiles in the same places: the person's zoom stays
-        middle = self.mapToScene(self.viewport().rect().center())
-        self.boxes, self.lines = {}, []
-        devs = {d["key"]: d for d in db.list_devices()}
+    def texts(self, nodes, opts):
+        """{node: (caption, second line)} as the tiles show them."""
+        out, devs = {}, {d["key"]: d for d in db.list_devices()}
         for name, info in nodes.items():
-            x, y = positions.get(name, (0, 0))
             caption, mac = topology.caption(name, info, opts.get("drop_domain", True)) if not info.get("group") else (name.split(" » ", 1)[1], "")
             dev = devs.get(name)
             sub = (dev.get("platform") or dev.get("details") or "") if opts.get("show_platform") and dev else ""
             if not sub and opts.get("show_ip", True):
                 sub = (dev.get("host") if dev else info.get("addr") or mac) or ""
+            out[name] = (caption, sub)
+        return out
+
+    def route(self):
+        """Run every line between the tiles where they are now."""
+        pos = self.current_positions()
+        links, texts = [e.link for e in self.lines], [e.texts() for e in self.lines]
+        if self.tiers:
+            columns = {n: x for n, x in self.columns.items() if pos.get(n) == self.placed.get(n)}
+            runs = topodraw.elbows(links, pos, texts, columns)
+        else:
+            runs = topodraw.straight(links, pos, texts, {n: it._w for n, it in self.boxes.items()})
+        for e, r in zip(self.lines, runs):
+            if e.run != r:                                             # a drag moves a few of them
+                e.run = r
+                e.set_route(r["points"], r["labels"])
+
+    def draw(self, nodes, links, positions, roles, status, opts, columns=None):
+        sc = self.scene()
+        sc.clear()
+        same = self.placed == {n: tuple(positions.get(n, (0, 0))) for n in nodes}      # the same tiles in the same places: the person's zoom stays
+        middle = self.mapToScene(self.viewport().rect().center())
+        self.boxes, self.lines = {}, []
+        self.tiers, self.columns = opts.get("layout", "tiers") == "tiers", dict(columns or {})
+        texts = self.texts(nodes, opts)
+        for name, info in nodes.items():
+            x, y = positions.get(name, (0, 0))
+            caption, sub = texts[name]
             n = NodeItem(name, roles.get(name, "unknown"), status.get(name, "") if info.get("inventory") else "", info.get("inventory", False),
                          caption, sub, info.get("count") if info.get("group") else None)
             n.setPos(x, y)
@@ -500,12 +575,14 @@ class MapView(QGraphicsView):
             if l["a"] in self.boxes and l["b"] in self.boxes:
                 e = EdgeItem(self.boxes[l["a"]], self.boxes[l["b"]], l, self.layer, opts.get("short_ports", True), link_tip(l, self.layer, nodes))
                 sc.addItem(e)
+                sc.addItem(e.marks)
                 self.lines.append(e)
-        rect = sc.itemsBoundingRect().adjusted(-80, -80, 80, 80)
+        self.placed = self.current_positions()
+        self.route()
+        rect = sc.itemsBoundingRect().adjusted(-60, -60, 60, 60)
         sc.setSceneRect(rect)                                      # the map itself: what Fit shows and Save as... draws
         room = max(rect.width(), rect.height()) * 2 + 2000         # the view's own, wider rectangle: a map that all fits in the window has
         self.setSceneRect(rect.adjusted(-room, -room, room, room))  # nowhere to scroll, so a drag would not move it
-        self.placed = self.current_positions()
         if same and not self.whole:
             self.centerOn(middle)
         else:
@@ -536,7 +613,8 @@ class MapView(QGraphicsView):
         for name, it in self.boxes.items():
             it.setOpacity(1.0 if name in keep else 0.16)
         for e in self.lines:
-            e.setOpacity(1.0 if e.a.name in keep and e.b.name in keep else 0.12)
+            for it in (e, e.marks):
+                it.setOpacity(1.0 if e.a.name in keep and e.b.name in keep else 0.12)
 
 
 def short_name(name, drop_domain):
@@ -715,7 +793,7 @@ class TopologyTab(QWidget):
     def __init__(self):
         super().__init__()
         self.worker = None
-        self.asked, self.errors = [], {}
+        self.asked, self.errors, self._organic_of = [], {}, {}
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3, self.roles = {}, [], {}, [], {}
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
@@ -984,28 +1062,49 @@ class TopologyTab(QWidget):
             for n, info in nodes.items():
                 if info.get("group"):
                     roles[n] = info["role"]
-            fixed = topology.positions(layer)
+            fixed, columns = topology.positions(layer), {}
             if o["layout"] == "tiers":
-                pos = topology.tiers_layout(nodes, links, roles, topology.top_tier(layer))
+                widths = {n: text_width(*two) for n, two in view.texts(nodes, o).items()}
+                pos, columns = topodraw.tree(nodes, links, roles, topology.top_tier(layer), widths)
+                columns = {n: x for n, x in columns.items() if n not in fixed}
                 pos.update({k: v for k, v in fixed.items() if k in nodes})
             else:
-                pos = topology.layout(nodes, links, 1000, 620, fixed=fixed)
+                pos = self._organic(layer, nodes, links, fixed)
             self.drawn[layer] = (nodes, links)
-            view.draw(nodes, links, pos, roles, status, o)
+            view.draw(nodes, links, pos, roles, status, o, columns)
             view.card.hide()
         self._legends()
         self._fill_table()
         self._stats()
         self._highlight()
 
+    def _organic(self, layer, nodes, links, fixed):
+        """The organic layout, worked out again only when the tiles or links are others: a tick box redraws, and a large map takes a while."""
+        n = len(nodes)
+        what = (tuple(nodes), tuple((l["a"], l["b"]) for l in links), tuple(sorted(fixed.items())))
+        if self._organic_of.get(layer, (None,))[0] != what:
+            side = max(1100, 270 * n ** 0.5)                           # room for the names beside the tiles
+            turns = max(40, min(250, 3_000_000 // max(1, n * n)))
+            self._organic_of[layer] = (what, topology.layout(nodes, links, side, side * 0.6, turns, fixed=fixed))
+        return dict(self._organic_of[layer][1])
+
     def _legends(self):
-        used = {self.roles.get(n, "unknown") for n in self.drawn["l2"][0]} | {info.get("role") for info in self.drawn["l2"][0].values() if info.get("group")}
         t = _t()
-        self.l2.set_legend([("swatch", topology.ROLE_COLORS[r], topology.ROLE_NAMES[r]) for r in topology.ROLES if r in used]
-                           + [("line", t.get("muted", "#8d9ea8"), "Link"), ("thick", t.get("muted", "#8d9ea8"), "Port-Channel"), ("dash", ONE_WAY, "One-way"),
-                              *([("air", t.get("muted", "#8d9ea8"), "Wireless")] if any(l.get("wireless") for l in self.drawn["l2"][1]) else []),
-                              ("thick", t.get("accent", "#55b6d4"), "New"), ("dot", DOWN, "Gone"), ("line", DOWN, "Port down")])
-        self.l3.set_legend([("line", topology.L3_COLORS[p], p) for p in topology.L3_PROTOCOLS] + [("dash", t.get("muted", "#8d9ea8"), "One end"), ("line", DOWN, "Down"), ("dot", DOWN, "Gone")])
+        quiet = t.get("muted", "#8d9ea8")
+        (nodes, links), (nodes3, links3) = self.drawn["l2"], self.drawn["l3"]
+        used = lambda nodes: {info["role"] if info.get("group") else self.roles.get(n, "unknown") for n, info in nodes.items()}
+        tiles = lambda nodes: [("swatch", topology.ROLE_COLORS[r], topology.ROLE_NAMES[r]) for r in topology.ROLES if r in used(nodes)]
+        some = lambda links, key: not links or any(l.get(key) for l in links)          # an empty map explains every line, a drawn one its own
+        same = lambda links, change: not links or any(l.get("change") == change for l in links)
+        kinds = [(True, ("line", quiet, "Link")), (some(links, "channel"), ("thick", quiet, "Port-Channel")),
+                 (any(l.get("unasked") and not l.get("wireless") for l in links) or not links, ("dash", quiet, "Neighbour Toner can't ask")),
+                 (some(links, "oneway"), ("dash", ONE_WAY, "One-way")), (some(links, "wireless"), ("dot", WIRELESS, "Wireless")),
+                 (same(links, "new"), ("thick", NEW, "New")), (same(links, "gone"), ("dot", DOWN, "Gone")), (some(links, "down"), ("line", DOWN, "Port down"))]
+        self.l2.set_legend(tiles(nodes) + [k for on, k in kinds if on])
+        kinds = [(not links3 or any(l.get("protocol") == p for l in links3), ("line", topology.L3_COLORS[p], p)) for p in topology.L3_PROTOCOLS]
+        kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (same(links3, "new"), ("thick", NEW, "New")),
+                  (some(links3, "down"), ("line", DOWN, "Down")), (same(links3, "gone"), ("dot", DOWN, "Gone"))]
+        self.l3.set_legend(tiles(nodes3) + [k for on, k in kinds if on])
 
     def _highlight(self):
         for v in (self.l2, self.l3):
@@ -1188,30 +1287,31 @@ class TopologyTab(QWidget):
     FILTERS = {"png": "PNG image (*.png)", "svg": "SVG drawing (*.svg)", "drawio": "Draw.io diagram (*.drawio)", "vsdx": "Visio drawing (*.vsdx)"}
 
     def diagram(self, view=None):
-        """The map as the export writers take it: (tiles, links) in pixels, top-left corners, the role colours (core/topoexport.py)."""
-        from core import topoexport  # noqa: F401  (the writers live there)
+        """The map as the export writers take it: (tiles, links) in pixels, top-left corners, the colours and dashes as drawn (core/topoexport.py)."""
         view = view or (self.l3 if self.tab_l3.isChecked() else self.l2)
-        t = _t()
         tiles, links = [], []
         for name, it in view.boxes.items():
-            w, h = max(float(it._w), 110.0), 56.0
-            tiles.append({"id": name, "label": it.caption, "sub": it.sub or "", "x": it.pos().x() - w / 2, "y": it.pos().y() - h / 2, "w": w, "h": h,
+            tiles.append({"id": name, "label": it.caption, "sub": it.sub or "", "x": it.pos().x() - TILE / 2, "y": it.pos().y() - TILE / 2,
+                          "w": float(TILE), "h": float(TILE), "beside": it._w,
                           "colour": topology.ROLE_COLORS.get(it.role, topology.ROLE_COLORS["unknown"])})
         for e in view.lines:
             l = e.link
             if view.layer == "l3":
                 label_a, label_b = l.get("protocol", "") or "", (l.get("state", "") + (f" AS {l['as']}" if l.get("as") else "")).strip()
-                colour = DOWN if l.get("down") else topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))
             else:
                 label_a, label_b = port_text(l, "a"), port_text(l, "b")
-                colour = DOWN if l.get("down") else (ONE_WAY if l.get("oneway") else t.get("muted", "#8d9ea8"))
-            links.append({"a": e.a.name, "b": e.b.name, "label_a": label_a, "label_b": label_b, "colour": colour,
-                          "dashed": bool(l.get("oneway") or l.get("wireless")) or l.get("change") == "gone", "width": 4 if l.get("channel") else 2})
+            pen = e._pen()
+            links.append({"a": e.a.name, "b": e.b.name, "label_a": label_a, "label_b": label_b, "colour": pen.color().name(),
+                          "dashed": pen.style() != Qt.PenStyle.SolidLine, "dotted": pen.style() == Qt.PenStyle.DotLine, "width": 4 if l.get("channel") else 2,
+                          "points": [(q.x(), q.y()) for q in e.points], "marks": [(text, box.center().x(), box.center().y()) for text, box in e.labels]})
         min_x = min((tl["x"] for tl in tiles), default=0)
         min_y = min((tl["y"] for tl in tiles), default=0)
         for tl in tiles:                                               # the drawing starts at the top-left corner of the page
             tl["x"] -= min_x
             tl["y"] -= min_y
+        for l in links:
+            l["points"] = [(x - min_x, y - min_y) for x, y in l["points"]]
+            l["marks"] = [(text, x - min_x, y - min_y) for text, x, y in l["marks"]]
         return tiles, links
 
     def save_picture(self, kind):

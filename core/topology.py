@@ -669,12 +669,13 @@ def _set_layer_setting(key, layer, value):
 
 
 def positions(layer="l2"):
-    """{node: (x, y)} the user dragged to on this layer's map."""
-    return {k: (float(v[0]), float(v[1])) for k, v in _layer_setting("topology_positions", layer).items()}
+    """{node: (x, y)} the user dragged to on this layer's map. Places saved for the map as it was before the tree are not for this one."""
+    kept = _layer_setting("topology_positions", layer).get("tree")
+    return {k: (float(v[0]), float(v[1])) for k, v in (kept if isinstance(kept, dict) else {}).items()}
 
 
 def save_positions(pos, layer="l2"):
-    _set_layer_setting("topology_positions", layer, {k: [round(x, 1), round(y, 1)] for k, (x, y) in pos.items()} if pos else {})
+    _set_layer_setting("topology_positions", layer, {"tree": {k: [round(x, 1), round(y, 1)] for k, (x, y) in pos.items()}} if pos else {})
 
 
 def top_tier(layer="l2"):
@@ -1110,52 +1111,3 @@ def degree(nodes, links):
         d[l["a"]] = d.get(l["a"], 0) + 1
         d[l["b"]] = d.get(l["b"], 0) + 1
     return d
-
-
-def tiers_layout(nodes, links, roles, pinned=(), width=1000, height=600, gap_y=150):
-    """Rows of tiles: the pinned nodes (else the routers and firewalls, else the best-connected node) on top, then each node
-    by its distance from them, endpoints on the bottom row. Within a row, each node sits near the nodes it hangs from."""
-    names = list(nodes)
-    if not names:
-        return {}
-    top = [n for n in names if n in pinned] or [n for n in names if roles.get(n) in ("router", "firewall")]
-    if not top:
-        deg = degree(nodes, links)
-        top = [max(names, key=lambda n: (deg.get(n, 0), n))]
-    adj = {n: set() for n in names}
-    for l in links:
-        if l["a"] in adj and l["b"] in adj:
-            adj[l["a"]].add(l["b"])
-            adj[l["b"]].add(l["a"])
-    tier, frontier = {n: 0 for n in top}, list(top)
-    while frontier:
-        nxt = []
-        for n in frontier:
-            for m in adj[n]:
-                if m not in tier:
-                    tier[m] = tier[n] + 1
-                    nxt.append(m)
-        frontier = nxt
-    unreached = [n for n in names if n not in tier]
-    deepest = max(tier.values()) if tier else 0
-    for n in unreached:
-        tier[n] = deepest + 1
-    bottom = max(tier.values()) + (1 if any(roles.get(n) in ENDPOINT_ROLES or nodes[n].get("group") for n in names) else 0)
-    for n in names:
-        if roles.get(n) in ENDPOINT_ROLES or nodes[n].get("group"):
-            tier[n] = max(bottom, tier[n])
-    rows = {}
-    for n in names:
-        rows.setdefault(tier[n], []).append(n)
-    pos = {}
-    for t in sorted(rows):
-        row = rows[t]
-        if t == min(rows):
-            row.sort(key=lambda n: n.lower())
-        else:
-            above = {n: [pos[m][0] for m in adj[n] if m in pos] for n in row}
-            row.sort(key=lambda n: (sum(above[n]) / len(above[n]) if above[n] else width / 2, n.lower()))
-        step = width / (len(row) + 1)
-        for i, n in enumerate(row):
-            pos[n] = (step * (i + 1), 60 + (t - min(rows)) * gap_y)
-    return pos

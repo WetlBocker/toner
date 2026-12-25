@@ -149,7 +149,7 @@ tab.short_ports.toggle(); pump()
 keys = lambda: [view.legend_lay.itemAt(i).widget() for i in range(view.legend_lay.count())]
 check("the legend is whole after a redraw: every entry shows, inside it", view.legend.height() >= 24 and all(k.isVisible() and view.legend.rect().contains(k.geometry()) for k in keys()), (view.legend.size(), [k.geometry() for k in keys()]))
 tab.resize(1700, 800); pump()
-check("...on one row when there is room, the last entry too", len({k.y() for k in keys()}) == 1 and keys()[-1].text() == "Port down" and view.legend.rect().contains(keys()[-1].geometry()), [(k.text(), k.geometry()) for k in keys()])
+check("...on one row when there is room, the last entry too", len({k.y() for k in keys()}) == 1 and keys()[-1].text() == "One-way" and view.legend.rect().contains(keys()[-1].geometry()), [(k.text(), k.geometry()) for k in keys()])
 def inks(w):
     img = w.grab().toImage()
     return {img.pixelColor(x, y).name() for x in range(0, 24) for y in range(img.height())}
