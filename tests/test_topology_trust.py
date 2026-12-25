@@ -142,6 +142,10 @@ zoom, mid = view.transform().m11(), view.mapToScene(vp.rect().center())
 tab.short_ports.toggle(); pump()
 now = view.mapToScene(vp.rect().center())
 check("ticking a box keeps the zoom and the place", abs(view.transform().m11() - zoom) < 0.001 and abs(now.x() - mid.x()) < 3 and abs(now.y() - mid.y()) < 3, (zoom, view.transform().m11(), mid, now))
+at = lambda: [view.mapFromScene(b.scenePos()).toTuple() for b in view.boxes.values()]
+there = at()
+for _ in range(10): tab.redraw(); pump()
+check("...to the pixel, however often: the map does not creep", at() == there, (at()[:1], there[:1]))
 view.fit(); tab.resize(1000, 640); pump()
 check("a map shown whole stays whole when the window changes size", inside() and view.transform().m11() < zoom)
 tab.short_ports.toggle(); pump()
@@ -178,6 +182,12 @@ check("a discovery in which a device timed out: nothing gone, the failure and th
       and any(l["kept"] for l in tab.drawn["l2"][1]) and "not checked since" in next(e for e in view.lines if e.link["kept"]).toolTip(), (tab.changes_line.text(), tab.status.text()))
 again = U.TopologyTab()
 check("...and are still told on the next visit", "timed out" in again.status.text(), again.status.text())
+
+from ui.toolhome import ToolBook
+book = ToolBook(); book.addTab(tab, "Topology"); book.setCurrentIndex(0); book.resize(1300, 420); book.show(); pump(); pump()
+area = book.stack.currentWidget()
+check("a low window has the whole tool, legend and all: the page does not scroll, the map is less high", area.verticalScrollBar().maximum() == 0
+      and area.viewport().rect().contains(view.legend.mapTo(area.viewport(), view.legend.rect().bottomRight())), (area.verticalScrollBar().maximum(), area.viewport().size(), tab.size()))
 
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)
