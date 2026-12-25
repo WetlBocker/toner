@@ -14,6 +14,7 @@ FOLD = 6                             # a device with more single neighbours than
 COLUMN = 8                           # the most tiles in a column
 COLUMN_STEP = 58
 STUB = 124                           # a column's upright line -> its tiles' left side: room for both ports
+SHARE = 72                           # ... and that much more for each further router of a column of networks
 HALF = TILE / 2
 
 
@@ -46,7 +47,13 @@ def tree(nodes, links, roles, pinned=(), widths=None):
             if m not in start:
                 start.append(m)
                 stack.extend(x for x in reversed(under(m)) if x in set(top) and x not in start)
-    tier, kids, order, roots = {}, {n: [] for n in names}, [], []
+    tier, kids, order, roots, parent = {}, {n: [] for n in names}, [], [], {}
+    nets = {n for n in names if (nodes[n] or {}).get("net")} if isinstance(nodes, dict) else set()
+
+    def beside(n):
+        """The routers that are in at least two networks this one is in: a pair stands side by side, not one under a network of the other."""
+        met = [q for m in near[n] & nets for q in near[m]]
+        return sorted({q for q in met if q not in tier and q not in nets and met.count(q) > 1}) if n not in nets else []
 
     def grow(frontier):
         roots.extend(frontier)
@@ -54,11 +61,19 @@ def tree(nodes, links, roles, pinned=(), widths=None):
             tier[n] = 0
         while frontier:
             below = []
-            for n in frontier:
+            for n in frontier:                                         # grows while it is gone through: a router's pair comes right after it
+                for q in beside(n):
+                    tier[q] = tier[n]
+                    row = kids[parent[n]] if n in parent else roots
+                    row.insert(row.index(n) + 1, q)
+                    if n in parent:
+                        parent[q] = parent[n]
+                    frontier.insert(frontier.index(n) + 1, q)
                 order.append(n)
                 for m in under(n):
                     if m not in tier:
                         tier[m] = tier[n] + 1
+                        parent[m] = n
                         kids[n].append(m)
                         below.append(m)
             frontier = below
@@ -69,33 +84,41 @@ def tree(nodes, links, roles, pinned=(), widths=None):
         if n not in tier:
             grow([n])
     reach = lambda n: TEXT + max(60, widths.get(n, 60))
+    alone = lambda m: not kids[m] and (len(near[m]) == 1 or m in nets and len(near[m]) < 5)      # a network can hang from several routers
     wide, blocks = {}, {}                                              # node -> (how far left, how far right its own part goes); what hangs under it
     for n in reversed(order):
-        single = [m for m in kids[n] if not kids[m] and len(near[m]) == 1]
-        fold = set(single) if len(single) > FOLD else set()
-        row = [([m], *wide[m]) for m in kids[n] if m not in fold]
-        folded = [m for m in kids[n] if m in fold]
-        for i in range(0, len(folded), COLUMN):
-            col = folded[i:i + COLUMN]
-            row.append((col, 0.0, STUB + HALF + max(reach(m) for m in col)))
+        same = {}
+        for m in kids[n]:
+            if alone(m):
+                same.setdefault(frozenset(near[m]), []).append(m)
+        fold = {m for ms in same.values() if len(ms) > FOLD for m in ms}
+        row = [([m], *wide[m], 0) for m in kids[n] if m not in fold]
+        for ups, folded in same.items():
+            if folded[0] not in fold:
+                continue
+            stub = STUB + SHARE * (len(ups) - 1)
+            size = math.ceil(len(folded) / math.ceil(len(folded) / COLUMN))      # columns of about the same height
+            for i in range(0, len(folded), size):
+                col = folded[i:i + size]
+                row.append((col, 0.0, stub + HALF + max(reach(m) for m in col), stub))
         x, placed = 0.0, []
-        for what, l, r in row:
-            placed.append((what, x + l, x, x + l + r))
+        for what, l, r, stub in row:
+            placed.append((what, x + l, x, x + l + r, stub))
             x += l + r + GAP
         mid = (placed[0][1] + placed[-1][1]) / 2 if placed else 0
-        blocks[n] = [(what, at - mid, what[0] in fold) for what, at, _l, _r in placed]
-        wide[n] = (max([HALF] + [mid - l for _w, _a, l, _r in placed]), max([reach(n)] + [r - mid for _w, _a, _l, r in placed]))
+        blocks[n] = [(what, at - mid, stub) for what, at, _l, _r, stub in placed]
+        wide[n] = (max([HALF] + [mid - l for _w, _a, l, _r, _s in placed]), max([reach(n)] + [r - mid for _w, _a, _l, r, _s in placed]))
     ys = {t: 1000.0 * t for t in range(max(tier.values()) + 1)}       # where the lines turn says how far apart the tiers have to be
     pos, columns, x = {}, {}, 0.0
     for n in roots:
         pos[n] = (x + wide[n][0], ys[0])
         x += sum(wide[n]) + GAP * 2
     for n in order:
-        for what, dx, folded in blocks[n]:
+        for what, dx, stub in blocks[n]:
             for i, m in enumerate(what):
-                if folded:
+                if stub:
                     columns[m] = pos[n][0] + dx
-                    pos[m] = (pos[n][0] + dx + STUB + HALF, ys[tier[m]] + i * COLUMN_STEP)
+                    pos[m] = (pos[n][0] + dx + stub + HALF, ys[tier[m]] + i * COLUMN_STEP)
                 else:
                     pos[m] = (pos[n][0] + dx, ys[tier[m]])
     linked = [l for l in links if l["a"] in pos and l["b"] in pos]
@@ -197,6 +220,8 @@ def elbows(links, pos, texts, columns=None):
             for j, i in enumerate(idx):
                 dy = (j - (len(idx) - 1) / 2) * 7
                 out[i] = {"points": [(leave, top), (leave, bend), (x, bend), (x, y + dy), (side, y + dy)], "labels": []}
+            if len(into[low]) > 1:                                     # they come in as one line, with what each of them would say
+                a, b = _joined(said(n, [i for u, m, ids in down if (u, m) == (n, low) for i in ids]) for n in into[low]) if up == into[low][0] else "", ""
             out[idx[0]]["labels"] = [(_both(a, b), (x + side) / 2, y, 0)] if a or b else []
         else:
             if bend > foot - 12:

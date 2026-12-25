@@ -8,7 +8,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
-from core import db, oui, profiles, quiet, snmp, vendors
+from core import db, oui, profiles, quiet, routing, snmp, vendors
 from drivers import clichecks
 
 # the show commands per platform; a platform not listed (ASA) reports no Layer 2 neighbours
@@ -43,18 +43,19 @@ def devices():
 def discover(dev):
     """(Layer 2 rows, Layer 3 rows) for one inventory device. A Layer 2 row: protocol, local_port, remote_name, remote_port,
     remote_desc, remote_addr, and for SNMP the local port's state (local_up, local_speed). A Layer 3 row: protocol (BGP, OSPF,
-    EIGRP), neighbor (its address), state, up, interface, as, router_id. Raises snmp.SnmpError / ValueError on failure."""
+    EIGRP), neighbor (its address), state, up, interface, as, router_id; or, with a 'kind', a network or a route of the device (core/routing.py). Raises snmp.SnmpError / ValueError on failure."""
     dev = profiles.resolve(dev)
     key = dev.get("key") or dev["name"]                          # Global: keyed apart from same-named devices
     v = dev.get("vendor") or ""
     if v in UNIFI:                                               # its rows name the device each is from: the console's own are the entry's
-        return [{"via": "API", "local_up": None, "local_speed": "", **r} for r in _unifi_rows(dev)], []
+        rows, l3 = _unifi_rows(dev)
+        return [{"via": "API", "local_up": None, "local_speed": "", **r} for r in rows], l3
     if profiles.snmp_configured(dev) or vendors.is_snmp(v):
         creds, port = snmp.credentials_for(dev)
         with snmp.Client(dev["host"], port, creds, timeout=4, retries=1) as c:
             rows = snmp.neighbors(c)
             state = _port_state(c) if rows else {}
-            l3 = _routing_snmp(c)
+            l3 = _routing_snmp(c) + _read(lambda: routing.from_snmp(c))
         for r in rows:
             st = state.get(short_port(r["local_port"]))
             r["local_up"], r["local_speed"] = (st[0], st[1]) if st else (None, "")
@@ -64,7 +65,15 @@ def discover(dev):
         rows, l3 = _cli_rows(dev)
     via = "SNMP" if profiles.snmp_configured(dev) or vendors.is_snmp(v) else "API" if v in API_VENDORS else "SSH"
     return ([{"device": key, "via": via, "local_up": None, "local_speed": "", **r} for r in rows],
-            [{"device": key, "state": "", "up": True, "interface": "", "as": "", "router_id": "", **r} for r in l3])
+            [{"device": key, **r} if r.get("kind") else {"device": key, "state": "", "up": True, "interface": "", "as": "", "router_id": "", **r} for r in l3])
+
+
+def _read(rows):
+    """The networks and routes a reader gives; what goes wrong there does not cost the neighbours already read."""
+    try:
+        return rows()
+    except Exception as e:
+        return [routing.note(f"networks and routes not read: {routing.quiet_error(e)}")]
 
 
 def neighbours_of(dev):
@@ -121,6 +130,7 @@ def _cli_rows(dev):
                 l3 += parse_l3(protocol, c.send_command(cmd, read_timeout=wait))
             except Exception:                                   # a protocol the device does not run: its command errors or answers nothing
                 quiet.ignored()
+        l3 += _read(lambda: routing.from_cli(plat, lambda cmd: c.send_command(cmd, read_timeout=wait)))
     return rows, l3
 
 
@@ -143,6 +153,12 @@ def _api_rows(dev):
                     l3 += parse_fortinet_l3(protocol, a.json())
             except Exception:
                 quiet.ignored()
+
+        def forti(path):
+            a = requests.get(f"{base}/api/v2/monitor/{path}", headers=hdr, **kw)
+            a.raise_for_status()
+            return a.json()
+        l3 += _read(lambda: routing.fortinet_networks(forti("system/interface?include_vlan=true"))) + _read(lambda: routing.fortinet_routes(forti("router/ipv4")))
         return parse_fortinet(r.json()), l3
     hdr = {"X-PAN-KEY": token}
     r = requests.get(f"{base}/api/", params={"type": "op", "cmd": "<show><lldp><neighbors>all</neighbors></lldp></show>"}, headers=hdr, **kw)
@@ -156,12 +172,19 @@ def _api_rows(dev):
                 l3 += parse_panos_l3(protocol, a.text)
         except Exception:
             quiet.ignored()
+
+    def panos(cmd):
+        a = requests.get(f"{base}/api/", params={"type": "op", "cmd": cmd}, headers=hdr, **kw)
+        a.raise_for_status()
+        return a.text
+    l3 += _read(lambda: routing.panos_networks(panos("<show><interface>logical</interface></show>")))
+    l3 += _read(lambda: routing.panos_routes(panos("<show><routing><route></route></routing></show>")))
     return parse_panos(r.text), l3
 
 
 def _unifi_rows(dev):
-    """Every managed device's LLDP neighbours, from the console's own device list (/proxy/network/api/s/<site>/stat/device), with the
-    console login or the Network API key. shortcut: the key is sent to that same list, which a console may refuse it (the error says so);
+    """(every managed device's LLDP neighbours, the gateway's networks and routes), from the console's own device list
+    (/proxy/network/api/s/<site>/stat/device) and network list, with the console login or the Network API key. shortcut: the key is sent to that same list, which a console may refuse it (the error says so);
     read the Integration API's uplinks then, when someone needs the map from a key alone."""
     import requests
     from core import proxy, tlsverify
@@ -178,12 +201,14 @@ def _unifi_rows(dev):
         from drivers.unifi import sign_in
         sign_in(s, base, dev.get("username"), profiles.secret(dev), timeout, verify)
 
-    def get(path):
-        r = s.get(f"{base}/proxy/network/api/{path}", timeout=timeout, verify=verify)
+    def ask(path):
+        r = s.get(f"{base}/proxy/network/{path}", timeout=timeout, verify=verify)
         if by_key and r.status_code in (401, 403):
-            raise ValueError(f"this API key may not read {path} (HTTP {r.status_code})")
+            raise ValueError(f"this API key may not read {path.split('/', 1)[1]} (HTTP {r.status_code})")
         r.raise_for_status()
-        return r.json()["data"]
+        return r.json()
+
+    get = lambda path: ask(f"api/{path}")["data"]
 
     try:
         want = (dev.get("site") or "default").strip().lower()
@@ -192,7 +217,14 @@ def _unifi_rows(dev):
         if not match:
             avail = ", ".join(f"{x.get('desc')} ({x.get('name')})" for x in sites) or "none visible"
             raise ValueError(f"site '{want}' not found; this {'key' if by_key else 'account'} can see: {avail}")
-        return [r for x in match for r in parse_unifi(get(f"s/{x['name']}/stat/device"), key, dev.get("host") or "")]
+        rows, l3 = [], []
+        for x in match:
+            devices = get(f"s/{x['name']}/stat/device")
+            rows += parse_unifi(devices, key, dev.get("host") or "")
+            routers = unifi_routers(devices, key, dev.get("host") or "")
+            if routers:
+                l3 += _read(lambda: routing.unifi(get, lambda path: ask(f"v2/api/{path}"), x["name"], routers))
+        return rows, [{"device": key, **r} for r in l3]
     finally:
         if not by_key:
             try:
@@ -202,6 +234,16 @@ def _unifi_rows(dev):
 
 
 _UNIFI_CAPS = {"uap": "wlan", "usw": "bridge", "ugw": "router", "udm": "router", "uxg": "router"}      # what a device type is, for its tile
+
+
+def unifi_routers(devices, entry, host=""):
+    """{a device's MAC address: its name on the map}, the gateway first under '' with its own entry, for a console that has a gateway."""
+    from drivers.unifi import own_device
+    devices = [d for d in devices or [] if isinstance(d, dict)]
+    me = own_device(devices, host)
+    name = lambda d: entry if d is me else _pick(d, "name", "hostname", "mac")
+    gateway = next((d for d in devices if str(d.get("type") or "").lower() in ("ugw", "udm", "uxg")), None)
+    return {"": (name(gateway), gateway), **{str(d.get("mac") or "").lower(): name(d) for d in devices}} if gateway else {}
 
 
 def parse_unifi(devices, entry, host=""):
@@ -758,6 +800,10 @@ ROLE_NAMES = {"router": "Router", "l3switch": "Layer 3 switch", "switch": "Switc
               "ap": "Access point", "phone": "IP phone", "server": "Server / virtual host", "unknown": "Device"}
 ROLE_COLORS = {"router": "#2F6EA5", "l3switch": "#237356", "switch": "#3B8C68", "firewall": "#B5452E", "wlc": "#6A4C99",
                "ap": "#8857AE", "phone": "#9B7428", "server": "#56616B", "unknown": "#78838A"}
+NET_ROLES = ("internet", "network", "vpn", "remote")                # the Layer 3 map's tiles that are no device
+ROLES += NET_ROLES
+ROLE_NAMES.update({"internet": "Internet", "network": "Network", "vpn": "VPN", "remote": "Network behind another router"})
+ROLE_COLORS.update({"internet": "#1B87B8", "network": "#4F5FB8", "vpn": "#A8467C", "remote": "#7A7FA3"})
 ENDPOINT_ROLES = ("phone", "ap", "server")
 GROUP_WORDS = {"phone": ("IP phone", "IP phones"), "ap": ("access point", "access points"), "server": ("host", "hosts")}
 _TEXT_RULES = ((r"wireless controller|\bwlc\b|c9800|air-ct|-wlc\b", "wlc"),
@@ -819,6 +865,9 @@ def roles_for(nodes, rows=(), devices=None):
             said.setdefault(_key(r["device"]), (r.get("local_desc") or "", r.get("local_caps") or ""))
     out = {}
     for name, info in nodes.items():
+        if info.get("net"):
+            out[name] = info["role"]
+            continue
         dev = devices.get(name) if info.get("inventory") else None
         desc, caps = next((said[k] for k in (_key(name), *sorted(info.get("names") or ())) if k in said), ("", ""))
         out[name] = role_of(db.label(name) if dev else name, desc + " " + (dev.get("details") or "" if dev else ""), caps, dev)
@@ -827,13 +876,18 @@ def roles_for(nodes, rows=(), devices=None):
 
 def caption(name, info, drop_domain=True):
     """(what a tile is called, its MAC address when that is not it): a neighbour that gave only an address goes by its maker."""
+    if info.get("net"):
+        return info["title"], ""
     if info.get("maker") and _MAC.match(name):
         return f"{info['maker']} device", name
     return short_name(name, drop_domain), ""
 
 
 def label_of(name, nodes):
-    """A device's name in a line of text: its label, or the maker before a bare MAC address."""
+    """A device's name in a line of text: its label, or the maker before a bare MAC address; a network by its name and addresses."""
+    if (nodes.get(name) or {}).get("net"):
+        info = nodes[name]
+        return " ".join(dict.fromkeys(x for x in (info["title"], info["subnet"]) if x))
     who, mac = caption(name, nodes.get(name) or {}, False)
     return f"{who} {mac}" if mac else db.label(name)
 
@@ -962,7 +1016,8 @@ def build_l3(l3rows, l2nodes=None):
     inv = {d["host"]: d["key"] for d in devs if d.get("host")}
     keys = {d["key"] for d in devs}
     learned = {info["addr"]: name for name, info in (l2nodes or {}).items() if info.get("addr")}
-    nodes, links = {}, []
+    learned.update(own_addresses(l3rows))
+    nodes, links, called = {}, [], {}
 
     def node(name, addr=""):
         n = nodes.setdefault(name, {"inventory": name in keys, "addr": addr})
@@ -971,9 +1026,12 @@ def build_l3(l3rows, l2nodes=None):
         return name
 
     for i, r in enumerate(l3rows):
+        if r.get("kind"):                                          # a network or a route: core/l3map.py puts those on the map
+            continue
         a = node(r["device"])
-        ip = r.get("neighbor") or ""
-        b = node(inv.get(ip) or learned.get(ip) or ip, ip)
+        ip, rid = r.get("neighbor") or "", r.get("router_id") or ""
+        known = inv.get(ip) or learned.get(ip) or inv.get(rid) or learned.get(rid)
+        b = node(known or (called.setdefault(rid, ip) if rid not in ("", "0.0.0.0") else ip), ip)      # one outside router met on two links is one tile
         if a == b:
             continue
         found = next((l for l in links if {l["a"], l["b"]} == {a, b} and l["protocol"] == r["protocol"]), None)
@@ -994,6 +1052,15 @@ def build_l3(l3rows, l2nodes=None):
         l["kept"] = _kept(l3rows, l)
         l["protocols"] = {l["protocol"]}
     return nodes, links
+
+
+def own_addresses(l3rows):
+    """{address: the device that has it}, of the networks the devices told of; one that two of them have says nothing."""
+    out = {}
+    for r in l3rows:
+        if r.get("kind") == "net" and r.get("address"):
+            out.setdefault(r["address"], set()).add(r["device"])
+    return {ip: next(iter(who)) for ip, who in out.items() if len(who) == 1}
 
 
 def l3_key(l):

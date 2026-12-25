@@ -1,5 +1,5 @@
-"""Tools > Discover > Topology: a workbench with a left rail (filters, diagram options, checks) and a stage with three tabs:
-the Layer 2 map (LLDP / CDP), the Layer 3 map (BGP, OSPF, EIGRP) and the Links table. Tiles are coloured by role with a
+"""Tools > Discover > Topology: a workbench with a left rail (filters, diagram options, checks) and a stage with four tabs:
+the Layer 2 map (LLDP / CDP), the Layer 3 map (networks, the internet, VPNs, BGP, OSPF, EIGRP), the Links table and the Routes table. Tiles are coloured by role with a
 glyph, a status dot and the name and address beside it; a click opens a detail card, a double-click the device, a right-click
 the inventory's own device actions. The data comes from core/topology (discovery, roles, layouts, the kept discovery)."""
 import csv
@@ -7,11 +7,11 @@ from datetime import datetime
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView,
                                QGridLayout, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import db, perms, topodraw, topology
+from core import db, l3map, perms, topodraw, topology
 from core.threads import Thread
 from ui import icons, theme
 from ui import status as st
@@ -150,6 +150,17 @@ def _glyph(role):
     elif role == "server":
         for y in (-9, -2, 5):
             p.addRect(QRectF(-9, y, 18, 5))
+    elif role in ("network", "remote"):                                # one line that devices hang from
+        p.moveTo(-10, 0); p.lineTo(10, 0)
+        for x, y in ((-6, -7), (5, -7), (0, 7)):
+            p.moveTo(x, 0); p.lineTo(x, y)
+    elif role == "internet":
+        p.addEllipse(QRectF(-10, -10, 20, 20))
+        p.addEllipse(QRectF(-4.5, -10, 9, 20))
+        p.moveTo(-10, 0); p.lineTo(10, 0)
+    elif role == "vpn":
+        p.addRoundedRect(QRectF(-8, -2, 16, 11), 2, 2)
+        p.moveTo(-5, -2); p.lineTo(-5, -5); p.quadTo(-5, -10, 0, -10); p.quadTo(5, -10, 5, -5); p.lineTo(5, -2)
     else:
         p.addEllipse(QRectF(-8, -8, 16, 16))
         p.moveTo(0, -3); p.lineTo(0, 3); p.moveTo(0, 5); p.lineTo(0, 6)
@@ -158,7 +169,7 @@ def _glyph(role):
 
 class NodeItem(QGraphicsObject):
     """A device tile: a rounded square in its role colour with a glyph, a status dot at the corner, the caption and a
-    second line (address or platform) beside it: the lines leave above and below."""
+    second line (address or platform) beside it: the lines leave above and below. A network, a VPN or the internet is a round one."""
     def __init__(self, name, role, status, inventory, caption, sub="", group=None):
         super().__init__()
         self.name, self.role, self.status, self.inventory, self.caption, self.sub, self.group = name, role, status, inventory, caption, sub, group
@@ -178,12 +189,14 @@ class NodeItem(QGraphicsObject):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         tile = QRectF(-TILE / 2, -TILE / 2, TILE, TILE)
         color = QColor(topology.ROLE_COLORS.get(self.role, topology.ROLE_COLORS["unknown"]))
+        net = self.role in topology.NET_ROLES
         p.setPen(QPen(QColor(t.get("bg", "#0f171b")), 2, Qt.PenStyle.DashLine if self.group else Qt.PenStyle.SolidLine) if (self.group or not self.inventory)
                  else Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(color if self.inventory or self.group else color.lighter(115)))
-        if not self.inventory and not self.group:
+        p.setBrush(QBrush(color if self.inventory or self.group or net else color.lighter(115)))
+        if not self.inventory and not self.group and not net:
             p.setOpacity(0.82)
-        p.drawRoundedRect(tile, 9, 9)
+        corner = TILE / 2 if net else 9
+        p.drawRoundedRect(tile, corner, corner)
         p.setOpacity(1.0)
         p.setPen(QPen(QColor("#ffffff"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -197,7 +210,7 @@ class NodeItem(QGraphicsObject):
         if self.isSelected():
             p.setPen(QPen(QColor(t.get("accent", "#55b6d4")), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(tile.adjusted(-4, -4, 4, 4), 11, 11)
+            p.drawRoundedRect(tile.adjusted(-4, -4, 4, 4), corner + (4 if net else 2), corner + (4 if net else 2))
         lines = [(text, QFontMetricsF(font), font, color) for text, font, color in
                  ((self.caption, self._font, t.get("text", "#e1e8ec")), (self.sub, self._small, t.get("muted", "#93a3ad"))) if text]
         high = sum(fm.height() for _t2, fm, _f, _c in lines)
@@ -249,8 +262,10 @@ class EdgeItem(QGraphicsItem):
         self._mono = _mono()
 
     def texts(self):
-        """What the link's two ends are labelled with on the map; Layer 3 has one label."""
+        """What the link's two ends are labelled with on the map; a routing neighbour has one label."""
         l = self.link
+        if l.get("net"):
+            return l["label"], l["far"]
         if self.layer == "l3":
             return l.get("protocol", "") + (f" AS {l['as']}" if l.get("as") else "") + (f", {l['state']}" if l.get("state") else ""), ""
         if l.get("wireless") and not (l.get("a_port") and l.get("b_port")):
@@ -310,7 +325,7 @@ class EdgeItem(QGraphicsItem):
         l = self.link
         width = 1.6 + (0.9 if l.get("count", 1) > 1 else 0)
         if l.get("kept"):                                              # its devices did not answer this time: as it was, faint
-            pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"))) if self.layer == "l3" else QColor(t.get("muted", "#8d9ea8")), width)
+            pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))), width)
             faint = pen.color()
             faint.setAlphaF(0.45)
             pen.setColor(faint)
@@ -319,7 +334,7 @@ class EdgeItem(QGraphicsItem):
             return QPen(QColor(DOWN), width, Qt.PenStyle.DotLine)
         if l.get("down"):
             return QPen(QColor(DOWN), width + 0.4)
-        if self.layer == "l3":
+        if self.layer == "l3" and not l.get("net"):
             pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))), width + 0.4)
         else:
             pen = QPen(QColor(t.get("muted", "#8d9ea8")), width)
@@ -416,7 +431,7 @@ class MapView(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.on_select = self.on_open = self.on_menu = self.on_moved = self.on_link = None
-        self.boxes, self.lines = {}, []
+        self.boxes, self.lines, self.subnets = {}, [], {}
         self.columns, self.tiers = {}, True                            # the tiles in columns, each with its upright line's x; right-angled lines
         self.placed = {}                                               # where draw put each tile: one that is elsewhere was dragged
         self.whole = True                                              # the map is shown whole, until the person zooms or moves it
@@ -531,12 +546,16 @@ class MapView(QGraphicsView):
         """{node: (caption, second line)} as the tiles show them."""
         out, devs = {}, {d["key"]: d for d in db.list_devices()}
         for name, info in nodes.items():
+            if info.get("net"):
+                sub = (f"VLAN {info['vlan']}" if info["vlan"] and info["title"] != f"VLAN {info['vlan']}" else "", info["subnet"] if info["title"] != info["subnet"] else "")
+                out[name] = (info["title"], ", ".join(x for x in sub if x))
+                continue
             caption, mac = topology.caption(name, info, opts.get("drop_domain", True)) if not info.get("group") else (name.split(" » ", 1)[1], "")
             dev = devs.get(name)
             sub = (dev.get("platform") or dev.get("details") or "") if opts.get("show_platform") and dev else ""
             if not sub and opts.get("show_ip", True):
                 sub = (dev.get("host") if dev else info.get("addr") or mac) or ""
-            out[name] = (caption, sub)
+            out[name] = (caption, sub if sub != caption else "")
         return out
 
     def route(self):
@@ -560,14 +579,15 @@ class MapView(QGraphicsView):
         middle = self.mapToScene(self.viewport().rect().center())
         self.boxes, self.lines = {}, []
         self.tiers, self.columns = opts.get("layout", "tiers") == "tiers", dict(columns or {})
-        texts = self.texts(nodes, opts)
+        texts, self.subnets = self.texts(nodes, opts), {n: info["subnet"] for n, info in nodes.items() if info.get("net")}
         for name, info in nodes.items():
             x, y = positions.get(name, (0, 0))
             caption, sub = texts[name]
             n = NodeItem(name, roles.get(name, "unknown"), status.get(name, "") if info.get("inventory") else "", info.get("inventory", False),
                          caption, sub, info.get("count") if info.get("group") else None)
             n.setPos(x, y)
-            n.setToolTip(f"{db.label(name)}\n{topology.ROLE_NAMES.get(roles.get(name, 'unknown'))}" + (f"\n{info['addr']}" if info.get("addr") else "")
+            n.setToolTip(f"{topology.label_of(name, nodes)}\n{topology.ROLE_NAMES[info['role']]}\nClick to see what is in it" if info.get("net") else
+                         f"{db.label(name)}\n{topology.ROLE_NAMES.get(roles.get(name, 'unknown'))}" + (f"\n{info['addr']}" if info.get("addr") else "")
                          + ("" if info.get("inventory") else "\nnot in the inventory") + "\nClick for details, double-click to open, right-click for actions")
             sc.addItem(n)
             self.boxes[name] = n
@@ -605,8 +625,9 @@ class MapView(QGraphicsView):
         """Search: the boxes whose caption or address has every word stay bright, with their neighbours; the rest fade."""
         if not words:
             keep = set(self.boxes)
-        else:
-            keep = {name for name, it in self.boxes.items() if all(w in f"{it.caption} {it.sub} {db.label(name)}".lower() for w in words)}
+        else:                                                          # a whole address also finds the network it is in
+            keep = {name for name, it in self.boxes.items() if all(w in f"{it.caption} {it.sub} {db.label(name)}".lower() for w in words)
+                    or len(words) == 1 and l3map.holds(self.subnets.get(name, ""), words[0])}
             for e in self.lines:
                 if e.a.name in keep or e.b.name in keep:
                     keep |= {e.a.name, e.b.name}
@@ -632,7 +653,9 @@ def port_text(l, side):
 
 def link_tip(l, layer, nodes=None):
     a, b = (topology.label_of(l[end], nodes or {}) for end in "ab")
-    if layer == "l3":
+    if l.get("net"):
+        lines = [f"{a} {l['label']}  <->  {b} {l['far']}", l["interface"]]
+    elif layer == "l3":
         lines = [f"{a}  <->  {b}", l.get("protocol", "") + (f", AS {l['as']}" if l.get("as") else ""), l.get("state", "")]
     else:
         lines = [f"{a} {l.get('a_port', '')}  <->  {b} {l.get('b_port', '')}", ", ".join(sorted(l.get("protocols") or [])), l.get("speed", ""),
@@ -736,7 +759,7 @@ class DetailCard(QFrame):
 
     def show_node(self, name, info, role, facts, links, actions, nodes=None):
         self.title.setText(topology.caption(name, info, False)[0] if not info.get("group") else name.split(" » ", 1)[1])
-        self.role.setText(topology.ROLE_NAMES.get(role, "Device") + ("" if info.get("inventory") else ", not in the inventory"))
+        self.role.setText(topology.ROLE_NAMES.get(role, "Device") + ("" if info.get("inventory") or info.get("net") else ", not in the inventory"))
         self._facts(facts)
         self.links_head.show()
         self.links.show()
@@ -749,8 +772,9 @@ class DetailCard(QFrame):
             mine = l.get("a_port") if l["a"] == name else l.get("b_port")
             theirs = l.get("b_port") if l["a"] == name else l.get("a_port")
             what = f"{l.get('protocol', '')} {l.get('state', '')}".strip() if "protocol" in l and "protocols" not in l else f"<code>{mine or ''}</code> → {other} <code>{theirs or ''}</code>"
-            if "protocol" in l and "protocols" not in l:
-                what = f"{l.get('protocol')} → {other} <span style='color:{t.get('muted', '#888')}'>{l.get('state', '')}</span>"
+            if "protocol" in l and ("protocols" not in l or l["protocol"] or l.get("net")):
+                said = l["label"] or l["far"] if l.get("net") else l.get("state", "")
+                what = f"{l.get('protocol')} → {other} <span style='color:{t.get('muted', '#888')}'>{said}</span>"
             rows.append(f"<span style='color:{dot}'>●</span> {what}")
         self.links.setText("<br>".join(rows) or "<i>none</i>")
         self._clear_buttons()
@@ -779,6 +803,7 @@ class TopologyWorker(Thread):
         self.done.emit(rows, l3, errors)
 
 
+ROUTE_COLS = ["Router", "Destination", "Network", "Next hop", "Interface", "Source", "Distance", "Metric", "Table", "Change"]
 LINK_COLS = ["Layer", "Seen from", "Device A", "Port A", "Device B", "Port B", "Protocol", "Link", "Change"]
 
 
@@ -793,7 +818,7 @@ class TopologyTab(QWidget):
     def __init__(self):
         super().__init__()
         self.worker = None
-        self.asked, self.errors, self._organic_of = [], {}, {}
+        self.asked, self.errors, self._organic_of, self.route_rows = [], {}, {}, []
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3, self.roles = {}, [], {}, [], {}
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
@@ -836,9 +861,11 @@ class TopologyTab(QWidget):
         self.merge = QCheckBox("Bundle Port-Channels")
         self.short_ports = QCheckBox("Short port names")
         self.drop_domain = QCheckBox("Drop domain from names")
+        self.show_nets = QCheckBox("Networks on the Layer 3 map")
         for box, on, tip in ((self.show_ip, True, ""), (self.show_platform, False, ""),
                              (self.merge, True, "One thicker line per Port-Channel, where a device reported one; click the line to see its member ports"),
-                             (self.short_ports, True, "GigabitEthernet1/0/1 becomes Gi1/0/1"), (self.drop_domain, True, "sw1.corp.local becomes sw1")):
+                             (self.short_ports, True, "GigabitEthernet1/0/1 becomes Gi1/0/1"), (self.drop_domain, True, "sw1.corp.local becomes sw1"),
+                             (self.show_nets, True, "Each network a router is in, the internet, VPNs and what is behind other routers; without them the map has the routing neighbours only")):
             box.setChecked(on)
             if tip:
                 box.setToolTip(tip)
@@ -867,9 +894,9 @@ class TopologyTab(QWidget):
         vl = QHBoxLayout(views)
         vl.setContentsMargins(0, 0, 0, 0)
         vl.setSpacing(0)
-        self.tab_l2, self.tab_l3, self.tab_links = QPushButton("Layer 2"), QPushButton("Layer 3"), QPushButton("Links")
+        self.tab_l2, self.tab_l3, self.tab_links, self.tab_routes = QPushButton("Layer 2"), QPushButton("Layer 3"), QPushButton("Links"), QPushButton("Routes")
         self.tab_group = QButtonGroup(self)
-        for b in (self.tab_l2, self.tab_l3, self.tab_links):
+        for b in (self.tab_l2, self.tab_l3, self.tab_links, self.tab_routes):
             b.setCheckable(True)
             b.setProperty("segment", True)
             self.tab_group.addButton(b)
@@ -908,6 +935,24 @@ class TopologyTab(QWidget):
         self.stack.addWidget(self.l2)
         self.stack.addWidget(self.l3)
         self.stack.addWidget(links_page)
+        routes_page = QWidget()
+        rp = QVBoxLayout(routes_page)
+        rp.setContentsMargins(0, 0, 0, 0)
+        self.router = QComboBox()
+        self.router.setAccessibleName("Router")
+        self.router.setMinimumWidth(180)
+        self.route_find = SearchBox("Address or text", "A whole address shows the route each router takes to it, and the way there; anything else shows the lines that have it.")
+        self.route_find.setPlaceholderText("Address or text")
+        self.routes_count = _muted("")
+        self.routes_count.setWordWrap(False)
+        self.routes_csv = QPushButton("Download CSV")
+        rp.addWidget(CommandBar().add(self.router, self.route_find, self.routes_count).add_right(self.routes_csv))
+        self.way = _muted("")
+        self.way.hide()
+        rp.addWidget(self.way)
+        self.routes = _table(ROUTE_COLS)
+        rp.addWidget(self.routes, 1)
+        self.stack.addWidget(routes_page)
         stage = QVBoxLayout()
         stage.setContentsMargins(0, 0, 0, 0)
         stage.setSpacing(8)
@@ -923,12 +968,16 @@ class TopologyTab(QWidget):
         self.tab_l2.toggled.connect(lambda on: on and self.stack.setCurrentIndex(0))
         self.tab_l3.toggled.connect(lambda on: on and self.stack.setCurrentIndex(1))
         self.tab_links.toggled.connect(lambda on: on and self.stack.setCurrentIndex(2))
+        self.tab_routes.toggled.connect(lambda on: on and (self.stack.setCurrentIndex(3), self._fill_routes()))
+        self.router.currentIndexChanged.connect(lambda _i: self._fill_routes())
+        self.route_find.textChanged.connect(lambda _t: self._fill_routes())
+        self.routes_csv.clicked.connect(self.download_routes)
         self.relayout_btn.clicked.connect(self.relayout)
         self.find.textChanged.connect(lambda _t: self._highlight())
         self.funnel.changed.connect(self.redraw)
         for seg in (self.protocol, self.seen, self.endpoints, self.layout_mode, self.links_filter):
             seg.changed.connect(lambda _k: self.redraw())
-        for box in (self.show_ip, self.show_platform, self.merge, self.short_ports, self.drop_domain):
+        for box in (self.show_ip, self.show_platform, self.merge, self.short_ports, self.drop_domain, self.show_nets):
             box.toggled.connect(lambda _on: self.redraw())
         self.csv_btn.clicked.connect(self.download_csv)
         self.oneway_list.itemClicked.connect(lambda it: (self.find.setText(it.data(Qt.ItemDataRole.UserRole) or ""), self.tab_l2.setChecked(True)))
@@ -969,6 +1018,7 @@ class TopologyTab(QWidget):
             v.boxes, v.lines = {}, []
             v.card.hide()
         self.table.setRowCount(0)
+        self._list_routers()
         self.status.setText("")
         self._load()
 
@@ -1012,10 +1062,11 @@ class TopologyTab(QWidget):
             for n, info in nodes.items():                          # a neighbour that went keeps its maker's name
                 info["maker"] = info.get("maker") or before.get(n, {}).get("maker", "")
         self.nodes, self.links = nodes, links
-        nodes3, links3 = topology.build_l3(l3, nodes)
+        nodes3, links3 = l3map.build(l3, nodes, links)
         if prev_l3:
-            nodes3, links3 = topology.mark_l3_changes(nodes3, links3, topology.build_l3(prev_l3, nodes)[1])
+            nodes3, links3 = l3map.mark_changes(nodes3, links3, l3, *l3map.build(prev_l3, nodes, links), prev_l3)
         self.nodes3, self.links3 = nodes3, links3
+        self._list_routers()
         self.roles = topology.roles_for({**nodes3, **nodes}, rows)
         self.redraw()
 
@@ -1044,7 +1095,7 @@ class TopologyTab(QWidget):
 
     def _filtered_l3(self):
         o = self.opts()
-        links = [l for l in self.links3 if o["seen"] == "all" or (o["seen"] == "both") == bool(l.get("both"))]
+        links = [l for l in self.links3 if (self.show_nets.isChecked() if l.get("net") else o["seen"] == "all" or (o["seen"] == "both") == bool(l.get("both")))]
         nodes = {n: info for n, info in self.nodes3.items() if any(n in (l["a"], l["b"]) for l in links)}
         return nodes, links
 
@@ -1065,7 +1116,7 @@ class TopologyTab(QWidget):
             fixed, columns = topology.positions(layer), {}
             if o["layout"] == "tiers":
                 widths = {n: text_width(*two) for n, two in view.texts(nodes, o).items()}
-                pos, columns = topodraw.tree(nodes, links, roles, topology.top_tier(layer), widths)
+                pos, columns = topodraw.tree(nodes, links, roles, topology.top_tier(layer) | ({l3map.INTERNET} & set(nodes)), widths)
                 columns = {n: x for n, x in columns.items() if n not in fixed}
                 pos.update({k: v for k, v in fixed.items() if k in nodes})
             else:
@@ -1092,7 +1143,7 @@ class TopologyTab(QWidget):
         t = _t()
         quiet = t.get("muted", "#8d9ea8")
         (nodes, links), (nodes3, links3) = self.drawn["l2"], self.drawn["l3"]
-        used = lambda nodes: {info["role"] if info.get("group") else self.roles.get(n, "unknown") for n, info in nodes.items()}
+        used = lambda nodes: {info["role"] if info.get("group") or info.get("net") else self.roles.get(n, "unknown") for n, info in nodes.items()}
         tiles = lambda nodes: [("swatch", topology.ROLE_COLORS[r], topology.ROLE_NAMES[r]) for r in topology.ROLES if r in used(nodes)]
         some = lambda links, key: not links or any(l.get(key) for l in links)          # an empty map explains every line, a drawn one its own
         same = lambda links, change: not links or any(l.get("change") == change for l in links)
@@ -1102,7 +1153,7 @@ class TopologyTab(QWidget):
                  (same(links, "new"), ("thick", NEW, "New")), (same(links, "gone"), ("dot", DOWN, "Gone")), (some(links, "down"), ("line", DOWN, "Port down"))]
         self.l2.set_legend(tiles(nodes) + [k for on, k in kinds if on])
         kinds = [(not links3 or any(l.get("protocol") == p for l in links3), ("line", topology.L3_COLORS[p], p)) for p in topology.L3_PROTOCOLS]
-        kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (same(links3, "new"), ("thick", NEW, "New")),
+        kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (any(l.get("net") for l in links3), ("line", quiet, "Link")), (same(links3, "new"), ("thick", NEW, "New")),
                   (some(links3, "down"), ("line", DOWN, "Down")), (same(links3, "gone"), ("dot", DOWN, "Gone"))]
         self.l3.set_legend(tiles(nodes3) + [k for on, k in kinds if on])
 
@@ -1115,9 +1166,10 @@ class TopologyTab(QWidget):
         live = [l for l in links if l["change"] != "gone"]
         oneway = [l for l in live if l.get("oneway") and not l.get("kept")]
         unasked = sum(1 for l in live if l.get("unasked") and not l.get("kept"))
-        kept = [l for l in live + self.drawn["l3"][1] if l.get("kept")]
-        live3 = [l for l in self.drawn["l3"][1] if l["change"] != "gone"]
-        self.stat_devices[1].setText(str(len({*nodes, *self.drawn["l3"][0]})))
+        kept = [l for l in live + self.drawn["l3"][1] if l.get("kept") and not l.get("net")]
+        live3 = [l for l in self.drawn["l3"][1] if l["change"] != "gone" and not l.get("net")]
+        nets = sum(1 for info in self.nodes3.values() if info.get("net") and info["role"] in ("network", "vpn"))
+        self.stat_devices[1].setText(str(len({*nodes, *(n for n, info in self.drawn["l3"][0].items() if not info.get("net"))})))
         self.stat_links[1].setText(f"{len(live)} + {len(live3)}")
         self.stat_links[0].setToolTip("Layer 2 links + Layer 3 adjacencies")
         self.stat_oneway[1].setText(str(len(oneway)))
@@ -1132,7 +1184,7 @@ class TopologyTab(QWidget):
         if new or gone:
             parts.append(f"Since the discovery before: {new} new, {gone} gone")
         self.changes_line.setText(". ".join(parts) + ("." if parts else ""))
-        msg = (f"{self.at[:16]}: " if self.at else "") + f"{len(live)} link(s) between {len(nodes)} device(s)" + (f", {len(live3)} routing adjacencies." if live3 else ".")
+        msg = (f"{self.at[:16]}: " if self.at else "") + f"{len(live)} link(s) between {len(nodes)} device(s)" + (f", {len(live3)} routing adjacencies" if live3 else "") + (f", {nets} network(s)" if nets else "") + "."
         errors = getattr(self, "errors", {}) or {}
         if errors:
             msg += f"  {len(errors)} device(s) failed: " + "; ".join(f"{db.label(k)}: {v[:60]}" for k, v in list(errors.items())[:3])
@@ -1150,7 +1202,7 @@ class TopologyTab(QWidget):
         out = []
         for layer, (nodes, links) in (("Layer 2", self.drawn["l2"]), ("Layer 3", self.drawn["l3"])):
             for l in links:
-                if l.get("group_link"):
+                if l.get("group_link") or l.get("net"):                # a network's lines are its own card's, and in the Routes table
                     continue
                 seen = "gone" if l["change"] == "gone" else "not checked" if l.get("kept") else "both ends" if l.get("both") else "one-way" if l.get("oneway") else "one end"
                 proto = l.get("protocol") if layer == "Layer 3" else ", ".join(sorted(l.get("protocols") or []))
@@ -1167,6 +1219,91 @@ class TopologyTab(QWidget):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
         self.table.resizeColumnsToContents()
         self.links_count.setText(f"{len(rows)} of {len(self._table_rows())} links")
+
+    # ---------------------------------------------------------------- the Routes table
+    def _list_routers(self):
+        """The routing tables of this discovery, and the choice of one router; the one that was chosen stays."""
+        self.route_rows = l3map.table(self.l3rows, self.prev_l3)
+        was, names = self.router.currentData(), sorted({r["device"] for r in self.route_rows}, key=lambda n: db.label(n).lower())
+        self.router.blockSignals(True)
+        self.router.clear()
+        self.router.addItem("All routers", None)
+        for n in names:
+            self.router.addItem(db.label(n), n)
+        self.router.setCurrentIndex(max(0, self.router.findData(was)))
+        self.router.blockSignals(False)
+        self.tab_routes.setText(f"Routes  {sum(r['change'] != 'gone' for r in self.route_rows)}" if self.route_rows else "Routes")
+        if self.tab_routes.isChecked():
+            self._fill_routes()
+
+    def _routes_shown(self):
+        """[the cells of a line] of the Routes table, for the chosen router and what is typed."""
+        one, words, text = self.router.currentData(), self.route_find.words(), self.route_find.text().strip()
+        rows = [r for r in self.route_rows if one in (None, r["device"])]
+        if l3map.is_address(text):
+            rows = [r for r in (l3map.best(self.route_rows, d, text) for d in dict.fromkeys(r["device"] for r in rows)) if r]
+            words = []
+        names = {x: info["title"] for info in self.nodes3.values() if info.get("net") and info["title"] != info["subnet"] for x in (info["subnet"], *info["also"])}
+        who, out = l3map.everyone(self.l3rows, self.nodes), []
+        for r in rows:
+            hop = ", ".join(f"{h} ({db.label(who[h])})" if h in who else h for h in r["next"].split(", "))
+            cells = (db.label(r["device"]), "default (0.0.0.0/0)" if r["dest"] == "0.0.0.0/0" else r["dest"], names.get(r["dest"], ""), hop, r["interface"], r["source"], r["distance"], r["metric"],
+                     r["table"] or ("main" if r["used"] or r["change"] == "gone" else "not in use"), r["change"])
+            if all(w in " ".join(cells).lower() for w in words):
+                out.append(cells)
+        return out
+
+    def _way_text(self, address):
+        """How each router (or the chosen one) reaches an address, a line each."""
+        out, one = [], self.router.currentData()
+        for d in ([one] if one else list(dict.fromkeys(r["device"] for r in self.route_rows))[:6]):
+            steps, end = l3map.way(self.route_rows, self.l3rows, d, address, self.nodes)
+            names, last = [db.label(x) for x, _r in steps], steps[-1][1]
+            on = f" over {last['interface']}" if last and last["interface"] and last["interface"] != last["next"] else ""
+            said = [f"{a} sends it to {b}" for a, b in zip(names, names[1:])]
+            said.append({"arrives": lambda: f"{names[-1]} delivers it on {last['dest']}" + (f" ({last['interface']})" if last["interface"] else ""),
+                         "leaves": lambda: f"{names[-1]} sends it to {last['next']}{on}", "dropped": lambda: f"{names[-1]} drops it",
+                         "no route": lambda: f"{names[-1]} has no route to it", "loop": lambda: f"{names[-1]} sends it back: a routing loop"}[end]())
+            out.append(f"To {address}: " + ", ".join(said) + ".")
+        return "\n".join(out)
+
+    MOST = 1000                                                        # lines the table shows at a time; the CSV has them all
+
+    def _fill_routes(self):
+        found, text = self._routes_shown(), self.route_find.text().strip()
+        rows = found[:self.MOST]
+        self.routes.setRowCount(len(rows))
+        for i, cells in enumerate(rows):
+            for j, v in enumerate(cells):
+                self.routes.setItem(i, j, QTableWidgetItem(str(v)))
+        self.routes.resizeColumnsToContents()
+        notes = [f"{db.label(r['device'])}: {r['text']}" for r in self.l3rows if r.get("kind") == "note"]
+        more = f"the first {len(rows)} of {len(found)}, in all " if len(found) > len(rows) else f"{len(rows)} of "
+        self.routes_count.setText(f"{more}{len(self.route_rows)} routes" if self.route_rows else "No routes yet. Discover neighbours reads them.")
+        said = [self._way_text(text)] if self.route_rows and l3map.is_address(text) else []
+        self.way.setText("\n".join(said + notes[:5]))
+        self.way.setVisible(bool(said or notes))
+
+    def show_routes(self, name):
+        """The Routes table, for one router."""
+        self.route_find.clear()
+        self.router.setCurrentIndex(max(0, self.router.findData(name)))
+        self.tab_routes.setChecked(True)
+
+    def download_routes(self):
+        rows = self._routes_shown()
+        if not rows:
+            toast(self, "Nothing to save yet. Discover neighbours first.")
+            return
+        self._save_csv("topology-routes.csv", ROUTE_COLS, rows)
+
+    def _save_csv(self, name, cols, rows):
+        path, _ = QFileDialog.getSaveFileName(self, "Download CSV", name, "CSV (*.csv)")
+        if path:
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(cols)
+                w.writerows(rows)
 
     # ---------------------------------------------------------------- the user's hand
     def relayout(self):
@@ -1203,7 +1340,9 @@ class TopologyTab(QWidget):
             n = link.get("count", 1)
             sub = f"Port-Channel {names}, {n} member{'s' if n != 1 else ''}"
             facts = [(ap or "?", f"⇄  {bp or '?'}") for ap, bp in link.get("members", [])]
-        elif "protocol" in link and "protocols" not in link:
+        elif link.get("net"):
+            sub, facts = "In this network" if link["dest"] and link["label"] else "Way to this network", [("Address", link["label"] or link["far"]), ("Interface", link["interface"])]
+        elif layer == "l3":
             sub = f"{link.get('protocol', '')} adjacency"
             facts = [("State", link.get("state", "")), ("AS", link.get("as", "")), ("Interface", link.get("interface", ""))]
         else:
@@ -1223,7 +1362,9 @@ class TopologyTab(QWidget):
         info = nodes.get(name, {})
         dev = db.find_device(name) if info.get("inventory") else None
         facts = []
-        if dev:
+        if info.get("net"):
+            facts = self._net_facts(info)
+        elif dev:
             facts += [("Vendor", dev.get("vendor") or ""), ("Platform", dev.get("platform") or dev.get("details") or ""), ("Address", dev.get("host") or "")]
             sw = db.software_of(dev)
             if sw.get("version"):
@@ -1233,12 +1374,18 @@ class TopologyTab(QWidget):
             facts += [("Address", info.get("addr") or ""), ("MAC address", ", ".join(macs)), ("Maker", info.get("maker") or ""), ("Platform", self._desc(name))]
             if info.get("group"):
                 facts = [("Members", ", ".join(db.label(m) for m in info["members"][:12]) + (" …" if len(info["members"]) > 12 else ""))]
+        if layer == "l3" and not info.get("net"):
+            own = sorted({(r["address"], r["name"] or r["interface"]) for r in self.l3rows if r.get("kind") == "net" and r["device"] == name and r["address"]})
+            facts += [("Its addresses", ", ".join(f"{a} ({n})" if n else a for a, n in own[:12]) + (" …" if len(own) > 12 else "")),
+                      ("Routes", sum(r["device"] == name and r["change"] != "gone" for r in self.route_rows) or ""), ("Not read", "; ".join(r["text"] for r in self.l3rows if r.get("kind") == "note" and r["device"] == name))]
         via = {r["via"] for r in self.rows if r["device"] == name and r.get("via")}
         if via:
             facts.append(("Source", ", ".join(sorted(via)) + (f", {self.at[:16]}" if self.at else "")))
         mine = [l for l in links if name in (l["a"], l["b"])]
         pinned = name in topology.top_tier(layer)
-        if info.get("inventory"):
+        if info.get("net"):
+            actions = []
+        elif info.get("inventory"):
             actions = [("Details", lambda: self.open_device.emit(name)), ("SSH", lambda: self.open_ssh.emit(name)),
                        ("Run checks", lambda: self.run_checks.emit([name])), ("Ping", lambda: self.ping.emit(name))]
         elif info.get("group"):
@@ -1246,9 +1393,22 @@ class TopologyTab(QWidget):
         else:
             actions = [("Add to inventory...", lambda: self._add(name))]
         actions = [a for a in actions if role_ok(a[0])]
-        actions.append(("Take off the top tier" if pinned else "Put on the top tier", lambda: self.toggle_top(name, layer)))
+        if layer == "l3" and any(r["device"] == name for r in self.route_rows):
+            actions.append(("Routes", lambda: self.show_routes(name)))
+        if name != l3map.INTERNET:                                     # it is always on top
+            actions.append(("Take off the top tier" if pinned else "Put on the top tier", lambda: self.toggle_top(name, layer)))
         view.card.show_node(name, info, self.roles.get(name, info.get("role", "unknown")), [f for f in facts if f[1]], mine, actions, nodes)
         view._place()
+
+    def _net_facts(self, info):
+        """What the card of a network says: its addresses, its routers, and the devices known to be in it."""
+        here = l3map.devices_in(info["subnet"], self.nodes) if info["role"] != "internet" else []
+        routers = {a for _d, a, _i in info["routers"]}
+        inside = [f"{topology.label_of(n, self.nodes)} ({a})" for a, n in here if a not in routers]
+        return [("VLAN", info["vlan"]), ("Addresses", ", ".join(x for x in (info["subnet"], *info["also"]) if x)),
+                ("Router" if len(info["routers"]) == 1 else "Routers", ", ".join(f"{db.label(d)} {a}".strip() for d, a, _i in info["routers"])),
+                ("Networks", ", ".join(info["holds"][:30]) + (" …" if len(info["holds"]) > 30 else "")),
+                (f"{len(inside)} device{'s' if len(inside) != 1 else ''}", ", ".join(inside[:20]) + (" …" if len(inside) > 20 else ""))]
 
     def toggle_top(self, name, layer):
         top = topology.top_tier(layer)
@@ -1274,6 +1434,8 @@ class TopologyTab(QWidget):
                     ("Delete...", lambda: self.inventory_action.emit("delete", name))] if role_ok(a[0])]
         if info.get("group"):
             return [("Show each", lambda: self.endpoints.set("each")), tier]
+        if info.get("net"):
+            return [("Details...", lambda: self.select(name, layer))] + ([tier] if name != l3map.INTERNET else [])
         return [("Add to inventory...", lambda: self._add(name)), tier]
 
     def node_menu(self, name, pos, layer="l2"):
@@ -1296,7 +1458,9 @@ class TopologyTab(QWidget):
                           "colour": topology.ROLE_COLORS.get(it.role, topology.ROLE_COLORS["unknown"])})
         for e in view.lines:
             l = e.link
-            if view.layer == "l3":
+            if l.get("net"):
+                label_a, label_b = l["label"], l["far"]
+            elif view.layer == "l3":
                 label_a, label_b = l.get("protocol", "") or "", (l.get("state", "") + (f" AS {l['as']}" if l.get("as") else "")).strip()
             else:
                 label_a, label_b = port_text(l, "a"), port_text(l, "b")
@@ -1332,7 +1496,7 @@ class TopologyTab(QWidget):
             else:
                 with open(path, "wb") as f:
                     f.write(topoexport.vsdx_bytes(name, tiles, links))
-            toast(self, f"Saved {len(tiles)} devices and {len(links)} links to {path}")
+            toast(self, f"Saved {len(tiles)} tiles and {len(links)} links to {path}")
             return
         sc = view.scene()
         if kind == "svg":
@@ -1360,12 +1524,7 @@ class TopologyTab(QWidget):
         if not rows:
             toast(self, "Nothing to save yet. Discover neighbours first.")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Download CSV", "topology-links.csv", "CSV (*.csv)")
-        if path:
-            with open(path, "w", newline="", encoding="utf-8") as f:
-                w = csv.writer(f)
-                w.writerow(LINK_COLS)
-                w.writerows(rows)
+        self._save_csv("topology-links.csv", LINK_COLS, rows)
 
     def shutdown(self):
         if self.worker:
