@@ -144,8 +144,8 @@ def fits(card):
             and all(b.geometry().right() <= card.width() for b in card._buttons) and all(w.isVisibleTo(card) for w in grid)
             and len([w for w in card.findChildren(QLabel) if w.isVisibleTo(card)]) == len(grid) + 4)      # the title, the role, the links' heading and list
 tab.select("udm", "l2"); app.processEvents()
-check("an inventory device: five buttons with their words whole, on a card as tall as its contents",
-      [b.text() for b in card._buttons] == ["Details", "SSH", "Run checks", "Ping", "Put on the top tier"] and fits(card), (card.size(), [(b.text(), b.width(), b.sizeHint().width()) for b in card._buttons]))
+check("an inventory device: six buttons with their words whole, on a card as tall as its contents",
+      [b.text() for b in card._buttons] == ["Details", "SSH", "Run checks", "Ping", "Path to...", "Put on the top tier"] and fits(card), (card.size(), [(b.text(), b.width(), b.sizeHint().width()) for b in card._buttons]))
 card.setFixedWidth(290); card._fit(); app.processEvents()       # too narrow for one row, wide enough for the longest button
 check("buttons that do not fit one row wrap onto more lines instead of being cut", len({b.geometry().top() for b in card._buttons}) >= 2
       and all(b.width() >= b.sizeHint().width() and b.geometry().right() <= card.width() for b in card._buttons),
@@ -153,9 +153,9 @@ check("buttons that do not fit one row wrap onto more lines instead of being cut
 card.setFixedWidth(340); card._fit()
 tab.select("Lobby AP", "l2")                                 # no events run: the card is rebuilt while it is open
 check("another device on the open card: its own rows only, and the card fits again", card.title.text() == "Lobby AP" and fits(card)
-      and [b.text() for b in card._buttons] == ["Add to inventory...", "Put on the top tier"], (card.size(), card.layout().totalHeightForWidth(card.width())))
+      and [b.text() for b in card._buttons] == ["Add to inventory...", "Path to...", "Put on the top tier"], (card.size(), card.layout().totalHeightForWidth(card.width())))
 tab.select("udm", "l2")
-check("...and back", fits(card) and len(card._buttons) == 5, card.size())
+check("...and back", fits(card) and len(card._buttons) == 6, card.size())
 
 print("== grabbing the canvas")
 from PySide6.QtCore import QPoint, Qt

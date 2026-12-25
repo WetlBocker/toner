@@ -295,6 +295,38 @@ def best(rows, device, address):
     return found
 
 
+def between(rows, l3rows, nodes, a, b, l2nodes=None):
+    """The way from one tile of the map to another by the routing tables: ([(router, the route it takes)], how it ends, the tiles it runs over);
+    ([], why not, set()) when there is none to follow. From a network it starts at that network's first router."""
+    info, to = nodes.get(a) or {}, nodes.get(b) or {}
+    has = {r["device"] for r in rows if r["used"]}
+    start = next((d for d in ([d for d, _a, _i in info["routers"]] if info.get("net") else [a]) if d in has), None)
+    if start is None:                                                  # a device with no table: over the router of the network it is in
+        who = everyone(l3rows, l2nodes)
+        own = [ip for ip, n in who.items() if n == a]
+        near = next((n for n, i in nodes.items() if i.get("net") and any(holds(i["subnet"], ip) for ip in own)), None)
+        start = next((d for d, _a, _i in (nodes[near]["routers"] if near else ()) if d in has), None)
+        if start is None:
+            return [], "no table", set()
+    if b == INTERNET:
+        address = "1.1.1.1"
+    elif to.get("net"):
+        n = _net(to["subnet"])
+        address = str(n.network_address) if n else ""
+    else:
+        address = next((ip for ip, n in everyone(l3rows, l2nodes).items() if n == b), to.get("addr") or "")
+    if not is_address(address):
+        return [], "no address", set()
+    steps, end = way(rows, l3rows, start, address, l2nodes)
+    over = {a, b} | {d for d, _r in steps}
+    for d, r in steps:                                                 # the network each next hop is in, and the one it arrives on
+        hop = r["via"].split(", ")[0] if r else ""
+        for n, i in nodes.items():
+            if i.get("net") and any(d == q for q, _a, _i in i["routers"]) and (holds(i["subnet"], hop) if hop else end == "arrives" and r is not None and i["subnet"] == r["dest"]):
+                over.add(n)
+    return steps, end, over
+
+
 def way(rows, l3rows, start, address, l2nodes=None):
     """[(device, the route it takes)] from one device to an address, each next hop asked in turn as far as they are known, and how it ends:
     'arrives', 'leaves' (to a next hop whose table is not known), 'dropped', 'no route' or 'loop'."""

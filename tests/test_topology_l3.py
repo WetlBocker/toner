@@ -147,7 +147,7 @@ check("the legend says what the new tiles are", {"Internet", "Network", "VPN", "
 facts = lambda: {tab.l3.card.grid.itemAtPosition(i, 0).widget().text(): tab.l3.card.grid.itemAtPosition(i, 1).widget().text() for i in range(tab.l3.card.grid.rowCount()) if tab.l3.card.grid.itemAtPosition(i, 0)}
 tab.select("10.20.10.0/24", "l3")
 check("a click on a network lists its routers and the devices in it", facts() == {"VLAN": "10", "Addresses": "10.20.10.0/24, 2001:db8:0:10::/64", "Routers": "edge 10.20.10.1, core 10.20.10.2", "2 devices": "nas (10.20.10.9), printer (10.20.10.30)"}, facts())
-check("...and offers nothing that is for devices", [b.text() for b in tab.l3.card._buttons] == ["Put on the top tier"] and [a for a, _f in tab.node_actions("Internet", "l3")] == ["Details..."], [b.text() for b in tab.l3.card._buttons])
+check("...and offers nothing that is for devices", [b.text() for b in tab.l3.card._buttons] == ["Path to...", "Put on the top tier"] and [a for a, _f in tab.node_actions("Internet", "l3")] == ["Details..."], [b.text() for b in tab.l3.card._buttons])
 opened = []; tab.open_device.connect(opened.append); tab._open("10.20.10.0/24")
 check("...nor does a double-click open one", opened == [])
 tab.select("core", "l3")

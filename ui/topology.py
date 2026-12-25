@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
                                QGridLayout, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import db, l3map, perms, topodraw, topology
+from core import db, l3map, perms, periods, topodraw, topology
 from core.threads import Thread
 from ui import icons, theme
 from ui import status as st
@@ -193,11 +193,12 @@ class NodeItem(QGraphicsObject):
         p.setPen(QPen(QColor(t.get("bg", "#0f171b")), 2, Qt.PenStyle.DashLine if self.group else Qt.PenStyle.SolidLine) if (self.group or not self.inventory)
                  else Qt.PenStyle.NoPen)
         p.setBrush(QBrush(color if self.inventory or self.group or net else color.lighter(115)))
+        whole = p.opacity()                                            # a faded tile fades with its name
         if not self.inventory and not self.group and not net:
-            p.setOpacity(0.82)
+            p.setOpacity(0.82 * whole)
         corner = TILE / 2 if net else 9
         p.drawRoundedRect(tile, corner, corner)
-        p.setOpacity(1.0)
+        p.setOpacity(whole)
         p.setPen(QPen(QColor("#ffffff"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         p.setBrush(Qt.BrushStyle.NoBrush)
         if self.group:
@@ -621,6 +622,14 @@ class MapView(QGraphicsView):
         """{name: (x, y)} of the tiles that are no longer where draw put them."""
         return {n: p for n, p in self.current_positions().items() if p != self.placed.get(n)}
 
+    def light_path(self, keep, links=None):
+        """A path: its tiles and lines stay bright, the rest fade. links: only these (else every line between two of its tiles)."""
+        for name, it in self.boxes.items():
+            it.setOpacity(1.0 if name in keep else 0.16)
+        for e in self.lines:
+            for it in (e, e.marks):
+                it.setOpacity(1.0 if (any(e.link is l for l in links) if links is not None else e.a.name in keep and e.b.name in keep) else 0.12)
+
     def highlight(self, words):
         """Search: the boxes whose caption or address has every word stay bright, with their neighbours; the rest fade."""
         if not words:
@@ -823,6 +832,9 @@ class TopologyTab(QWidget):
         self.nodes, self.links, self.nodes3, self.links3, self.roles = {}, [], {}, [], {}
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
         self.selected = {"l2": None, "l3": None}
+        self.on_path = None                                            # the layer whose map has a path lit up
+        self.path_from = None                                          # (a tile, its layer) while the other end of a path is asked for
+        self.since = None                                              # the time of the discovery this one is compared with; None: the one before
         # ---- the rail
         rail = QWidget()
         rail.setFixedWidth(306)
@@ -835,6 +847,19 @@ class TopologyTab(QWidget):
         self.status = _muted("")
         rl.addWidget(self.go)
         rl.addWidget(self.status)
+        self.auto = QComboBox()
+        self.auto.setAccessibleName("Discover automatically")
+        for key, label in periods.LABELS.items():
+            self.auto.addItem(label, key)
+        self.auto.setToolTip("Discovers this organization's network on its own, while Toner or its service runs")
+        self.auto_alert = QCheckBox("Alert when a link is gone")
+        self.auto_alert.setToolTip("After an automatic discovery: links between your devices, routing neighbours and networks that were there before. Goes to the channels in Settings > Notifications")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Automatically"))
+        row.addStretch(1)
+        row.addWidget(self.auto)
+        rl.addLayout(row)
+        rl.addWidget(self.auto_alert)
         rl.addSpacing(6)
         rl.addWidget(_heading("Filters"))
         self.funnel = FilterButton(lambda: device_sections(topology.devices()))
@@ -877,6 +902,14 @@ class TopologyTab(QWidget):
         for t in (self.stat_devices, self.stat_links, self.stat_oneway):
             tiles.addWidget(t[0])
         rl.addLayout(tiles)
+        self.compare = QComboBox()
+        self.compare.setAccessibleName("Compare with")
+        self.compare.setToolTip("What is marked new or gone is against this discovery. Toner keeps the last 20 that found something else")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Compare with"))
+        row.addStretch(1)
+        row.addWidget(self.compare)
+        rl.addLayout(row)
         self.changes_line = _muted("")
         rl.addWidget(self.changes_line)
         self.oneway_list = QListWidget()
@@ -981,6 +1014,9 @@ class TopologyTab(QWidget):
             box.toggled.connect(lambda _on: self.redraw())
         self.csv_btn.clicked.connect(self.download_csv)
         self.oneway_list.itemClicked.connect(lambda it: (self.find.setText(it.data(Qt.ItemDataRole.UserRole) or ""), self.tab_l2.setChecked(True)))
+        self.compare.activated.connect(lambda _i: self._compare_with(self.compare.currentData()))
+        self.auto.activated.connect(lambda _i: self._schedule())
+        self.auto_alert.clicked.connect(lambda _on: self._schedule())
         self.refresh()
         self._legends()                                   # the legend is there before the first discovery too
         self._load()
@@ -1001,26 +1037,54 @@ class TopologyTab(QWidget):
         return box, n
 
     def refresh(self):
-        pass                                              # the funnel reads the inventory each time it opens
+        """The schedule as it is set; the funnel reads the inventory each time it opens."""
+        self.auto.setCurrentIndex(max(0, self.auto.findData(db.get_setting("topology_schedule"))))
+        self.auto_alert.setChecked(bool(db.get_setting("topology_alert")))
+        for w in (self.auto, self.auto_alert):
+            w.setEnabled(perms.allowed("settings:Checks"))
+        self.auto_alert.setVisible(bool(self.auto.currentData()))
+
+    def _schedule(self):
+        """The schedule was changed. One that is turned on counts from the discovery on the screen."""
+        if not perms.allowed("settings:Checks"):
+            self.refresh()
+            return
+        kind = self.auto.currentData()
+        if kind and not db.get_setting("topology_schedule"):
+            db.set_setting("topology_schedule_last", self.at or "")
+        db.set_setting("topology_schedule", kind)
+        db.set_setting("topology_alert", self.auto_alert.isChecked())
+        self.refresh()
 
     # ---------------------------------------------------------------- data in
     def _load(self):
         k = topology.last()
-        if k["rows"] or k["l3"]:
+        if k["at"] or k["rows"] or k["l3"]:                       # one that found nothing clears the map too
             self._apply(k["rows"], k["l3"], k["errors"], k["at"], k["prev_rows"], k["prev_l3"])
 
     def reset_view(self):
         """Another organization was picked: its own last discovery, or nothing."""
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3 = {}, [], {}, []
+        self._blank()
+        self._list_routers()
+        self.status.setText("")
+        self.changes_line.setText("")
+        self.path_from = self.since = None
+        self.refresh()
+        self._load()
+
+    def _blank(self):
         for v in (self.l2, self.l3):
             v.scene().clear()
             v.boxes, v.lines = {}, []
             v.card.hide()
         self.table.setRowCount(0)
-        self._list_routers()
-        self.status.setText("")
-        self._load()
+
+    def reload(self):
+        """A discovery on the schedule ended: show it, unless one started by hand is about to."""
+        if not self.running():
+            self._load()
 
     def running(self):
         return bool(self.worker and self.worker.isRunning())
@@ -1052,7 +1116,27 @@ class TopologyTab(QWidget):
         topology.remember(rows, l3, errors)
         self._apply(rows, l3, errors, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), k["rows"], k["l3"])
 
+    def _list_history(self):
+        """The discoveries this one can be compared with; one no longer kept makes way for the discovery before."""
+        times = [at for at, _i in topology.history() if at != self.at]
+        self.compare.clear()
+        self.compare.addItem("The one before", None)
+        for at in times:
+            self.compare.addItem(at[:16], at)
+        self.since = self.since if self.since in times else None
+        self.compare.setCurrentIndex(max(0, self.compare.findData(self.since)))
+        self.compare.setEnabled(bool(times))
+
+    def _compare_with(self, at):
+        self.since = at
+        k = topology.last()
+        self._apply(k["rows"], k["l3"], k["errors"], k["at"], k["prev_rows"], k["prev_l3"])
+
     def _apply(self, rows, l3, errors, at, prev_rows, prev_l3):
+        self.at, self.path_from = at, None
+        self._list_history()
+        then = topology.from_history(self.since) if self.since else None
+        prev_rows, prev_l3 = then or (prev_rows, prev_l3)
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3, self.errors = rows, l3, at, prev_rows, prev_l3, errors
         boxes = topology.one_box(rows + prev_rows)
         nodes, links = topology.build_graph(rows, boxes)
@@ -1102,6 +1186,7 @@ class TopologyTab(QWidget):
     def redraw(self):
         if not (self.nodes or self.nodes3):
             self.drawn = {"l2": ({}, []), "l3": ({}, [])}
+            self._blank()
             self._legends()
             if self.at:                                   # a discovery that found nothing still says so, and which devices failed
                 self._stats()
@@ -1182,7 +1267,7 @@ class TopologyTab(QWidget):
         if kept:
             parts.append(f"{len(kept)} not checked this time, shown as last seen")
         if new or gone:
-            parts.append(f"Since the discovery before: {new} new, {gone} gone")
+            parts.append(f"Since {self.since[:16] if self.since else 'the discovery before'}: {new} new, {gone} gone")
         self.changes_line.setText(". ".join(parts) + ("." if parts else ""))
         msg = (f"{self.at[:16]}: " if self.at else "") + f"{len(live)} link(s) between {len(nodes)} device(s)" + (f", {len(live3)} routing adjacencies" if live3 else "") + (f", {nets} network(s)" if nets else "") + "."
         errors = getattr(self, "errors", {}) or {}
@@ -1354,6 +1439,13 @@ class TopologyTab(QWidget):
 
     def select(self, name, layer):
         view = self.l2 if layer == "l2" else self.l3
+        start, self.path_from = self.path_from, None
+        if start and name and start[1] == layer and name != start[0]:
+            self.show_path(start[0], name, layer)
+            return
+        if self.on_path == layer:                                      # the next click ends the path that is lit up
+            self.on_path = None
+            self._highlight()
         self.selected[layer] = name
         if not name:
             view.card.hide()
@@ -1395,9 +1487,44 @@ class TopologyTab(QWidget):
         actions = [a for a in actions if role_ok(a[0])]
         if layer == "l3" and any(r["device"] == name for r in self.route_rows):
             actions.append(("Routes", lambda: self.show_routes(name)))
+        if len(nodes) > 1 and not (layer == "l3" and name == l3map.INTERNET):      # the internet has no table to start from
+            actions.append(("Path to...", lambda: self.ask_path(name, layer)))
         if name != l3map.INTERNET:                                     # it is always on top
             actions.append(("Take off the top tier" if pinned else "Put on the top tier", lambda: self.toggle_top(name, layer)))
         view.card.show_node(name, info, self.roles.get(name, info.get("role", "unknown")), [f for f in facts if f[1]], mine, actions, nodes)
+        view._place()
+
+    def ask_path(self, name, layer):
+        """Path to...: the next tile that is clicked is the other end."""
+        view = self.l2 if layer == "l2" else self.l3
+        view.card.show_link(f"Path from {topology.label_of(name, self.drawn[layer][0])}", "Click the tile at the other end.", [])
+        view._place()
+        self.path_from = (name, layer)
+
+    def show_path(self, a, b, layer):
+        """Light up the way between two tiles and list it: by the cables on Layer 2, by the routing tables on Layer 3."""
+        view = self.l2 if layer == "l2" else self.l3
+        nodes, links = self.drawn[layer]
+        called = lambda n: topology.label_of(n, nodes)
+        if layer == "l2":
+            steps = topology.cables_between(links, a, b)
+            sub = f"{len(steps)} link{'s' if len(steps) != 1 else ''}, by the cables" if steps else "No cables that Toner knows of join these two."
+            facts = []
+            for n, (l, at, to) in enumerate(steps, 1):
+                out, into = ("a", "b") if l["a"] == at else ("b", "a")
+                ports = "  ⇄  ".join(" ".join(x for x in (called(d), port_text(l, s)) if x) for d, s in ((at, out), (to, into)))
+                facts.append((str(n), ports + "".join(f", {x}" for x in ("port down" if l.get("down") else l.get("speed", ""), "wireless" if l.get("wireless") else "") if x)))
+            view.light_path({a, b} | {n for _l, *two in steps for n in two}, [l for l, _a, _b in steps])
+        else:
+            steps, end, over = l3map.between(self.route_rows, self.l3rows, nodes, a, b, self.nodes)
+            sub = {"arrives": "It arrives, by the routing tables", "leaves": "It leaves to a router Toner can't ask" if b != l3map.INTERNET else "By the routing tables", "dropped": "It is dropped",
+                   "no route": "The last router has no route to it", "loop": "A routing loop: it comes back", "no table": f"Toner has no routing table for {called(a)}.",
+                   "no address": f"Toner knows no address of {called(b)}."}[end]
+            facts = [(db.label(d), "no route" if r is None else ("its own network " if r["source"] in l3map.HERE else f"to {r['next']}" + (f" over {r['interface']}" if r["interface"] else "") + " by ") + r["dest"]
+                      + ("" if r["source"] in l3map.HERE else f" ({r['source']})")) for d, r in steps]
+            view.light_path(over or {a, b})
+        self.on_path = layer
+        view.card.show_link(f"{called(a)}  ⇄  {called(b)}" if layer == "l2" else f"{called(a)}  →  {called(b)}", sub, facts)
         view._place()
 
     def _net_facts(self, info):
