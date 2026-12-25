@@ -335,7 +335,8 @@ class Field(QWidget):
         lay.addWidget(control)
         lay.addWidget(self.hint)
         control.installEventFilter(self)
-        self.setVisible(not control.isHidden())
+        if control.isHidden():                               # never shown from here: without a parent yet, it would be a window of its own
+            self.hide()
         if label and not self.box.accessibleName():
             self.box.setAccessibleName(label.replace("&", "").rstrip(": "))
         self._say()
