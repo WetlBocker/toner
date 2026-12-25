@@ -11,6 +11,7 @@ import random
 import re
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from datetime import datetime
 
 from core import db, oui, profiles, quiet, routing, snmp, vendors
@@ -187,13 +188,13 @@ def _api_rows(dev):
     return parse_panos(r.text), l3
 
 
-def _unifi_rows(dev):
-    """(every managed device's LLDP neighbours, the gateway's networks and routes), from the console's own device list
-    (/proxy/network/api/s/<site>/stat/device) and network list, with the console login or the Network API key. shortcut: the key is sent to that same list, which a console may refuse it (the error says so);
+@contextmanager
+def unifi_console(dev):
+    """A console on the network, signed in with its login or the Network API key: (ask a path, get the data of a path under api/, the sites
+    that the entry covers). The device list is /proxy/network/api/s/<site>/stat/device. shortcut: the key is sent to that same list, which a console may refuse it (the error says so);
     read the Integration API's uplinks then, when someone needs the map from a key alone."""
     import requests
     from core import proxy, tlsverify
-    key = dev.get("key") or dev["name"]
     base = f"https://{dev['host']}" + (f":{dev['port']}" if dev.get("port") else "")
     timeout = db.runtime_options()["http_timeout"]
     by_key = dev["vendor"] == "unifi_network"
@@ -222,20 +223,26 @@ def _unifi_rows(dev):
         if not match:
             avail = ", ".join(f"{x.get('desc')} ({x.get('name')})" for x in sites) or "none visible"
             raise ValueError(f"site '{want}' not found; this {'key' if by_key else 'account'} can see: {avail}")
-        rows, l3 = [], []
-        for x in match:
-            devices = get(f"s/{x['name']}/stat/device")
-            rows += parse_unifi(devices, key, dev.get("host") or "")
-            routers = unifi_routers(devices, key, dev.get("host") or "")
-            if routers:
-                l3 += _read(lambda: routing.unifi(get, lambda path: ask(f"v2/api/{path}"), x["name"], routers))
-        return rows, [{"device": key, **r} for r in l3]
+        yield ask, get, [x["name"] for x in match]
     finally:
         if not by_key:
             try:
                 s.post(f"{base}/api/auth/logout", timeout=min(5, timeout), verify=verify)
             except requests.RequestException:
                 quiet.ignored()
+
+
+def _unifi_rows(dev):
+    """(every managed device's LLDP neighbours, the gateway's networks and routes) from a console on the network."""
+    key, rows, l3 = dev.get("key") or dev["name"], [], []
+    with unifi_console(dev) as (ask, get, sites):
+        for site in sites:
+            devices = get(f"s/{site}/stat/device")
+            rows += parse_unifi(devices, key, dev.get("host") or "")
+            routers = unifi_routers(devices, key, dev.get("host") or "")
+            if routers:
+                l3 += _read(lambda: routing.unifi(get, lambda path: ask(f"v2/api/{path}"), site, routers))
+    return rows, [{"device": key, **r} for r in l3]
 
 
 _UNIFI_CAPS = {"uap": "wlan", "usw": "bridge", "ugw": "router", "udm": "router", "uxg": "router"}      # what a device type is, for its tile
