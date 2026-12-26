@@ -48,8 +48,14 @@ check("Juniper: the port without its unit", macs.parse_table("juniper_junos", " 
 check("AOS-CX", macs.parse_table("aruba_aoscx", "MAC Address          VLAN     Type                      Port\n--------\naa:00:00:00:00:01    10       dynamic                   1/1/3\naa:00:00:00:00:02    10       evpn                      vxlan1(192.0.2.9)\n") == [(M(1), "1/1/3")])
 check("ArubaOS-Switch", macs.parse_table("aruba_osswitch", "  MAC Address       Port    VLAN\n  ----------------- ------- ----\n  aa0000-000001     A4      10\n") == [(M(1), "A4")])
 check("MikroTik: not the bridge's own", macs.parse_table("mikrotik_routeros", " 0   DL  mac-address=AA:00:00:00:00:07 interface=bridge bridge=bridge\n 1   D E mac-address=AA:00:00:00:00:01 vid=1 interface=ether4 bridge=bridge on-interface=ether4\n") == [(M(1), "ether4")])
-check("ARP: every form of a line with an address of each kind", macs.parse_arp("Internet  10.20.0.7   12   aa00.0000.0001  ARPA   Vlan10\nInternet  10.20.0.8   0   Incomplete      ARPA\n 0 DC address=10.20.0.9 mac-address=AA:00:00:00:00:02 interface=bridge\naa:00:00:00:00:03 10.20.0.10   irb.0   none\n") ==
-      {M(1): "10.20.0.7", M(2): "10.20.0.9", M(3): "10.20.0.10"})
+check("ARP: every form of a line with an address of each kind, and its interface", macs.parse_arp("Internet  10.20.0.7   12   aa00.0000.0001  ARPA   Vlan10\nInternet  10.20.0.8   0   Incomplete      ARPA\n 0 DC address=10.20.0.9 mac-address=AA:00:00:00:00:02 interface=bridge\naa:00:00:00:00:03 10.20.0.10   irb.0   none\n") ==
+      ({M(1): "10.20.0.7", M(2): "10.20.0.9", M(3): "10.20.0.10"}, {M(1): "Vlan10", M(2): "bridge", M(3): "irb.0"}))
+check("...NX-OS, Arista, AOS-CX and ArubaOS-Switch, the last without an interface's name", [macs.parse_arp(x)[1][M(1)] for x in ("10.20.0.7  00:12:30  aa00.0000.0001  Vlan10\n", "10.20.0.7  0:00:21  aa00.0000.0001  Vlan10, Ethernet5\n",
+      "10.20.0.7  aa:00:00:00:00:01  vlan10  1/1/3  reachable\n", "  10.20.0.7  aa0000-000001 dynamic 4\n")] == ["Vlan10", "Vlan10", "vlan10", ""])
+t = macs.fortinet({"results": [{"ip": "10.20.0.7", "mac": M(1), "interface": "lan"}, {"ip": "10.20.0.8", "mac": "00:00:00:00:00:00", "interface": "lan"}, "junk"]})[0]
+check("a FortiGate's ARP table", (t["arp"], t["on"]) == ({M(1): "10.20.0.7"}, {M(1): "lan"}), t)
+t = macs.panos(f"<result><entries><entry><status>i</status><ip>10.20.0.8</ip><mac>(incomplete)</mac><interface>ethernet1/1</interface></entry><entry><status>c</status><ip>10.20.0.7</ip><mac>{M(1)}</mac><ttl>9</ttl><interface>ethernet1/2</interface></entry></entries></result>")[0]
+check("a Palo Alto's, where an entry without an address does not take the next one's", (t["arp"], t["on"]) == ({M(1): "10.20.0.7"}, {M(1): "ethernet1/2"}), t)
 asked = []
 def send(c):
     asked.append(c)
@@ -74,11 +80,11 @@ six = lambda n: bytes.fromhex(M(n).replace(":", ""))
 idx = lambda n: ".".join(str(b) for b in six(n))
 IF = {N["ifDescr"]: {"101": "GigabitEthernet1/0/1", "102": "GigabitEthernet1/0/2", "500": "Port-channel1"}, N["ifName"]: {"101": "Gi1/0/1", "102": "Gi1/0/2", "500": "Po1"}, "1.3.6.1.2.1.17.1.4.1.2": {"1": "101", "2": "102", "50": "500"}}
 Q = Client({**IF, macs._FDB_Q + ".2": {f"10.{idx(1)}": "1", f"20.{idx(2)}": "2", f"10.{idx(3)}": "0", f"10.{idx(4)}": "1"}, macs._FDB_Q + ".3": {f"10.{idx(1)}": "3", f"10.{idx(4)}": "4"},
-            "1.3.6.1.2.1.4.22.1.2": {"10.10.20.0.7": six(1)}, "1.3.6.1.2.1.2.2.1.6": {"101": six(90), "102": b""}, "1.2.840.10006.300.43.1.2.1.1.13": {"101": "500", "102": "0"},
+            "1.3.6.1.2.1.4.22.1.2": {"102.10.20.0.7": six(1)}, "1.3.6.1.2.1.2.2.1.6": {"101": six(90), "102": b""}, "1.2.840.10006.300.43.1.2.1.1.13": {"101": "500", "102": "0"},
             N["lldpLocPortTable"] + ".1.3": {"1": "Gi1/0/1", "2": "2"}, N["lldpLocPortTable"] + ".1.4": {"1": "Uplink", "2": "To the closet"}}, {"1.3.6.1.2.1.17.1.1.0": six(91)})
 t = macs.from_snmp(Q)[0]
 check("SNMP: who is on which interface; not its own addresses or a port of 0", t["seen"] == [(M(1), "Gi1/0/1"), (M(2), "Gi1/0/2")], t["seen"])
-check("...its ARP table, its own addresses, the aggregated ports", (t["arp"], t["own"], t["members"]) == ({M(1): "10.20.0.7"}, [M(90), M(91)], {"Gi1/0/1": "Po1"}), t)
+check("...its ARP table, its own addresses, the aggregated ports", (t["arp"], t["on"], t["own"], t["members"]) == ({M(1): "10.20.0.7"}, {M(1): "Gi1/0/2"}, [M(90), M(91)], {"Gi1/0/1": "Po1"}), t)
 check("...and the names LLDP has for its ports", {"Uplink", "GigabitEthernet1/0/1"} <= set(t["aka"]["Gi1/0/1"]) and "To the closet" in t["aka"]["Gi1/0/2"], t["aka"])
 opened = []
 def in_vlan(v): opened.append(v); return Client({"1.3.6.1.2.1.17.1.4.1.2": {"2": "102"}, macs._FDB_D + ".2": {idx(5): "2"}} if v == "30" else {})
@@ -130,6 +136,16 @@ check("a very full port keeps some by name and the number of all", (len(many["se
 got = macs.place([], [tab_("swA", [], error="HTTP 500")])
 check("a table that was not read is known as such", got == [{"device": "swA", "kind": "macs", "port": "", "seen": [], "count": 0, "error": "HTTP 500"}], got)
 
+print("== only in an ARP table")
+arp_ = {M(1): "10.30.0.50", M(2): "10.30.0.60", M(3): "10.30.0.61", SB: "10.30.0.2", M(4): "10.30.0.62"}
+got = macs.place([cable("swA", "Gi1/0/1", "phone", "1")], [tab_("swA", [(M(2), "Gi1/0/9"), (M(3), "Gi1/0/1")], arp=arp_, on={m: "Vlan30" for m in arp_}), tab_("swB", [(SA, "Gi1/0/1")], arp={M(3): "10.30.0.61"}, on={M(3): "Vlan31"})])
+only = macs.by_arp({}, [], got)
+check("kept with the router and its interface: not one that has a port, a switch that was read, or the same one twice; one behind a phone is", [(d, f, x["is"] or x["addr"]) for d, f, x in only] == [("swA", "Vlan30", "nas"), ("swA", "Vlan30", "10.30.0.61"), ("swA", "Vlan30", "10.30.0.62")], only)
+check("...nor one that hangs on a cable", [x["mac"] for _d, _f, x in macs.by_arp({"nas": {"names": set()}, "x": {"names": {M(4)}}}, [{"a": "nas", "b": "x", "a_port": "", "b_port": "", "change": ""}], got)] == [M(3)])
+check("...and the map gets no tile for them", not {M(1), M(3), M(4), "nas"} & set(macs.add({}, [], got)[0]))
+many = macs.place([], [tab_("swA", [], arp={M(2000 + i): "10.40.0.1" for i in range(600)}, on={M(2000 + i): "Vlan40" for i in range(600)})])[0]
+check("a very long table keeps some by name and the number of all", (len(many["seen"]), many["count"]) == (macs.KEEP_ARP, 600))
+
 print("== the discovery")
 topology.discover, keep = (lambda d, tables=False: (rows, [{"device": t["device"], **t} for t in tables_] if tables else [])), topology.discover
 tables_ = tables
@@ -176,6 +192,13 @@ tab.endpoints.set("group"); pump()
 tab.diagram(view)
 tab.show_macs.click(); pump()
 check("unticked: the map as it was", set(said()) == {"udm", "Closet"} and db.get_setting("topology_macs") is False and "MAC" not in tab.changes_line.text(), said())
+tab.show_macs.click(); tab._apply(rows, got, {}, "2026-01-01 00:00:00", [], []); pump()
+by_arp = [r for r in tab._table_rows() if r[1] == "by ARP"]
+check("the Links table has those of the ARP table, and the count says so", [r[2:5] for r in by_arp] == [("swA", "Vlan30", "nas 10.30.0.50"), ("swA", "Vlan30", f"{M(3)} 10.30.0.61"), ("swA", "Vlan30", f"{M(4)} 10.30.0.62")] and "3 more only in an ARP table" in tab.changes_line.text() and tab.tab_links.text() == f"Links  {len(tab._table_rows())}", (by_arp, tab.changes_line.text(), tab.tab_links.text()))
+tab.endpoints.set("hide"); pump()
+check("...Hide leaves those that are not in the inventory out", [r[4] for r in tab._table_rows() if r[1] == "by ARP"] == ["nas 10.30.0.50"])
+tab.endpoints.set("group"); tab.show_macs.click(); pump()
+check("...and unticked there are none", not [r for r in tab._table_rows() if r[1] == "by ARP"] and "ARP" not in tab.changes_line.text())
 tab._apply(rows, [], {}, "2026-01-01 00:00:00", [], []); tab.show_macs.click(); pump()
 check("ticked before they were read: it says what to do", "Discover neighbours to read the MAC address tables" in tab.changes_line.text(), tab.changes_line.text())
 tab._apply([], l3, {}, "2026-01-01 00:00:00", [], []); pump()

@@ -3,17 +3,21 @@ Read only, from a UniFi console, SNMP, or show commands. A reader gives one row 
 'seen': [(mac, port)], 'arp': {mac: IP address}, 'names': {mac: name}, 'own': its own addresses, 'aka': {port: its other names}, 'members':
 {port: the aggregated port it is in}, 'error'}; place() makes of them what is kept with the topology's Layer 3 rows, one row per port:
 {'kind': 'macs', 'device', 'port', 'seen': [{'mac', 'name', 'addr', 'maker', 'is'}], 'count'}, or with 'peer' and 'peer_port' for a port that
-leads to another switch. A row without a port says that the device's table was read, or in 'error' why not."""
+leads to another switch, or with 'arp' and 'on' for the devices that only a router's ARP table has, on its interface 'on': on which port they
+are, no switch said. Another row without a port says that the device's table was read, or in 'error' why not. 'on' in a reader's row:
+{mac: the interface its ARP entry is on}."""
 import ipaddress
 import re
 
 from core import db, oui, quiet, snmp
 
 KEEP = 64                            # of a port with more devices than this, this many are kept by name; the rest are counted
+KEEP_ARP = 512                       # ...and of a router's interface with more ARP entries
 _MAC = r"(?:[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}|[0-9a-f]{6}-[0-9a-f]{6})"
 _FIND = re.compile(rf"(?<![0-9a-f:.-]){_MAC}(?![0-9a-f:.-])", re.I)
 _IP = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
 _PORT = re.compile(r"^(?!vlan|vxlan|vx\d|vl\d|lo\d)[a-z][a-z-]*\d[\w/.:-]*$", re.I)               # Gi1/0/1, Eth1/1, Po10: not CPU, Router, Vl10 or a tunnel between switches
+_FACE = re.compile(r"^[a-z][a-z.-]*\d[\w/.:-]*$", re.I)                   # of an ARP entry: Vlan10, irb.0, Ethernet1/2
 _VIRTUAL = re.compile(r"^(?:00:00:5e:00:0[12]|00:00:0c:07:ac|00:00:0c:9f:f|00:07:b4|00:05:73:a0)")      # an address that routers share (VRRP, HSRP, GLBP): it is no device
 _AGGREGATE = re.compile(r"^(?:po|port-channel|ae|lag|trk|bond|team|bridge-aggregation|bagg)[ -]?\d", re.I)
 
@@ -33,8 +37,8 @@ def clean(mac):
     return "" if int(m[1], 16) & 1 or m == "00:00:00:00:00:00" or _VIRTUAL.match(m) else m
 
 
-def table(seen=(), arp=None, names=None, own=(), aka=None, members=None, error="", **more):
-    return {"kind": "table", "seen": list(seen), "arp": arp or {}, "names": names or {}, "own": list(own), "aka": aka or {}, "members": members or {}, "error": error, **more}
+def table(seen=(), arp=None, names=None, own=(), aka=None, members=None, error="", on=None, **more):
+    return {"kind": "table", "seen": list(seen), "arp": arp or {}, "on": on or {}, "names": names or {}, "own": list(own), "aka": aka or {}, "members": members or {}, "error": error, **more}
 
 
 # ---------------------------------------------------------------- show commands
@@ -65,13 +69,15 @@ def parse_table(platform, text):
 
 
 def parse_arp(text):
-    """{mac: IP address}: every line of an ARP table that has one of each."""
-    out = {}
+    """({mac: IP address}, {mac: interface, '' where none is said}): every line of an ARP table that has an address of each kind."""
+    out, on = {}, {}
     for line in (text or "").splitlines():
         m, ip = _FIND.search(line), _IP.search(line)
-        if m and ip and clean(m.group()):
-            out.setdefault(clean(m.group()), ip.group())
-    return out
+        mac = clean(m.group()) if m and ip else ""
+        if mac and mac not in out:
+            said = re.search(r"(?<![\w-])interface=(\S+)", line)
+            out[mac], on[mac] = ip.group(), said.group(1) if said else next((w for w in re.split(r"[\s,]+", line[max(m.end(), ip.end()):]) if _FACE.match(w)), "")
+    return out, on
 
 
 def from_cli(platform, send, members=None):
@@ -79,14 +85,14 @@ def from_cli(platform, send, members=None):
     if platform not in COMMANDS:
         return []
     try:
-        arp = parse_arp(send(ARP[platform]))
+        arp, on = parse_arp(send(ARP[platform]))
     except Exception:                                                  # a switch that does not route may have none
-        arp = {}
+        arp, on = {}, {}
         quiet.ignored()
     try:
-        return [table(parse_table(platform, send(COMMANDS[platform])), arp, members=members)]
+        return [table(parse_table(platform, send(COMMANDS[platform])), arp, members=members, on=on)]
     except Exception as e:
-        return [table(arp=arp, error=_why(e))]
+        return [table(arp=arp, on=on, error=_why(e))]
 
 
 def _why(e):
@@ -144,19 +150,21 @@ def from_snmp(client, in_vlan=None):
         if i in aka:
             aka[i] |= mine | {no}
     in_ = text("1.2.840.10006.300.43.1.2.1.1.13")                          # dot3adAggPortAttachedAggID: LACP members
-    arp = {}
+    arp, on = {}, {}
     for i, raw in client.try_column("1.3.6.1.2.1.4.22.1.2").items():       # ipNetToMediaPhysAddress: <interface>.<IPv4 address>
         if _raw_mac(raw):
             arp.setdefault(_raw_mac(raw), ".".join(i.split(".")[-4:]))
+            on.setdefault(_raw_mac(raw), called.get(i.split(".")[0], ""))
     if not arp:
         for i, raw in client.try_column("1.3.6.1.2.1.4.35.1.4").items():   # ipNetToPhysicalPhysAddress: <interface>.1.4.<IPv4 address>
             p = i.split(".")
             if p[1:3] == ["1", "4"] and _raw_mac(raw):
                 arp.setdefault(_raw_mac(raw), ".".join(p[3:7]))
+                on.setdefault(_raw_mac(raw), called.get(p[0], ""))
     own = {_raw_mac(x) for x in (*client.try_column("1.3.6.1.2.1.2.2.1.6").values(), *client.try_get("1.3.6.1.2.1.17.1.1.0").values())} - {""}
     if not seen and not found and not arp:
         return []
-    return [table(sorted((m, called.get(i) or f"Port {i}") for m, i in found), arp, own=sorted(own), aka={called[i]: sorted(n - {called[i]}) for i, n in aka.items() if called[i]},
+    return [table(sorted((m, called.get(i) or f"Port {i}") for m, i in found), arp, on=on, own=sorted(own), aka={called[i]: sorted(n - {called[i]}) for i, n in aka.items() if called[i]},
                   members={called[i]: called[to] for i, to in in_.items() if to != i and called.get(i) and called.get(to)})]
 
 
@@ -214,12 +222,14 @@ def unifi(devices, clients, entry, host=""):
 
 
 def fortinet(body):
-    return [table(arp={clean(r.get("mac")): str(r["ip"]) for r in (body or {}).get("results") or [] if isinstance(r, dict) and r.get("ip") and clean(r.get("mac"))})]
+    found = {clean(r.get("mac")): r for r in (body or {}).get("results") or [] if isinstance(r, dict) and r.get("ip") and clean(r.get("mac"))}
+    return [table(arp={m: str(r["ip"]) for m, r in found.items()}, on={m: str(r.get("interface") or "") for m, r in found.items()})]
 
 
 def panos(text):
-    found = re.findall(r"<ip>([\d.]+)</ip>.*?<mac>([^<]+)</mac>", text or "", re.S)
-    return [table(arp={clean(mac): ip for ip, mac in found if clean(mac)})]
+    value = lambda e, tag: next(iter(re.findall(rf"<{tag}>([^<]*)</{tag}>", e)), "").strip()
+    found = {clean(value(e, "mac")): e for e in re.findall(r"<entry[^>]*>(.*?)</entry>", text or "", re.S) if value(e, "ip") and clean(value(e, "mac"))}
+    return [table(arp={m: value(e, "ip") for m, e in found.items()}, on={m: value(e, "interface") for m, e in found.items()})]
 
 
 # ---------------------------------------------------------------- where each one is
@@ -280,12 +290,21 @@ def place(rows, tables):
         for m in free[k]:
             if m not in best or len(free[k]) < len(free[best[m]]):
                 best[m] = k
+    entry = lambda m: {"mac": m, "name": names.get(m, ""), "addr": arp.get(m, ""), "is": who(m), "maker": oui.maker(m)}
     held = {}
     for m, k in best.items():
-        held.setdefault(k, []).append({"mac": m, "name": names.get(m, ""), "addr": arp.get(m, ""), "is": who(m), "maker": oui.maker(m)})
+        held.setdefault(k, []).append(entry(m))
     order = lambda x: (not x["is"], not x["name"], _number(x["addr"]), x["mac"])
     for (d, p), xs in sorted(held.items()):
         out.append({"device": d, "kind": "macs", "port": p, "seen": sorted(xs, key=order)[:KEEP], "count": len({x["is"] or x["mac"] for x in xs})})
+    rest, asked, done = {}, {t["device"] for t in tables}, set(best)
+    for t in tables:
+        for m, face in t["on"].items():
+            if m not in done and who(m) not in asked:
+                done.add(m)
+                rest.setdefault((t["device"], face), {})[m] = entry(m)
+    for (d, face), xs in sorted(rest.items()):
+        out.append({"device": d, "kind": "macs", "port": "", "arp": True, "on": face, "seen": sorted(xs.values(), key=order)[:KEEP_ARP], "count": len(xs)})
     return out + [{"device": t["device"], "kind": "macs", "port": "", "seen": [], "count": 0, "error": t["error"]} for t in tables if t["seen"] or t["error"]]
 
 
@@ -296,13 +315,25 @@ def _number(addr):
         return 1 << 130
 
 
+def _said(nodes, links):
+    """(the devices on a cable, every name and address they go by): they have said where they are."""
+    from core import topology
+    cabled = {n for l in links if l.get("change") != "gone" for n in (l["a"], l["b"])}
+    return cabled, {x for n in cabled for x in (nodes.get(n) or {}).get("names") or ()} | {p.lower() for l in links for p in (l["a_port"], l["b_port"]) if topology._MAC.match(p or "")} | {n.lower() for n in cabled}
+
+
+def by_arp(nodes, links, l3rows):
+    """[(router, interface, device)] of the devices that only an ARP table has, and that hang on no cable either."""
+    cabled, heard = _said(nodes, links)
+    return [(r["device"], r["on"], x) for r in l3rows if r.get("kind") == "macs" and r.get("arp") for x in r["seen"] if x["mac"] not in heard and x["is"] not in cabled]
+
+
 def add(nodes, links, l3rows, keys=None):
     """({node: info}, [link]) to draw beside a graph: one device on a port is itself, by its name in the inventory or else its MAC address; more
     are one tile. Nothing that already hangs on a cable: it has said where it is."""
     from core import topology
     keys = {d["key"] for d in db.list_devices()} if keys is None else keys
-    cabled = {n for l in links if l.get("change") != "gone" for n in (l["a"], l["b"])}
-    heard = {x for n in cabled for x in (nodes.get(n) or {}).get("names") or ()} | {p.lower() for l in links for p in (l["a_port"], l["b_port"]) if topology._MAC.match(p or "")} | {n.lower() for n in cabled}
+    cabled, heard = _said(nodes, links)
     new, out = {}, []
     here = lambda n: new.setdefault(n, nodes.get(n) or {"inventory": n in keys, "addr": "", "names": {topology._key(n)}})
     link = lambda r, b, port="", **k: {"a": r["device"], "b": b, "a_port": r["port"], "b_port": port, "a_channel": "", "b_channel": "", "protocols": {"MAC"}, "rows": [], "down": False,

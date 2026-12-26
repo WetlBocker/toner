@@ -888,6 +888,7 @@ class TopologyTab(QWidget):
         self.asked, self.errors, self._organic_of, self.route_rows = [], {}, {}, []
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3, self.roles = {}, [], {}, [], {}
+        self.by_arp = []                                               # (router, interface, device) of those that no switch port explains
         self.by_mac = ({}, [])                                         # the tiles and links that core/macs.py adds to the Layer 2 map
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
         self.selected = {"l2": None, "l3": None}
@@ -951,7 +952,7 @@ class TopologyTab(QWidget):
         self.drop_domain = QCheckBox("Drop domain from names")
         self.show_nets = QCheckBox("Networks on the Layer 3 map")
         self.show_macs = QCheckBox("Devices by MAC address")
-        self.show_macs.setToolTip("Devices that announce nothing over CDP or LLDP, on the port where a switch sees their MAC address. A discovery then reads the switches' address tables too")
+        self.show_macs.setToolTip("Devices that announce nothing over CDP or LLDP, on the port where a switch sees their MAC address. A discovery then reads the switches' MAC address tables and the routers' ARP tables too")
         for box, on, tip in ((self.show_ip, True, ""), (self.show_platform, False, ""),
                              (self.merge, True, "One thicker line per Port-Channel, where a device reported one; click the line to see its member ports"),
                              (self.short_ports, True, "GigabitEthernet1/0/1 becomes Gi1/0/1"), (self.drop_domain, True, "sw1.corp.local becomes sw1"),
@@ -1192,7 +1193,7 @@ class TopologyTab(QWidget):
     def reset_view(self):
         """Another organization was picked: its own last discovery, or nothing."""
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
-        self.nodes, self.links, self.nodes3, self.links3, self.by_mac = {}, [], {}, [], ({}, [])
+        self.nodes, self.links, self.nodes3, self.links3, self.by_mac, self.by_arp = {}, [], {}, [], ({}, []), []
         self._blank()
         self._list_routers()
         self.status.setText("")
@@ -1279,7 +1280,7 @@ class TopologyTab(QWidget):
             nodes3, links3 = l3map.mark_changes(nodes3, links3, l3, *l3map.build(prev_l3, nodes, links), prev_l3)
         self.nodes3, self.links3 = nodes3, links3
         self._list_routers()
-        self.by_mac = macs.add(nodes, links, l3)
+        self.by_mac, self.by_arp = macs.add(nodes, links, l3), macs.by_arp(nodes, links, l3)
         self.roles = topology.roles_for({**nodes3, **self.by_mac[0], **nodes}, rows)
         self.roles.update({n: topology.role_of(info["said"], info["maker"]) for n, info in self.by_mac[0].items() if info.get("said") is not None and not info["inventory"]})
         self.redraw()
@@ -1315,6 +1316,14 @@ class TopologyTab(QWidget):
             links = links + lines
         return nodes, links
 
+    def _arp_shown(self):
+        """The devices that only an ARP table has, for the Links table: no switch said their port, so the map has no place for them."""
+        o = self.opts()
+        if not self.show_macs.isChecked() or o["seen"] != "all":
+            return []
+        keep = {d["key"] for d in shown_devices([d for d in db.list_devices()], SearchBox("x"), self.funnel)} if self.funnel.active() else None
+        return [(d, face, x) for d, face, x in self.by_arp if (keep is None or d in keep) and (x["is"] or o["endpoints"] != "hide")]
+
     def _filtered_l3(self):
         o = self.opts()
         links = [l for l in self.links3 if (self.show_nets.isChecked() if l.get("net") else o["seen"] == "all" or (o["seen"] == "both") == bool(l.get("both")))]
@@ -1322,7 +1331,7 @@ class TopologyTab(QWidget):
         return nodes, links
 
     def redraw(self):
-        if not (self.nodes or self.nodes3 or self.by_mac[0]):
+        if not (self.nodes or self.nodes3 or self.by_mac[0] or self.by_arp):
             self.drawn = {"l2": ({}, []), "l3": ({}, [])}
             self._blank()
             self._legends()
@@ -1395,6 +1404,7 @@ class TopologyTab(QWidget):
         nodes, links = self.drawn["l2"]
         live = [l for l in links if l["change"] != "gone" and not l.get("mac")]
         seen = sum(nodes[l["b"]].get("count") or 1 for l in links if l.get("mac"))
+        arp = self._arp_shown()
         oneway = [l for l in live if l.get("oneway") and not l.get("kept")]
         unasked = sum(1 for l in live if l.get("unasked") and not l.get("kept"))
         kept = [l for l in live + self.drawn["l3"][1] if l.get("kept") and not l.get("net")]
@@ -1415,9 +1425,12 @@ class TopologyTab(QWidget):
         if new or gone:
             parts.append(f"Since {self.since[:16] if self.since else 'the discovery before'}: {new} new, {gone} gone")
         if self.show_macs.isChecked() and self.at:
-            read = [r for r in self.l3rows if r.get("kind") == "macs" and not r["port"]]
+            read = [r for r in self.l3rows if r.get("kind") == "macs" and not r["port"] and not r.get("arp")]
             failed = [f"{db.label(r['device'])} ({r['error'][:80]})" for r in read if r.get("error")]
-            parts.append(f"{seen} seen by MAC address" if len(read) > len(failed) else "Discover neighbours to read the MAC address tables" if not read else "No MAC address table was read")
+            parts.append(f"{seen} seen by MAC address" if len(read) > len(failed) else "Discover neighbours to read the MAC address tables" if not read and not arp else "No MAC address table was read")
+            if arp:
+                left = sum(r["count"] - len(r["seen"]) for r in self.l3rows if r.get("arp"))
+                parts.append(f"{len(arp)} more only in an ARP table, in the Links table" + (f" ({left} are not listed: {macs.KEEP_ARP} for each interface at most)" if left else ""))
             if failed:
                 parts.append("MAC address table not read: " + "; ".join(failed[:5]))
         self.changes_line.setText(". ".join(parts) + ("." if parts else ""))
@@ -1434,24 +1447,26 @@ class TopologyTab(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, db.label(l["a"]))
             self.oneway_list.addItem(it)
         self.oneway_list.setVisible(bool(oneway))
-        self.tab_links.setText(f"Links  {len(live) + len(live3) + seen}")
+        self.tab_links.setText(f"Links  {len(live) + len(live3) + seen + len(arp)}")
 
     def _table_rows(self):
         out = []
+        who = lambda x: " ".join(y for y in (db.label(x["is"]) if x["is"] else topology.label_of(x["mac"], {x["mac"]: {"said": x["name"], "maker": x["maker"]}}), x["addr"]) if y)
         for layer, (nodes, links) in (("Layer 2", self.drawn["l2"]), ("Layer 3", self.drawn["l3"])):
             for l in links:
                 if l.get("group_link") or l.get("net"):                # a network's lines are its own card's, and in the Routes table
                     continue
                 if l.get("mac"):
                     for x in nodes[l["b"]].get("seen") or [None]:      # each device on a port that has several
-                        far = topology.label_of(l["b"], nodes) if x is None else db.label(x["is"]) if x["is"] else topology.label_of(x["mac"], {x["mac"]: {"said": x["name"], "maker": x["maker"]}})
-                        far = " ".join(y for y in (far, x["addr"] if x else nodes[l["b"]]["addr"]) if y)
+                        far = who(x) if x else " ".join(y for y in (topology.label_of(l["b"], nodes), nodes[l["b"]]["addr"]) if y)
                         out.append((layer, "by MAC address", topology.label_of(l["a"], nodes), port_text(l, "a"), far, port_text(l, "b"), "", "", ""))
                     continue
                 seen = "gone" if l["change"] == "gone" else "not checked" if l.get("kept") else "both ends" if l.get("both") else "one-way" if l.get("oneway") else "one end"
                 proto = l.get("protocol") if layer == "Layer 3" else ", ".join(sorted(l.get("protocols") or []))
                 link = ("down" if l.get("down") else l.get("speed", "") or ("wireless" if l.get("wireless") else "")) if layer == "Layer 2" else (l.get("state", "") + (f" AS {l['as']}" if l.get("as") else ""))
                 out.append((layer, seen, topology.label_of(l["a"], nodes), port_text(l, "a"), topology.label_of(l["b"], nodes), port_text(l, "b"), proto, link, l["change"]))
+            if layer == "Layer 2":
+                out += [(layer, "by ARP", db.label(d), face, who(x), "", "", "", "") for d, face, x in self._arp_shown()]
         return out
 
     def _fill_table(self):
