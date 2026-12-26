@@ -504,6 +504,8 @@ def collect(devices, workers=6, on_done=None):
             if on_done:
                 on_done(name)
     found = [r for r in l3 if r.get("kind") == "table"]
+    if tables:                                                 # one that has no such table was asked too: the page then knows that these were read
+        found += [{**macs.table(), "device": n, "from": n} for n in futs.values() if n not in errors and not any(r["from"] == n for r in found)]
     if found:
         give = {r["device"]: r["from"] for r in found}
         l3 = [r for r in l3 if r.get("kind") != "table"] + [{**r, "from": give[r["device"]]} for r in macs.place(rows, found)]

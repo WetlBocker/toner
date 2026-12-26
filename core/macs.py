@@ -305,7 +305,7 @@ def place(rows, tables):
                 rest.setdefault((t["device"], face), {})[m] = entry(m)
     for (d, face), xs in sorted(rest.items()):
         out.append({"device": d, "kind": "macs", "port": "", "arp": True, "on": face, "seen": sorted(xs.values(), key=order)[:KEEP_ARP], "count": len(xs)})
-    return out + [{"device": t["device"], "kind": "macs", "port": "", "seen": [], "count": 0, "error": t["error"]} for t in tables if t["seen"] or t["error"]]
+    return out + [{"device": t["device"], "kind": "macs", "port": "", "seen": [], "count": 0, "error": t["error"]} for t in tables]
 
 
 def _number(addr):

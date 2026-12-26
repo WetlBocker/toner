@@ -884,7 +884,7 @@ class TopologyTab(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.worker = None
+        self.worker, self.with_macs, self.again = None, False, False
         self.asked, self.errors, self._organic_of, self.route_rows = [], {}, {}, []
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3, self.roles = {}, [], {}, [], {}
@@ -952,7 +952,7 @@ class TopologyTab(QWidget):
         self.drop_domain = QCheckBox("Drop domain from names")
         self.show_nets = QCheckBox("Networks on the Layer 3 map")
         self.show_macs = QCheckBox("Devices by MAC address")
-        self.show_macs.setToolTip("Devices that announce nothing over CDP or LLDP, on the port where a switch sees their MAC address. A discovery then reads the switches' MAC address tables and the routers' ARP tables too")
+        self.show_macs.setToolTip("Devices that announce nothing over CDP or LLDP, on the port where a switch sees their MAC address. A discovery then reads the switches' MAC address tables and the routers' ARP tables too; ticking this starts one if they have not been read yet")
         for box, on, tip in ((self.show_ip, True, ""), (self.show_platform, False, ""),
                              (self.merge, True, "One thicker line per Port-Channel, where a device reported one; click the line to see its member ports"),
                              (self.short_ports, True, "GigabitEthernet1/0/1 becomes Gi1/0/1"), (self.drop_domain, True, "sw1.corp.local becomes sw1"),
@@ -1087,7 +1087,7 @@ class TopologyTab(QWidget):
             seg.changed.connect(lambda _k: self.redraw())
         for box in (self.show_ip, self.show_platform, self.merge, self.short_ports, self.drop_domain, self.show_nets):
             box.toggled.connect(lambda _on: self.redraw())
-        self.show_macs.clicked.connect(lambda on: (db.set_setting("topology_macs", on), self.redraw()))
+        self.show_macs.clicked.connect(self._macs_ticked)
         self.csv_btn.clicked.connect(self.download_csv)
         self.oneway_list.itemClicked.connect(lambda it: (self.find.setText(it.data(Qt.ItemDataRole.UserRole) or ""), self.tab_l2.setChecked(True)))
         self.compare.activated.connect(lambda _i: self._compare_with(self.compare.currentData()))
@@ -1199,6 +1199,7 @@ class TopologyTab(QWidget):
         self.status.setText("")
         self.changes_line.setText("")
         self.path_from = self.since = self.card_link = None
+        self.again = False
         self.live.setChecked(False)
         self.refresh()
         self._load()
@@ -1228,11 +1229,25 @@ class TopologyTab(QWidget):
         self.go.setEnabled(False)
         self.total, self.n = len(devs), 0
         self.asked = [d.get("key") or d["name"] for d in devs]
+        self.with_macs, self.again = bool(db.get_setting("topology_macs")), False
         self.status.setText(f"Asking {len(devs)} device(s)...")
         self.worker = TopologyWorker(devs)
         self.worker.step.connect(self._step)
         self.worker.done.connect(self._done)
         self.worker.start()
+
+    def _macs_ticked(self, on):
+        """The box alone shows nothing when the last discovery did not read the tables, so ticking it starts one that does."""
+        db.set_setting("topology_macs", on)
+        self.redraw()
+        if self.running():
+            self.again = on and not self.with_macs
+        elif on and self.at and not self._tables_read():
+            self.start()
+
+    def _tables_read(self):
+        """What the discovery on show says of the MAC address tables: a row for each device that was asked for one."""
+        return [r for r in self.l3rows if r.get("kind") == "macs" and not r["port"] and not r.get("arp")]
 
     def _step(self, name):
         self.n += 1
@@ -1244,6 +1259,9 @@ class TopologyTab(QWidget):
         rows, l3 = topology.keep_unanswered(rows, l3, [key for key in self.asked if key not in errors])
         topology.remember(rows, l3, errors)
         self._apply(rows, l3, errors, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), k["rows"], k["l3"])
+        if self.again:                                                     # Devices by MAC address was ticked while this one ran
+            self.worker.wait()
+            self.start()
 
     def _list_history(self):
         """The discoveries this one can be compared with; one no longer kept makes way for the discovery before."""
@@ -1425,7 +1443,7 @@ class TopologyTab(QWidget):
         if new or gone:
             parts.append(f"Since {self.since[:16] if self.since else 'the discovery before'}: {new} new, {gone} gone")
         if self.show_macs.isChecked() and self.at:
-            read = [r for r in self.l3rows if r.get("kind") == "macs" and not r["port"] and not r.get("arp")]
+            read = self._tables_read()
             failed = [f"{db.label(r['device'])} ({r['error'][:80]})" for r in read if r.get("error")]
             parts.append(f"{seen} seen by MAC address" if len(read) > len(failed) else "Discover neighbours to read the MAC address tables" if not read and not arp else "No MAC address table was read")
             if arp:
