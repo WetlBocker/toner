@@ -113,7 +113,7 @@ DEFAULT_SETTINGS = {
     "ansible_server_device": "", "ansible_server": {"host": "", "port": 22, "user": "", "key_file": ""}, "ansible_check_default": True, "ansible_keep_runs": 200,
     "sidebar_collapsed": False, "acks": {}, "client_scope": None, "org_current": 0, "onboarding_done": False, "inventory_columns": None, "results_columns": None, "scanning_columns": None,
     "topology_last": None, "topology_prev": None, "topology_positions": None, "topology_top": None,
-    "topology_history": [], "topology_schedule": "", "topology_schedule_last": "", "topology_alert": False,       # core/toposched.py
+    "topology_history": [], "topology_schedule": "", "topology_schedule_last": "", "topology_alert": False, "topology_macs": False,       # core/toposched.py
     # configuration backups
     "backup_enabled": False, "backup_hours": 24, "backup_groups": [], "backup_keep": 50, "backup_mask": True,
     "backup_on_start": False,
