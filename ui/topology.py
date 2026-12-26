@@ -871,7 +871,7 @@ class LiveWorker(Thread):
 
 
 ROUTE_COLS = ["Router", "Destination", "Network", "Next hop", "Interface", "Source", "Distance", "Metric", "Table", "Change"]
-LINK_COLS = ["Layer", "Seen from", "Device A", "Port A", "Device B", "Port B", "Protocol", "Link", "Change"]
+LINK_COLS = ["Layer", "Seen from", "Device A", "Port A", "Device B", "IP address", "Port B", "Protocol", "Link", "Change"]      # the address is Device B's
 
 
 class TopologyTab(QWidget):
@@ -1451,22 +1451,23 @@ class TopologyTab(QWidget):
 
     def _table_rows(self):
         out = []
-        who = lambda x: " ".join(y for y in (db.label(x["is"]) if x["is"] else topology.label_of(x["mac"], {x["mac"]: {"said": x["name"], "maker": x["maker"]}}), x["addr"]) if y)
+        host = {d["key"]: d.get("host") or "" for d in db.list_devices()}                              # as on the map: the inventory's address first
+        who = lambda x: (db.label(x["is"]) if x["is"] else topology.label_of(x["mac"], {x["mac"]: {"said": x["name"], "maker": x["maker"]}}), host.get(x["is"]) or x["addr"])
         for layer, (nodes, links) in (("Layer 2", self.drawn["l2"]), ("Layer 3", self.drawn["l3"])):
             for l in links:
                 if l.get("group_link") or l.get("net"):                # a network's lines are its own card's, and in the Routes table
                     continue
+                far = (topology.label_of(l["b"], nodes), host.get(l["b"]) or (nodes.get(l["b"]) or {}).get("addr") or "")
                 if l.get("mac"):
                     for x in nodes[l["b"]].get("seen") or [None]:      # each device on a port that has several
-                        far = who(x) if x else " ".join(y for y in (topology.label_of(l["b"], nodes), nodes[l["b"]]["addr"]) if y)
-                        out.append((layer, "by MAC address", topology.label_of(l["a"], nodes), port_text(l, "a"), far, port_text(l, "b"), "", "", ""))
+                        out.append((layer, "by MAC address", topology.label_of(l["a"], nodes), port_text(l, "a"), *(who(x) if x else far), port_text(l, "b"), "", "", ""))
                     continue
                 seen = "gone" if l["change"] == "gone" else "not checked" if l.get("kept") else "both ends" if l.get("both") else "one-way" if l.get("oneway") else "one end"
                 proto = l.get("protocol") if layer == "Layer 3" else ", ".join(sorted(l.get("protocols") or []))
                 link = ("down" if l.get("down") else l.get("speed", "") or ("wireless" if l.get("wireless") else "")) if layer == "Layer 2" else (l.get("state", "") + (f" AS {l['as']}" if l.get("as") else ""))
-                out.append((layer, seen, topology.label_of(l["a"], nodes), port_text(l, "a"), topology.label_of(l["b"], nodes), port_text(l, "b"), proto, link, l["change"]))
+                out.append((layer, seen, topology.label_of(l["a"], nodes), port_text(l, "a"), *far, port_text(l, "b"), proto, link, l["change"]))
             if layer == "Layer 2":
-                out += [(layer, "by ARP", db.label(d), face, who(x), "", "", "", "") for d, face, x in self._arp_shown()]
+                out += [(layer, "by ARP", db.label(d), face, *who(x), "", "", "", "") for d, face, x in self._arp_shown()]
         return out
 
     def _fill_table(self):

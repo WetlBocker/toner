@@ -118,7 +118,7 @@ check("one-way is dashed amber, wireless dotted blue, a neighbour that can't be 
       and style[("Garage AP", "Office AP")] == (Qt.PenStyle.DotLine, U.WIRELESS) and style[("gw", box)] == (Qt.PenStyle.DashLine, style[("gw", "Switch")][1]), style)
 keys = [tab.l2.legend_lay.itemAt(i).widget().text() for i in range(tab.l2.legend_lay.count())]
 check("the legend has wireless when the map does", "Wireless" in keys, keys)
-seen = {r[4]: (r[1], r[7]) for r in tab._table_rows()}
+seen = {r[4]: (r[1], r[8]) for r in tab._table_rows()}
 check("the Links table tells the two apart, and says wireless", seen["access"] == ("one-way", "") and seen["VMware device 00:50:56:00:00:01"][0] == "one end" and seen["Office AP"][1] == "wireless", seen)
 count = lambda f: (tab.links_filter.set(f), tab._fill_table(), tab.table.rowCount())[2]
 check("One-way shows the first, One end both", (count("oneway"), count("one")) == (1, 4), (count("oneway"), count("one")))
