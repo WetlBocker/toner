@@ -5,7 +5,7 @@ import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import json, os, sys, time
+import json, os, sys, threading, time
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "topomacs%d.db" % int(time.time())); os.environ["APPDATA"] = os.path.join(SP, "roamingtopomacs%d" % int(time.time()))
 from core import db
 db.init()
@@ -200,8 +200,31 @@ tab.endpoints.set("hide"); pump()
 check("...Hide leaves those that are not in the inventory out", [r[4] for r in tab._table_rows() if r[1] == "by ARP"] == ["nas"])
 tab.endpoints.set("group"); tab.show_macs.click(); pump()
 check("...and unticked there are none", not [r for r in tab._table_rows() if r[1] == "by ARP"] and "ARP" not in tab.changes_line.text())
-tab._apply(rows, [], {}, "2026-01-01 00:00:00", [], []); tab.show_macs.click(); pump()
-check("ticked before they were read: it says what to do", "Discover neighbours to read the MAC address tables" in tab.changes_line.text(), tab.changes_line.text())
+print("== ticked after the discovery")
+asked, gate = [], threading.Event()
+def fake(d, tables=False):
+    asked.append((d["key"], tables)); gate.wait(5)
+    return (rows if d["key"] == "udm" else []), ([{**t, "device": t["device"]} for t in tables_] if tables and d["key"] == "udm" else [])
+real_discover, topology.discover = topology.discover, fake
+def ran():
+    end = time.time() + 10
+    while time.time() < end and (pump() or tab.running() or not tab.go.isEnabled()): time.sleep(.01)
+    pump()
+gate.set(); one = [d["key"] for d in topology.devices()]
+tab._apply(rows, [], {}, "2026-01-01 00:00:00", [], []); tab.show_macs.click(); ran()
+check("the box starts a discovery that reads the tables, once", sorted(asked) == sorted((k, True) for k in one) and "printer" in said() and "10 seen by MAC address" in tab.changes_line.text(), (asked, tab.changes_line.text()))
+asked.clear(); tab.show_macs.click(); tab.show_macs.click(); ran()
+check("...and none when they were read", not asked and "printer" in said(), asked)
+check("a device that has no such table was asked too: it is no reason to ask again", {r["device"] for r in tab._tables_read()} >= set(one), tab._tables_read())
+tab.show_macs.click(); gate.clear(); tab.start(); pump(); tab.show_macs.click(); gate.set(); ran()
+check("ticked while one runs that does not read them: another follows", sorted(asked) == sorted([(k, False) for k in one] + [(k, True) for k in one]) and "printer" in said(), asked)
+asked.clear(); tab.show_macs.click(); gate.clear(); tab.start(); pump(); tab.show_macs.click(); tab.show_macs.click(); gate.set(); ran()
+check("...not when it is unticked again", all(not t for _k, t in asked) and len(asked) == len(one), asked)
+tab.at = ""; asked.clear(); tab.show_macs.click(); pump()
+check("before the first discovery the box starts none", not asked and not tab.running())
+topology.discover = real_discover
+tab._apply(rows, [], {}, "2026-01-01 00:00:00", [], []); pump()
+check("ticked, on a discovery that did not read them: it says what to do", "Discover neighbours to read the MAC address tables" in tab.changes_line.text(), tab.changes_line.text())
 tab._apply([], l3, {}, "2026-01-01 00:00:00", [], []); pump()
 check("a network where nothing announces itself has a map too", "printer" in said())
 
