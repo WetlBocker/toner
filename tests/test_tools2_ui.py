@@ -126,8 +126,8 @@ P.find.setText("ap-1"); QCoreApplication.processEvents()
 check("the search keeps the matching tile and its neighbour bright and fades the rest", P.l2.boxes["ap-1"].opacity() == 1.0 and P.l2.boxes["dist1"].opacity() == 1.0 and P.l2.boxes["core1"].opacity() < 0.5)
 P.find.setText(""); QCoreApplication.processEvents()
 P.tab_links.setChecked(True); QCoreApplication.processEvents()
-check("the Links tab lists both layers with Seen from, ports, protocol and state", P.table.columnCount() == 9 and P.table.rowCount() == 4 and {P.table.item(i, 0).text() for i in range(4)} == {"Layer 2", "Layer 3"}
-      and any(P.table.item(i, 1).text() == "both ends" for i in range(4)) and any("AS 64500" in P.table.item(i, 7).text() for i in range(4)), [[P.table.item(i, j).text() for j in range(9)] for i in range(P.table.rowCount())])
+check("the Links tab lists both layers with Seen from, ports, protocol and state", P.table.columnCount() == 10 and P.table.rowCount() == 4 and {P.table.item(i, 0).text() for i in range(4)} == {"Layer 2", "Layer 3"}
+      and any(P.table.item(i, 1).text() == "both ends" for i in range(4)) and any("AS 64500" in P.table.item(i, 8).text() for i in range(4)), [[P.table.item(i, j).text() for j in range(10)] for i in range(P.table.rowCount())])
 P.links_filter.set("both"); QCoreApplication.processEvents()
 check("...filtered to links seen from both ends", P.table.rowCount() == 1 and P.table.item(0, 2).text() == "core1")
 P.links_filter.set("all"); P.tab_l2.setChecked(True); QCoreApplication.processEvents()

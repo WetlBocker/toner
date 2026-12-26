@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import datetime
 
-from core import db, oui, profiles, quiet, routing, snmp, vendors
+from core import db, macs, oui, profiles, quiet, routing, snmp, vendors
 from drivers import clichecks
 
 # the show commands per platform; a platform not listed (ASA) reports no Layer 2 neighbours
@@ -46,15 +46,15 @@ def devices():
     return out
 
 
-def discover(dev):
+def discover(dev, tables=False):
     """(Layer 2 rows, Layer 3 rows) for one inventory device. A Layer 2 row: protocol, local_port, remote_name, remote_port,
     remote_desc, remote_addr, and for SNMP the local port's state (local_up, local_speed). A Layer 3 row: protocol (BGP, OSPF,
-    EIGRP), neighbor (its address), state, up, interface, as, router_id; or, with a 'kind', a network or a route of the device (core/routing.py). Raises snmp.SnmpError / ValueError on failure."""
+    EIGRP), neighbor (its address), state, up, interface, as, router_id; or, with a 'kind', a network or a route of the device (core/routing.py). `tables`: its MAC address and ARP tables too (core/macs.py). Raises snmp.SnmpError / ValueError on failure."""
     dev = profiles.resolve(dev)
     key = dev.get("key") or dev["name"]                          # Global: keyed apart from same-named devices
     v = dev.get("vendor") or ""
     if v in UNIFI:                                               # its rows name the device each is from: the console's own are the entry's
-        rows, l3 = _unifi_rows(dev)
+        rows, l3 = _unifi_rows(dev, tables)
         return [{"via": "API", "local_up": None, "local_speed": "", **r} for r in rows], l3
     if profiles.snmp_configured(dev) or vendors.is_snmp(v):
         creds, port = snmp.credentials_for(dev)
@@ -62,13 +62,14 @@ def discover(dev):
             rows = snmp.neighbors(c)
             state = _port_state(c) if rows else {}
             l3 = _routing_snmp(c) + _read(lambda: routing.from_snmp(c))
+            l3 += _tables(lambda: macs.from_snmp(c, macs.vlan_client(dev["host"], port, creds))) if tables else []
         for r in rows:
             st = state.get(short_port(r["local_port"]))
             r["local_up"], r["local_speed"] = (st[0], st[1]) if st else (None, "")
     elif v in API_VENDORS:
-        rows, l3 = _api_rows(dev)
+        rows, l3 = _api_rows(dev, tables)
     else:
-        rows, l3 = _cli_rows(dev)
+        rows, l3 = _cli_rows(dev, tables)
     via = "SNMP" if profiles.snmp_configured(dev) or vendors.is_snmp(v) else "API" if v in API_VENDORS else "SSH"
     return ([{"device": key, "via": via, "local_up": None, "local_speed": "", **r} for r in rows],
             [{"device": key, **r} if r.get("kind") else {"device": key, "state": "", "up": True, "interface": "", "as": "", "router_id": "", **r} for r in l3])
@@ -80,6 +81,14 @@ def _read(rows):
         return rows()
     except Exception as e:
         return [routing.note(f"networks and routes not read: {routing.quiet_error(e)}")]
+
+
+def _tables(read):
+    """The address tables a reader gives, or a row that says why not."""
+    try:
+        return read()
+    except Exception as e:
+        return [macs.table(error=routing.quiet_error(e))]
 
 
 def neighbours_of(dev):
@@ -106,7 +115,7 @@ def _port_state(client):
 
 
 # ---------------------------------------------------------------- SSH and API sources
-def _cli_rows(dev):
+def _cli_rows(dev, tables=False):
     from drivers import DRIVERS
     cls = DRIVERS[dev["vendor"]]
     plat = dev.get("platform") or cls.DEFAULT_PLATFORM
@@ -114,7 +123,7 @@ def _cli_rows(dev):
     opts = db.runtime_options()
     drv = cls(dev, {}, opts)
     drv.plat = plat
-    rows, l3 = [], []
+    rows, l3, members = [], [], {}
     with drv.connect() as c:
         try:
             c.enable()
@@ -122,8 +131,11 @@ def _cli_rows(dev):
             quiet.ignored()
         wait = max(60, int(opts.get("ssh_timeout", 20)) * 3)
         for cmd in cmds:
-            rows += parse(plat, cmd, c.send_command(cmd, read_timeout=wait))
-        if rows and plat in CHANNELS:                           # which of the local ports are members of a Port-Channel
+            said = c.send_command(cmd, read_timeout=wait)
+            rows += parse(plat, cmd, said)
+            if plat == "juniper_junos":
+                members = junos_members(said)
+        if (rows or tables) and plat in CHANNELS:                           # which of the local ports are members of a Port-Channel
             try:
                 members = channel_members(clichecks.etherchannels(c.send_command(CHANNELS[plat], read_timeout=wait)))
             except Exception:                                   # a device without Port-Channels, or one that refuses the command
@@ -137,10 +149,12 @@ def _cli_rows(dev):
             except Exception:                                   # a protocol the device does not run: its command errors or answers nothing
                 quiet.ignored()
         l3 += _read(lambda: routing.from_cli(plat, lambda cmd: c.send_command(cmd, read_timeout=wait)))
+        if tables:
+            l3 += macs.from_cli(plat, lambda cmd: c.send_command(cmd, read_timeout=wait), members)
     return rows, l3
 
 
-def _api_rows(dev):
+def _api_rows(dev, tables=False):
     import requests
     from core import proxy, tlsverify
     opts = db.runtime_options()
@@ -165,6 +179,7 @@ def _api_rows(dev):
             a.raise_for_status()
             return a.json()
         l3 += _read(lambda: routing.fortinet_networks(forti("system/interface?include_vlan=true"))) + _read(lambda: routing.fortinet_routes(forti("router/ipv4")))
+        l3 += _tables(lambda: macs.fortinet(forti("network/arp"))) if tables else []
         return parse_fortinet(r.json()), l3
     hdr = {"X-PAN-KEY": token}
     r = requests.get(f"{base}/api/", params={"type": "op", "cmd": "<show><lldp><neighbors>all</neighbors></lldp></show>"}, headers=hdr, **kw)
@@ -185,6 +200,7 @@ def _api_rows(dev):
         return a.text
     l3 += _read(lambda: routing.panos_networks(panos("<show><interface>logical</interface></show>")))
     l3 += _read(lambda: routing.panos_routes(panos("<show><routing><route></route></routing></show>")))
+    l3 += _tables(lambda: macs.panos(panos("<show><arp><entry name='all'/></arp></show>"))) if tables else []
     return parse_panos(r.text), l3
 
 
@@ -232,7 +248,7 @@ def unifi_console(dev):
                 quiet.ignored()
 
 
-def _unifi_rows(dev):
+def _unifi_rows(dev, tables=False):
     """(every managed device's LLDP neighbours, the gateway's networks and routes) from a console on the network."""
     key, rows, l3 = dev.get("key") or dev["name"], [], []
     with unifi_console(dev) as (ask, get, sites):
@@ -242,6 +258,8 @@ def _unifi_rows(dev):
             routers = unifi_routers(devices, key, dev.get("host") or "")
             if routers:
                 l3 += _read(lambda: routing.unifi(get, lambda path: ask(f"v2/api/{path}"), site, routers))
+            if tables:
+                l3 += _tables(lambda: macs.unifi(devices, get(f"s/{site}/stat/sta"), key, dev.get("host") or ""))
     return rows, [{"device": key, **r} for r in l3]
 
 
@@ -444,6 +462,12 @@ def parse_junos(text):
     return rows
 
 
+def junos_members(text):
+    """{port: the aggregated interface it is in} from the same table's Parent Interface."""
+    rows = (_JUNOS_ROW.match(line.strip()) for line in (text or "").splitlines())
+    return {re.sub(r"\.\d+$", "", m.group(1)): re.sub(r"\.\d+$", "", m.group(2)) for m in rows if m and re.match(r"^ae\d", m.group(2))}
+
+
 def parse_mikrotik(text):
     """`/ip neighbor print detail`: an entry per neighbour, 'key=value' pairs over one or more lines, a blank line between entries."""
     rows = []
@@ -461,12 +485,13 @@ def parse_mikrotik(text):
 # ---------------------------------------------------------------- asking many
 def collect(devices, workers=6, on_done=None):
     """Ask each device for its neighbours. Returns (Layer 2 rows, Layer 3 rows, errors) where errors is {device: message}. A row's
-    'from' is the inventory device that gave it (a console gives rows of the devices it manages)."""
-    rows, l3, errors = [], [], {}
+    'from' is the inventory device that gave it (a console gives rows of the devices it manages). With "Devices by MAC address" ticked the
+    switches' address tables are read too, and what they say is among the Layer 3 rows (core/macs.py)."""
+    rows, l3, errors, tables = [], [], {}, bool(db.get_setting("topology_macs"))
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         def one(d):
             with db.within(d.get("org")):                  # its SNMP settings and passwords are in its own organization
-                return discover(d)
+                return discover(d, True) if tables else discover(d)
         futs = {pool.submit(one, d): d.get("key") or d["name"] for d in devices}
         for f in as_completed(futs):
             name = futs[f]
@@ -478,6 +503,10 @@ def collect(devices, workers=6, on_done=None):
                 errors[name] = str(e)
             if on_done:
                 on_done(name)
+    found = [r for r in l3 if r.get("kind") == "table"]
+    if found:
+        give = {r["device"]: r["from"] for r in found}
+        l3 = [r for r in l3 if r.get("kind") != "table"] + [{**r, "from": give[r["device"]]} for r in macs.place(rows, found)]
     for r in rows:                                             # looked up here, off the window's thread: the full list of makers is 6 MB
         if _MAC.match(r.get("remote_name") or ""):
             r["remote_maker"] = oui.maker(r["remote_name"]) or (oui.maker(r["remote_port"]) if _MAC.match(r.get("remote_port") or "") else "")
@@ -701,10 +730,11 @@ def remember(rows, l3=(), errors=None):
     marking. The history has it too, when it found something else than the one before."""
     last_ = db.get_setting("topology_last")
     now = {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "rows": rows, "l3": list(l3), "errors": dict(errors or {})}
-    db.set_setting("topology_prev", last_ if isinstance(last_, dict) else None)
+    bare = lambda k: {**k, "l3": [r for r in k.get("l3") or [] if r.get("kind") != "macs"]}       # who is on a port comes and goes: only the latest is kept
+    db.set_setting("topology_prev", bare(last_) if isinstance(last_, dict) else None)
     db.set_setting("topology_last", now)
     kept = db.get_setting("topology_history") or []
-    for k in ([last_] if not kept and isinstance(last_, dict) else []) + [now]:
+    for k in ([bare(last_)] if not kept and isinstance(last_, dict) else []) + [bare(now)]:
         sig = _signature(k)
         if (k.get("rows") or k.get("l3")) and (not kept or kept[-1]["sig"] != sig):
             packed = base64.b64encode(zlib.compress(json.dumps({"rows": k.get("rows") or [], "l3": k.get("l3") or []}, default=list).encode())).decode()
@@ -927,6 +957,10 @@ def caption(name, info, drop_domain=True):
     """(what a tile is called, its MAC address when that is not it): a neighbour that gave only an address goes by its maker."""
     if info.get("net"):
         return info["title"], ""
+    if info.get("many"):
+        return info["many"], ""
+    if info.get("said") and _MAC.match(name):
+        return short_name(info["said"], drop_domain), name
     if info.get("maker") and _MAC.match(name):
         return f"{info['maker']} device", name
     return short_name(name, drop_domain), ""
@@ -937,8 +971,9 @@ def label_of(name, nodes):
     if (nodes.get(name) or {}).get("net"):
         info = nodes[name]
         return " ".join(dict.fromkeys(x for x in (info["title"], info["subnet"]) if x))
-    who, mac = caption(name, nodes.get(name) or {}, False)
-    return f"{who} {mac}" if mac else db.label(name)
+    info = nodes.get(name) or {}
+    who, mac = caption(name, info, False)
+    return f"{who} {mac}" if mac else who if info.get("many") else db.label(name)
 
 
 def short_name(name, drop_domain=True):
