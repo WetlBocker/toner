@@ -15,13 +15,17 @@ from PySide6.QtWidgets import QApplication
 
 from ui import logo, themes
 
-bad = 0
+ok = bad = 0
 
 
-def check(name, ok, detail=""):
-    global bad
-    bad += not ok
-    print(("PASS  " if ok else "FAIL  ") + name + (f"   [{detail}]" if detail and not ok else ""))
+def check(name, cond, extra=""):
+    global ok, bad
+    if cond:
+        ok += 1
+        print("  ok  ", name)
+    else:
+        bad += 1
+        print("  FAIL", name, extra)
 
 
 app = QApplication.instance() or QApplication([])
@@ -61,5 +65,5 @@ def same(a, b):
 check("the icon file is today's logo (python -m ui.logo writes it)", all(same(im, logo.pixmap(s).toImage()) for s, im in images.items()))
 check("so is the picture", same(QImage(os.path.join(ROOT, "assets", "toner.png")), logo.pixmap(512).toImage()))
 
-print("ALL PASS" if not bad else f"{bad} FAILED")
+print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)
