@@ -570,9 +570,21 @@ class AssistantOverviewPage(QWidget):
         self.table.itemDoubleClicked.connect(lambda *_: self._open())
         self.table.itemSelectionChanged.connect(self._buttons)
         self.ask = lambda n: QMessageBox.question(self, "Delete conversation", f"Delete {'this conversation' if n == 1 else f'these {n} conversations'}?") == QMessageBox.StandardButton.Yes
-        self.refresh()
+        self._stale = True
+
+    def refresh_when_seen(self):
+        """Something here changed: read it again now if the page is on screen, else when it is next opened (it reads every organization's file)."""
+        self._stale = True
+        if self.isVisible():
+            self.refresh()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._stale:
+            self.refresh()
 
     def refresh(self):
+        self._stale = False
         provider = AI.provider_id()
         s = AI.state()
         self.provider.setText(f"<b>Provider:</b> {AI.PROVIDERS[provider]['label']}&nbsp;&nbsp;&nbsp;&nbsp;<b>Model:</b> {s.get('model') or AI.model_for(provider)}")
@@ -585,7 +597,7 @@ class AssistantOverviewPage(QWidget):
         else:
             self.connection.setText(f"<b>Connection:</b> checking…")
         every = store.every_org_totals()
-        total = store.all_totals()
+        total = store.add_up(every)
         limit = AI.spend_limit()
         here = store.month_totals()
         self.here.setText(f"<b>This organization this month:</b> {here['conversations']} conversation{'s' if here['conversations'] != 1 else ''}, "

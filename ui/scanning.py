@@ -12,7 +12,7 @@ from core import advisories, brand, db, reports, scope
 from core.threads import Thread
 from ui import chartspec, cvecheck
 from ui.theme import SPACE
-from ui.finder import listed_devices, shown_devices
+from ui.finder import shown_devices
 from drivers.base import SEVERITY
 from ui.results import ROLE, ResultsTab
 from ui.toast import toast
@@ -35,6 +35,7 @@ class ScanWorker(Thread):
 
 
 class ScanningTab(ResultsTab):
+    open_org = Signal(int)                     # Check CVEs in Global: go to this organization
     TITLE, RUN, RUN_TIP, COLUMNS_KEY = "Scanning", "Scan", "Looks up known vulnerabilities for the devices shown", "scanning_columns"
     HINT = ("No scans yet", "Choose devices and press Scan")
     CHIP_NOUN = ""
@@ -84,10 +85,25 @@ class ScanningTab(ResultsTab):
         """The Check CVEs dialog, for the devices shown; kept, so a check still running carries on while it is closed."""
         if self.cve_dialog is None:
             self.cve_dialog = cvecheck.CveCheckDialog(
-                lambda: scope.keep(shown_devices(listed_devices(self.funnel, enabled_only=True), self.find, self.funnel)), self)
+                lambda: scope.keep(shown_devices(db.list_devices(enabled_only=True), self.find, self.funnel)), self)
+            self.cve_dialog.open_org.connect(self.open_org_cves)
         self.cve_dialog.show()
         self.cve_dialog.raise_()
         self.cve_dialog.activateWindow()
+
+    def open_org_cves(self, org):
+        """A row of Check CVEs in Global was double-clicked: that organization's devices, one by one."""
+        dlg = self.cve_dialog
+        if org:
+            self.open_org.emit(org)
+        if db.home() == org and not dlg.running():             # (not when unsaved settings kept Toner where it was)
+            dlg.check(own=True)
+
+    def shutdown(self):
+        super().shutdown()
+        if self.cve_dialog is not None and self.cve_dialog.running():
+            self.cve_dialog.stop()
+            self.cve_dialog.worker.wait(5000)
 
     _vendors = {}                                   # device key -> vendor, read once per repopulate (a lookup per row loads every device)
 
@@ -95,8 +111,7 @@ class ScanningTab(ResultsTab):
         return advisories.advisory_url(r.check, self._vendors.get(r.device) or self._vendors.get(r.device.split("@@")[0], ""))
 
     def repopulate(self):
-        with db.including_archived():
-            devs = db.list_devices()
+        devs = db.list_devices()
         self._vendors = {d["key"]: d.get("vendor") or "" for d in devs}
         self._vendors.update({d["name"]: d.get("vendor") or "" for d in devs if d["name"] not in self._vendors})
         self._lazy = {}

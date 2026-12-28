@@ -43,8 +43,11 @@ def names():
 def audit_rows():
     """Every organization's audit lines (an action is logged in the file of the organization being looked at)."""
     db.set_home(0)
-    with db.including_archived(True):
-        return [f"{r['action']} {r['detail']}" for r in audit.recent(500)]
+    out = []
+    for org in db.each_org(archived=True):
+        with db.within(org):
+            out += [f"{r['action']} {r['detail']}" for r in audit.recent(500) if r["org"] == org]
+    return out
 
 
 page = OP.OrganizationsPage()

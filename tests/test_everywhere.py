@@ -60,8 +60,6 @@ with db.everywhere():
     check("the devices of every organization that is not archived", sorted(d["key"] for d in db.list_devices()) == sorted(["edge", "hq-fw", f"edge@@{acme}", f"acme-sw@@{acme}", f"bolt-core@@{bolt}"]),
           [d["key"] for d in db.list_devices()])
     check("their results, keyed apart", {r["device"] for r in db.latest_results()[0]} == {"edge", "hq-fw", f"edge@@{acme}", f"acme-sw@@{acme}", f"bolt-core@@{bolt}"})
-    check("the archived one too when asked", any(d["org"] == old for d in (lambda: [db.including_archived().__enter__(), db.list_devices()][1])()))
-    db._local.archived = False
     with db.within(acme):
         check("a within inside it wins: Acme's own and the Shared one", sorted(d["key"] for d in db.list_devices()) == ["acme-sw", "edge", "hq-fw"] and not db.everything(), [d["key"] for d in db.list_devices()])
     check("...and it is back afterwards", db.everything() and db.several() and db.target() == 0)

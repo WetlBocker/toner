@@ -10,7 +10,7 @@ from ui import theme
 from ui.kit import CommandBar
 from ui.widgets import EmptyHint, filling, remember_sizes
 from ui.panels import fit_rows
-from ui.finder import FilterButton, SearchBox, device_sections, listed_devices, shown_devices, wants_archived
+from ui.finder import FilterButton, SearchBox, device_sections, shown_devices
 from ui.toast import toast
 from ui import status as st
 
@@ -123,7 +123,7 @@ class ConfigsTab(QWidget):
         self.versions = []
         self.find = SearchBox("Search devices", "Type part of a name, address, vendor, location, tag or detail. Several words must all match.",
                               page=self)
-        self.funnel = FilterButton(lambda: device_sections(listed_devices(self.funnel)))
+        self.funnel = FilterButton(lambda: device_sections(db.list_devices()))
         self.find.textChanged.connect(lambda _t: self.refresh())
         self.funnel.changed.connect(self.refresh)
         self.run_btn = QPushButton("Back up now")
@@ -137,8 +137,8 @@ class ConfigsTab(QWidget):
         self.status = QLabel("")
         self.status.setProperty("muted", True)
 
-        self.devs = QTableWidget(0, 6)
-        self.devs.setHorizontalHeaderLabels(["Device", "Vendor", "Versions", "Last backup", "State", "Organization"])
+        self.devs = QTableWidget(0, 5)
+        self.devs.setHorizontalHeaderLabels(["Device", "Vendor", "Versions", "Last backup", "State"])
         self.vers = QTableWidget(0, 4)
         self.vers.setMinimumHeight(180)                # tall enough for its empty message, wrapped, and its button
         self.vers.setHorizontalHeaderLabels(["Taken", "Size", "Lines", "Change"])
@@ -153,7 +153,7 @@ class ConfigsTab(QWidget):
         hh = self.devs.horizontalHeader()
         hh.setStretchLastSection(False)
         for col, mode in ((0, hh.ResizeMode.ResizeToContents), (1, hh.ResizeMode.Stretch), (2, hh.ResizeMode.ResizeToContents),
-                          (3, hh.ResizeMode.ResizeToContents), (4, hh.ResizeMode.ResizeToContents), (5, hh.ResizeMode.ResizeToContents)):
+                          (3, hh.ResizeMode.ResizeToContents), (4, hh.ResizeMode.ResizeToContents)):
             hh.setSectionResizeMode(col, mode)
         self.devs.fit_keep = (0, 4)                    # (ui.tablefit) the device's name and its state are read first
         self.devs.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -224,12 +224,10 @@ class ConfigsTab(QWidget):
     # ---------- the device list
     def refresh(self):
         keep = self.current_device()
-        every = listed_devices(self.funnel)
+        every = db.list_devices()
         devs = shown_devices(every, self.find, self.funnel)
-        with db.including_archived(wants_archived(self.funnel)):
-            info = backup.summary()
+        info = backup.summary()
         self.names = [d["key"] for d in devs]
-        self.devs.setColumnHidden(5, not db.several())        # the Organization column: Global lists every organization
         self.devs.blockSignals(True)
         with filling(self.devs):
             self.devs.setRowCount(len(devs))
@@ -238,7 +236,7 @@ class ConfigsTab(QWidget):
                 state = ("not supported" if not backup.supported(d) else
                          {"error": "last backup FAILED", "changed": "changed", "new": "ok", "unchanged": "ok"}.get(s.get("status"), "never backed up"))
                 for j, v in enumerate([d["name"], display.vendor_name(d["vendor"]), str(s.get("versions", 0)),
-                                       (s.get("last", "") or "")[:16], state, db.org_name(d["org"])]):
+                                       (s.get("last", "") or "")[:16], state]):
                     it = QTableWidgetItem(v)
                     if j == 4 and state == "last backup FAILED":
                         it.setForeground(st.qink("FAIL"))
@@ -357,7 +355,7 @@ class ConfigsTab(QWidget):
     def _start(self, labels, scheduled, only=None, among=None):
         if self.running():
             return
-        devices = [d for d in listed_devices(self.funnel, enabled_only=True) if db.in_groups(d, labels) and (only is None or d["key"] == only)
+        devices = [d for d in db.list_devices(enabled_only=True) if db.in_groups(d, labels) and (only is None or d["key"] == only)
                    and (among is None or d["key"] in among)]
         if scheduled:                                        # a schedule covers the organization's own devices (Global's: its own and Shared)
             devices = [d for d in devices if d.get("org", db.home()) == db.home()]

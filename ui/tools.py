@@ -51,10 +51,9 @@ class DevicePicker(QComboBox):
     @staticmethod
     def entries():
         """(label, device) for every device listed: read once by Tools and handed to each of its pickers."""
-        several = db.several()
         out = []
         for d in db.list_devices():
-            place = " / ".join(x for x in ((db.org_name(d["org"]) if several else ""), db.path_of(d)) if x)    # Global: whose it is
+            place = db.path_of(d)
             out.append((f"{d['name']}  —  {d['host']}" + (f"   [{place}]" if place else ""), d))
         return out
 

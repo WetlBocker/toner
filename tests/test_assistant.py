@@ -426,6 +426,7 @@ check("the transcript: the question, the step as it happened, the answer and a l
       and panel.entries[2][1].strip() == "You are looking at core-sw1, which is failing." and panel.entries[3][1] == "2,000 tokens in, 200 out, USD 0.01", panel.entries)
 screen_seen = made[0].seen[1][1][2]["content"][0]["content"]
 check("the tool got what was on screen when Send was pressed: Inventory in Acme with core-sw1 selected", '"section": "Inventory"' in screen_seen and '"organization": "Acme Charter Schools"' in screen_seen and "core-sw1" in screen_seen, screen_seen[:200])
+w.automation.assistant_page.refresh()
 check("the conversation was created in Acme's file and the Automation/AI page lists it", panel.conv_id() is not None and panel.conv_id() in [r["id"] for r in store.list_conversations()] and panel.conv_id() in [r["id"] for r in w.automation.assistant_page.rows])
 check("Send and the input are back", panel.send_btn.isEnabled() and not panel.stop_btn.isEnabled() and panel.input.toPlainText() == "")
 w.set_org(globex); settle()

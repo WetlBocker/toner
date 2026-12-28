@@ -216,6 +216,7 @@ class DashboardTab(QWidget):
     attention_count = Signal(int, int, str)      # devices needing attention, how many of them fail, and that in words (the badge on Results)
     action = Signal(str)                  # a step of the getting-started card: add, scan, notify
     open_org = Signal(int)                    # an organization's row was used: switch Toner to it
+    open_found = Signal(int, str)            # Find a device: open the device of that name in that organization
     check_orgs = Signal(list)                 # Check organizations: run the checks of these now
     tool_requested = Signal(str, dict)    # Needs attention's menu > Open in Tools: 'ping' | 'mtr' | 'tls' | 'snmp', the device
 
@@ -255,6 +256,7 @@ class DashboardTab(QWidget):
             grid.addWidget(c)
         self._last = self._held = ""                                    # the newest run, and the words about maintenance after it
         self.above = False                                              # Global with organizations: the cards add all of them up
+        self.finder = None                                              # the Find a device window, once it has been opened
         self.cards["devices"].clicked.connect(lambda: self.org_board.sort_by("devices") if self.above else self.goto.emit("Inventory"))
         for k, what, column in (("ok", "healthy", ""), ("warn", "warn", "warned"), ("fail", "fail", "failing")):
             self.cards[k].clicked.connect(lambda _=False, w=what, c=column: self.org_board.sort_by(c) if self.above else self.show_results.emit(w))
@@ -368,7 +370,16 @@ class DashboardTab(QWidget):
         self.check_orgs_btn = QPushButton("Check organizations")
         self.check_orgs_btn.setToolTip("Choose organizations and run their checks now")
         self.check_orgs_btn.clicked.connect(self._check_orgs)
-        self.org_panel = panel("Organizations", self.org_board, self.check_orgs_btn)
+        self.find_btn = QPushButton("Find a device")
+        self.find_btn.setToolTip("Look for a device by name or address in every organization")
+        self.find_btn.clicked.connect(self.find_device)
+        org_buttons = QWidget()
+        ob = QHBoxLayout(org_buttons)
+        ob.setContentsMargins(0, 0, 0, 0)
+        ob.setSpacing(SPACE["control"])
+        ob.addWidget(self.find_btn)
+        ob.addWidget(self.check_orgs_btn)
+        self.org_panel = panel("Organizations", self.org_board, org_buttons)
         self.org_board.counted.connect(self.org_panel.count.setText)
         self.org_board.totals.connect(self._totals)
         self.org_panel.hide()
@@ -781,6 +792,13 @@ class DashboardTab(QWidget):
             for label, hours in (("1 hour", 1), ("4 hours", 4), ("24 hours", 24), ("7 days", 168)):
                 sm.addAction(label, lambda h=hours: self._put_aside(h))
         return m
+
+    def find_device(self):
+        from ui.finddevice import FindDevice
+        if self.finder is None:
+            self.finder = FindDevice(self)
+            self.finder.open_device.connect(self.open_found)
+        self.finder.popup()
 
     def _check_orgs(self):
         from ui.checkorgs import CheckOrgs

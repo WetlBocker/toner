@@ -39,6 +39,23 @@ def choice_file(choice):
     return db.GLOBAL if choice in (GLOBAL_ONLY_CHOICE, SHARED_CHOICE) else int(choice)
 
 
+def went_to(message, where, open_org, what="", noun="device", verb="Added"):
+    """`message` (an InlineMessage) says that things went to other organizations than the one on screen, where they are not listed:
+    "Added edge-fw to Acme.", with a button that opens each. where: {organization: how many}; `what`: the name of the one that went, or {organization: a name there}."""
+    name = what.get if isinstance(what, dict) else lambda _o: what
+    where = {o: n for o, n in where.items() if n and o is not None and o != db.home()}
+    if not where:
+        message.clear()
+        return
+    most = sorted(where, key=lambda o: -where[o])
+    parts = [f"{name(o) or f'1 {noun}' if where[o] == 1 else f'{where[o]:,} {noun}s'} to {db.org_name(o)}" for o in most[:3]]
+    if len(most) > 3:
+        parts.append(f"the rest to {len(most) - 3} more organization{'s' if len(most) > 4 else ''}")
+    text = f"{verb} " + (", ".join(parts[:-1]) + " and " if parts[1:] else "") + parts[-1] + "."
+    find = name(most[0]) or "" if len(most) == 1 and where[most[0]] == 1 else ""
+    message.say("ok", text, [(f"Open {db.org_name(o)}", lambda o=o: open_org(o, find)) for o in most[:3]])
+
+
 class OrgField(QComboBox):
     """The field for a Settings item (credential profile, custom check, maintenance window). An item being edited stays in its
     organization; one of Global's can still be made Shared or not."""

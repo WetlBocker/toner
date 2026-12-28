@@ -480,7 +480,7 @@ class AutomationTab(QWidget):
 
     def refresh(self):
         self.playbooks.refresh()
-        self.assistant_page.refresh()
+        self.assistant_page.refresh_when_seen()
 
     def screen_context(self):
         """What the Assistant is told about this section: the playbook or run being looked at."""

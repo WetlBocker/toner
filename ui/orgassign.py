@@ -162,7 +162,7 @@ def choose(rows, parent=None, created=None):
     """The organization for each row, or None when the person cancels. Asked in Global when there are organizations, or folders that
     could become organizations; otherwise everything goes to the one being written to (no question is asked). The names of the
     organizations made on the way are added to `created`."""
-    if not db.everything() or not (db.several() or any(folder for _n, folder, _w in rows)):
+    if not db.in_global() or not (db.above_orgs() or any(folder for _n, folder, _w in rows)):
         return [None] * len(rows)
     dlg = OrgAssignDialog(rows, parent)
     if not dlg.exec():

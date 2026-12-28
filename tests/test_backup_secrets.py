@@ -156,7 +156,9 @@ check("a secret that doesn't open: the masked body", backup.get_text(row2["id"],
     [r for r in rows(DBS[0]) if r["id"] == row2["id"]][0]))
 
 # ---------------------------------------------------------------- moving a device to another organization
-orgs.move_devices([d for d in db.list_devices() if d["name"] == "a-sw"], globex)
+with db.within(acme):
+    mine = [d for d in db.list_devices() if d["name"] == "a-sw"]
+orgs.move_devices(mine, globex)
 with db.within(globex):
     moved = backup.list_backups("a-sw")
 check("moved: both versions in Globex's file, with their secrets", len(moved) == 2 and all(v["has_secret"] for v in moved), moved)

@@ -33,7 +33,7 @@ def dev(name, host):
 
 
 ster, sg = orgs.create("Stericycle", "STER"), orgs.create("SG360", "SG")
-NAMES = {ster: ("ster-fw", "ster-sw1"), sg: ("sg-core", "sg-sw1")}
+NAMES = {db.GLOBAL: ("own-fw", "own-sw1"), ster: ("ster-fw", "ster-sw1"), sg: ("sg-core", "sg-sw1")}
 for org, names in NAMES.items():
     with db.within(org):
         for i, n in enumerate(names):
@@ -68,10 +68,10 @@ def shown():
 
 
 def expect(org):
-    names = set(NAMES[org]) if org else {n for ns in NAMES.values() for n in ns}
-    return {"inventory": names, "results": names, "history devices": names, "configs": names,
-            "history rows": names,
-            "sessions": {f"{NAMES[org][0]}-ssh"} if org else {f"{ns[0]}-ssh" for ns in NAMES.values()}}
+    """Each organization's sections, and Global's, list their own rows only."""
+    names = set(NAMES[org])
+    return {"inventory": names, "results": names, "history devices": names, "configs": names, "history rows": names,
+            "sessions": {f"{NAMES[org][0]}-ssh"}}
 
 
 def every_section(tag, org):
@@ -102,16 +102,21 @@ w.set_org(sg); app.processEvents()
 check("the search box is cleared on a switch", w.inventory.search.text() == "")
 every_section("SG360 after a search in Stericycle", sg)
 
-print("== removing or archiving an organization from Global redraws the lists (1.6.10 left its rows on screen)")
+def cards():
+    """The organizations with a card on the Overview."""
+    w.go("Overview"); app.processEvents()
+    return {o for o, _n, _c in w.dashboard.org_board.listed if o}
+
+
+print("== removing or archiving an organization from Global redraws the Overview's cards (1.6.10 left its rows on screen)")
 w.set_org(0); app.processEvents()
 orgs.set_archived(ster, True); w.settings.orgs_changed.emit(); app.processEvents()
-got = shown()
-check("an archived organization's devices and sessions leave the Global lists",
-      not any(n.startswith("ster-") for n in got["inventory"] | got["sessions"]), (sorted(got["inventory"]), sorted(got["sessions"])))
+check("an archived organization's card leaves the Overview", cards() == {sg}, cards())
+every_section("with Stericycle archived", 0)
 orgs.set_archived(ster, False); w.settings.orgs_changed.emit(); app.processEvents()
-check("restoring it brings them back", shown()["inventory"] == expect(0)["inventory"])
+check("restoring it brings the card back", cards() == {ster, sg}, cards())
 orgs.remove(sg); w.settings.orgs_changed.emit(); app.processEvents()
-NAMES.pop(sg)
+check("a removed organization's card goes", cards() == {ster}, cards())
 every_section("after removing SG360 from Global", 0)
 
 w.close()

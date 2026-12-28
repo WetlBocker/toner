@@ -71,7 +71,7 @@ class SessionDialog(QDialog):
         self.org_pick = QComboBox()
         org_choices(self.org_pick, self.session if self.session.get("id") else None, org)
         self.org_pick.setToolTip("Which organization the session belongs to. Shared sessions are seen by every organization.")
-        if self.session.get("id") and not db.everything():
+        if self.session.get("id") and not db.in_global():
             self.org_pick.setEnabled(False)
         self._org_was = choice_file(self.org_pick.currentData())
         self.org_pick.currentIndexChanged.connect(self._org_changed)
@@ -757,6 +757,7 @@ class PoppedWindow(QWidget):
 
 
 class SessionsTab(QWidget):
+    open_org = Signal(int, str)                  # look at another organization ("": its list)
     logs_changed = Signal()
 
     def __init__(self):
@@ -888,6 +889,8 @@ class SessionsTab(QWidget):
         left.setMinimumWidth(240)
         lay = QVBoxLayout(self)
         lay.addWidget(self.bar)
+        self.elsewhere = InlineMessage()                 # a session just went to another organization: which, and a button that opens it
+        lay.addWidget(self.elsewhere)
         lay.addWidget(split, 1)
         self.list_btn.clicked.connect(lambda: self.show_list(not self.left.isVisibleTo(self)))
         self.split_btn.toggled.connect(self._split_toggled)
@@ -955,7 +958,7 @@ class SessionsTab(QWidget):
         """Sessions of the organization being looked at can be changed here; Shared ones (from an organization) and archived ones cannot."""
         if org in db.archived_ids():
             return False
-        return db.everything() or org == db.home()
+        return org == db.home()
 
     def selected_org(self):
         found = {self.org_of(i) for i in self.tree.selectedItems()}
@@ -973,14 +976,13 @@ class SessionsTab(QWidget):
         all_sessions = sessions.list_sessions()
         by_host = {d["host"].lower(): d["name"] for d in db.list_devices() if d.get("host")}
         kinds = {s["kind"] for s in all_sessions}
-        from ui.finder import org_section
         devs = sorted({self.device_of(s, by_host) for s in all_sessions} - {""}, key=str.lower)
-        return org_section() + [x for x in (Section("type", "Type", [(KIND_TEXT.get(k, k), k) for k, *_ in sessions.KINDS if k in kinds]),
-                                            Section("device", "Device", [(d, d) for d in devs])) if x.options]
+        return [x for x in (Section("type", "Type", [(KIND_TEXT.get(k, k), k) for k, *_ in sessions.KINDS if k in kinds]),
+                            Section("device", "Device", [(d, d) for d in devs])) if x.options]
 
     def refresh(self, *_):
         want = bool(self.search.words()) or self.funnel.active()
-        kinds, devices, picked = self.funnel.selected("type"), self.funnel.selected("device"), self.funnel.selected("org")
+        kinds, devices = self.funnel.selected("type"), self.funnel.selected("device")
         by_host = {d["host"].lower(): d["name"] for d in db.list_devices() if d.get("host")} if devices else {}
         keep = [(self.kind_of(i), self.org_of(i)) for i in self.tree.selectedItems()]
         me = db.target()
@@ -994,51 +996,30 @@ class SessionsTab(QWidget):
         shown = [0]
 
         def chosen(s, paths):
-            if picked and s["org"] not in picked:
-                return False
             if kinds and s["kind"] not in kinds or devices and self.device_of(s, by_host) not in devices:
                 return False
-            return self.search.matches(s["name"], s["host"], paths.get(s["folder_id"], ""), KIND_TEXT.get(s["kind"], ""),
-                                       db.org_name(s["org"]) if db.several() else "")
+            return self.search.matches(s["name"], s["host"], paths.get(s["folder_id"], ""), KIND_TEXT.get(s["kind"], ""))
 
-        def branch(title, key, org, tip=""):
-            node = QTreeWidgetItem([title, "", ""])
-            node.setData(0, ROLE, key)
-            self.payload[key] = {"org": org}
-            node.setFont(0, bold)
-            node.setIcon(0, self._folder_icon())
-            node.setToolTip(0, tip)
-            node.setFlags((node.flags() | Qt.ItemFlag.ItemIsDropEnabled) & ~Qt.ItemFlag.ItemIsDragEnabled)
-            self.tree.addTopLevelItem(node)
-            return node
-
-        if db.several():                                   # Global: a branch per organization
-            from core import orgs
-            files = [db.GLOBAL] + [o["id"] for o in orgs.list_orgs(archived=False)]
-            for org in files:
-                if picked and org not in picked:
-                    continue
-                with db.within(org):
-                    folders, paths = sessions.list_folders(), sessions.folder_paths()
-                mine = [x for x in all_sessions if x["org"] == org and chosen(x, paths)]
-                if want and not mine:
-                    continue
-                node = branch(f"{db.org_name(org)}  ({len(mine)})", f"org:{org}", org)
-                self._fill_tree(node, folders, mine, org, want, bold, shown)
-                node.setExpanded(f"org:{org}" in self.expanded or bool(want))
-        else:
-            paths = sessions.folder_paths()
-            own = [x for x in all_sessions if x["org"] == me and chosen(x, paths)]
-            self._fill_tree(None, sessions.list_folders(), own, me, want, bold, shown)
+        paths = sessions.folder_paths()
+        own = [x for x in all_sessions if x["org"] == me and chosen(x, paths)]
+        self._fill_tree(sessions.list_folders(), own, me, want, bold, shown)
+        if me != db.GLOBAL:
             with db.within(db.GLOBAL):
                 gpaths = sessions.folder_paths()
             shared = [x for x in all_sessions if x["org"] != me and chosen(x, gpaths)]
             if shared:
-                node = branch(f"Shared  ({len(shared)})", f"org:{db.GLOBAL}", db.GLOBAL, "Sessions Global shares with every organization. They are changed from Global.")
+                node, key = QTreeWidgetItem([f"Shared  ({len(shared)})", "", ""]), f"org:{db.GLOBAL}"
+                node.setData(0, ROLE, key)
+                self.payload[key] = {"org": db.GLOBAL}
+                node.setFont(0, bold)
+                node.setIcon(0, self._folder_icon())
+                node.setToolTip(0, "Sessions Global shares with every organization. They are changed from Global.")
+                node.setFlags((node.flags() | Qt.ItemFlag.ItemIsDropEnabled) & ~Qt.ItemFlag.ItemIsDragEnabled)
+                self.tree.addTopLevelItem(node)
                 for x in sorted(shared, key=lambda x: x["name"].lower()):
                     node.addChild(self._session_item(x, db.GLOBAL))
                     shown[0] += 1
-                node.setExpanded(f"org:{db.GLOBAL}" in self.expanded or bool(want))
+                node.setExpanded(key in self.expanded or bool(want))
         for it in self._all_items():
             if (self.kind_of(it), self.org_of(it)) in keep:
                 it.setSelected(True)
@@ -1060,8 +1041,8 @@ class SessionsTab(QWidget):
         item.setFlags((item.flags() | Qt.ItemFlag.ItemIsDragEnabled) & ~Qt.ItemFlag.ItemIsDropEnabled)
         return item
 
-    def _fill_tree(self, top, folders, found, org, want, bold, shown):
-        """One organization's session folders and sessions, under `top` (None: at the top of the list)."""
+    def _fill_tree(self, folders, found, org, want, bold, shown):
+        """The session folders and sessions at the top of the list."""
         known = {f["id"] for f in folders}
         kids, by_folder = {}, {}
         for f in folders:
@@ -1092,7 +1073,7 @@ class SessionsTab(QWidget):
                 add(self._session_item(x, org))
                 shown[0] += 1
 
-        fill(top, None)
+        fill(None, None)
 
     def _folder_icon(self):
         from ui import icons, theme
@@ -1265,7 +1246,7 @@ class SessionsTab(QWidget):
         except ValueError as e:
             QMessageBox.warning(self, "New folder", str(e))
             return None
-        self.expanded.update({self._ek(org, fid)} | ({self._ek(org, parent)} if parent else set()) | ({f"org:{org}"} if db.several() else set()))
+        self.expanded.update({self._ek(org, fid)} | ({self._ek(org, parent)} if parent else set()))
         self._keep_open()
         with db.within(org):
             audit.log("session folder created", sessions.folder_paths().get(fid, name))
@@ -1357,9 +1338,8 @@ class SessionsTab(QWidget):
     # ---------------------------------------------------------------- creating, changing, removing
     def new_session(self, kind="ssh", prefill=None):
         from ui.orgfield import GLOBAL_ONLY_CHOICE
-        org = self.selected_org() if db.several() and self.tree.selectedItems() else None
-        pre = None if org is None else (GLOBAL_ONLY_CHOICE if org == db.GLOBAL else org)
-        dlg = SessionDialog(prefill, kind, self, folder_id=self.current_folder() if org is None or org == db.target() or db.several() else None, org=pre)
+        pre = GLOBAL_ONLY_CHOICE if db.in_global() and self.tree.selectedItems() else None       # into the folder picked in Global's list
+        dlg = SessionDialog(prefill, kind, self, folder_id=self.current_folder(), org=pre)
         dlg.exec()
         if dlg.action:
             self._after_dialog(dlg)
@@ -1414,6 +1394,8 @@ class SessionsTab(QWidget):
                 self._keep_open()
             with db.within(org):
                 audit.log("session saved", f"{v['kind']} {v['name']}")
+            from ui.orgfield import went_to
+            went_to(self.elsewhere, {org: 1}, self.open_org.emit, v["name"], noun="session", verb="Moved" if old is not None else "Added")
         self.refresh()
         if dlg.action == "connect":
             spec = self._spec(v, pw, saved_id)

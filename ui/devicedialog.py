@@ -194,8 +194,8 @@ class DeviceDialog(QDialog):
         self.org_pick = QComboBox()
         org_choices(self.org_pick, self.dev if dev else None, org)
         self.org_pick.setToolTip("Which organization the device belongs to. Shared devices are seen by every organization.")
-        if dev and not db.everything():
-            self.org_pick.setEnabled(False)                     # moved between organizations from Global
+        if dev and not db.in_global():
+            self.org_pick.setEnabled(False)                     # (its list has Move to organization...)
         self._org_was = choice_file(self.org_pick.currentData())
         self.org_pick.currentIndexChanged.connect(self._org_changed)
         self.page_general, self.form = page((("Organization", self.org_pick), ("Name", self.name), ("Vendor", self.vendor), ("Folder", self.folder),

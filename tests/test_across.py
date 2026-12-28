@@ -87,13 +87,7 @@ save(db.GLOBAL, [
 save(acme, [Result("b", "cpu", "OK", "60%", numeric=60.0),
             Result("b", "certificates", "WARN", "20 days", numeric=20.0, items=[item("CN=b", 20.0, expires="2026-11-29", where="store")])],
      timedelta(hours=2))
-old = orgs.create("Old", "old")
-dev("o1", "windows", org=old)
-save(old, [Result("o1", "cpu", "OK", "12%", numeric=12.0)], timedelta(hours=1))
-orgs.set_archived(old, True)
 db.set_home(db.GLOBAL)
-bk = db.dkey("b", acme)
-check("the organization's device is keyed for Global", bk != "b" and "@@" in bk, bk)
 
 w = H.HistoryTab()
 w.resize(1500, 900)                     # (the charts are a third of the page: wide enough that every dial is in view, and so drawn)
@@ -124,8 +118,8 @@ db.latest_items = lambda *a: calls.append(a) or real_latest_items(*a)
 print("== gauges")
 pick("cpu")
 got = gauges()
-check("cpu: one gauge per device, worst first, Global keys labelled with their organization",
-      got[0] == ("w2", 95.0) and sorted(got[1:]) == sorted([("w1", 30.0), ("asa", 5.0), ("b (Acme)", 60.0)]) and len(got) == 4, got)
+check("cpu: one gauge per device, worst first, Global's own devices only",
+      got[0] == ("w2", 95.0) and sorted(got[1:]) == sorted([("w1", 30.0), ("asa", 5.0)]) and len(got) == 3, got)
 check("the switch has the approved labels", [w.compare_switch.itemText(i) for i in range(w.compare_switch.count())]
       == ["Latest", "7-day average", "30-day average", "90-day average"] and w.compare_switch.isVisibleTo(w))
 check("gauges sit in a wrapping grid", all(isinstance(g.parentWidget().layout(), H.FlowLayout) for g in w.compare_gauges))
@@ -134,7 +128,7 @@ check("a gauge carries the device's warn and fail marks", w.compare_gauges[0].vi
 pick("cpu", 1)
 avg = db.average_per_device(["cpu"], 7)
 got = dict(gauges())
-check("7-day average: the averages average_per_device gives", got == {"w1": round(avg["w1"], 1), "w2": round(avg["w2"], 1), "asa": 5.0, "b (Acme)": 60.0}
+check("7-day average: the averages average_per_device gives", got == {"w1": round(avg["w1"], 1), "w2": round(avg["w2"], 1), "asa": 5.0}
       and got["w1"] == 25.0, (got, avg))
 pick("cpu", 2)
 check("30-day average reaches the older row", dict(gauges())["w1"] == 20.0, gauges())
@@ -178,9 +172,9 @@ check("antivirus: a table, Device, Value, Checked", t is not None and headers(t)
       and sorted(r["value"] for r in t.rows) == ["Defender, 9 days old", "Defender, up to date"] and not w.compare_switch.isVisibleTo(w), t and headers(t))
 pick("certificates")
 t = w.compare_table
-check("certificates: a row per certificate, across certificate and certificates, both organizations",
+check("certificates: a row per certificate, across certificate and certificates, Global's own devices only",
       headers(t) == ["Device", "Certificate", "Expires", "Days left", "Found in"]
-      and sorted((r["device"], r["name"], r.get("where")) for r in t.rows) == [("b (Acme)", "CN=b", "Certificate store"), ("w1", "CN=w1", "Certificate store"),
+      and sorted((r["device"], r["name"], r.get("where")) for r in t.rows) == [("w1", "CN=w1", "Certificate store"),
                                                                            ("w1", "CN=w1-old", "Certificate store"), ("w1", "w1.example", "Port 443")],
       t and (headers(t), t.rows))
 pick("environment")
@@ -236,13 +230,6 @@ check("scrolled down, every gauge is drawn", all(g.view is not None for g in w.c
 w.compare_area.setMinimumHeight(0)
 w.compare_area.setMaximumHeight(16777215)
 
-print("== archived organizations, when the funnel picks them")
-w.funnel.set("org", {old})
-QApplication.processEvents()
-pick("cpu")
-check("their devices' gauges show too", gauges() == [("o1 (Old)", 12.0)], gauges())
-w.funnel.clear()
-QApplication.processEvents()
 print("== the search box narrows the devices")
 w.find.setText("w2")
 QApplication.processEvents()

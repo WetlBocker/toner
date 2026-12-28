@@ -335,15 +335,16 @@ check("Test says what Cisco and NVD answered", A.test("cid-1", "sec-1", "nvd-k")
 print("== stored per organization, read like results")
 db.set_home(db.GLOBAL)
 all_rows = A.scan_all(db.list_devices())
+with db.within(acme): acme_rows = A.scan_all(db.list_devices()); db.save_scan(acme_rows)
 sid = db.save_scan(all_rows)
 stored, at = db.latest_scan_results()
-check("Global's latest scan holds every device of the view, keyed by organization", {r["device"] for r in stored} == {"c9300", "old-rtr", "edge-fw", "mt", "pc", db.dkey("acme-sw", acme)} and at[:2] == "20", {r["device"] for r in stored})
+check("Global's latest scan holds its own devices only", {r["device"] for r in stored} == {"c9300", "old-rtr", "edge-fw", "mt", "pc"} and at[:2] == "20", {r["device"] for r in stored})
 with db.within(acme):
     with db.connect() as c:
         own = c.execute("SELECT COUNT(*) FROM scan_results").fetchone()[0]
 with db.connect() as c:
     here = c.execute("SELECT COUNT(*) FROM scan_results").fetchone()[0]
-check("the organization's rows went to its own file, Global's to Global's", own == 6 and here == len(all_rows) - 6, (own, here))
+check("the organization's rows went to its own file, Global's to Global's", own == len(acme_rows) == 6 and here == len(all_rows), (own, here))
 db.save_run([Result("c9300", "cpu", "OK", "3%")])
 check("health views do not see scan rows", all(r["check_name"] == "cpu" for r in db.latest_results()[0] if r["device"] == "c9300"))
 db.set_home(acme)
@@ -355,7 +356,7 @@ import ui.scanning as S
 tab = S.ScanningTab(); tab.resize(1000, 600); tab.show(); app.processEvents()
 check("laid out like Results, with its own words", tab.header.title.text() == "Scanning" and tab.run_btn.text() == "Scan" and tab.export_btn.text() == "Export..."
       and [a.text() for a in tab.export_btn.menu().actions()] == ["CSV", "HTML report", "PDF report"] and not tab.schedule_note.isVisible())
-check("it opens on the latest stored scan", tab.stored and tab.summary.text().startswith("Latest scan of 6 devices") and tab.summary.text().endswith("Scan again for fresh ones."), tab.summary.text())
+check("it opens on the latest stored scan", tab.stored and tab.summary.text().startswith("Latest scan of 5 devices") and tab.summary.text().endswith("Scan again for fresh ones."), tab.summary.text())
 tab.charts_btn.setChecked(True); tab.resize(1280, 700); app.processEvents(); tab.draw_charts()
 import ui.chartspec as cs_mod
 pal = cs_mod.palette(); opt = tab.cvss_chart._builder(pal); ser = opt["series"][0]
@@ -441,9 +442,11 @@ check("...and asks for that device", asked == [["edge-fw"]], asked)
 inv.table.clearSelection(); it = item_named("Core"); it.setSelected(True); inv.table.setCurrentItem(it); inv.show_menu(inv.table.visualItemRect(it).center())
 asked.clear(); next(x for x in captured["menu"].actions() if x.text() == "Scan for vulnerabilities").trigger()
 check("a folder offers it for the devices in it", asked == [["c9300"]], asked)
-inv.table.clearSelection(); it = item_named("Acme Charter"); it.setSelected(True); inv.table.setCurrentItem(it); inv.show_menu(inv.table.visualItemRect(it).center())
+db.set_home(acme); inv.refresh(); inv.table.expandAll(); inv.table.clearSelection(); it = item_named("acme-sw"); it.setSelected(True); inv.table.setCurrentItem(it)
+inv.show_menu(inv.table.visualItemRect(it).center())
 asked.clear(); next(x for x in captured["menu"].actions() if x.text() == "Scan for vulnerabilities").trigger()
-check("an organization's branch offers it for every device of the organization", asked == [[db.dkey("acme-sw", acme)]], asked)
+check("an organization's own list offers it for its devices", asked == [["acme-sw"]], asked)
+db.set_home(db.GLOBAL); inv.refresh()
 
 print("== Settings > Scanning")
 from ui.settings_pages.scanning import ScanningPage

@@ -220,7 +220,7 @@ with db.within(bolt):
     S.make = broken
     check("...and if that goes wrong, the run still counts", len(service.run_checks(own=True, do_notify=False)) == 9)
     S.make = real
-db.set_home(0); service.run_checks(do_notify=False)
+db.set_home(0); service.everywhere(service.run_checks, None, False)
 for org in (acme, bolt):
     with db.within(org): check("a run of every organization redoes each one's", S.read()[1] and S.read()[0]["status"] == "OK", S.read())
 

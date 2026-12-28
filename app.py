@@ -164,6 +164,7 @@ class Main(QMainWindow):
         self.results.run_finished.connect(self.inventory.pane.run_finished)
         self.results.run_finished.connect(self.dashboard.refresh)
         self.dashboard.open_org.connect(lambda oid: self.tabs.org.setCurrentIndex(max(0, self.tabs.org.findData(oid))))   # (the switcher's own path)
+        self.dashboard.open_found.connect(lambda org, name: self.dashboard.finder.hide() if self.open_found(org, name, details=True) else None)
         self.dashboard.attention_count.connect(lambda n, failing, words: self.tabs.setBadge(self.results, n, "FAIL" if failing else "WARN", words))
         self.inventory.changed.connect(self.tools.refresh)
         self.inventory.changed.connect(self.configs.refresh)
@@ -176,6 +177,9 @@ class Main(QMainWindow):
         self.inventory.open_ssh.connect(self.open_ssh_console)
         self.inventory.sessions_imported.connect(self.sessions.refresh)
         self.inventory.orgs_created.connect(lambda: (self.refresh_orgs(), self.inventory.refresh(), self.settings.refresh_dynamic()))
+        self.inventory.open_org.connect(self.open_found)
+        self.sessions.open_org.connect(self.open_found)
+        self.scanning.open_org.connect(self.open_found)
         self.inventory.open_rdp_tab.connect(self.open_rdp_console)
         self.inventory.open_details.connect(self.open_device_view)
         self.inventory.run_checks.connect(self.results.run_devices)
@@ -257,7 +261,7 @@ class Main(QMainWindow):
         while_alive(self, AI.add_listener, AI.remove_listener, lambda on, text: self.ai_state_changed.emit(on, text))
         self.automation.assistant_page.open_requested.connect(self.open_assistant_conversation)
         self.automation.assistant_page.settings_requested.connect(lambda: (self.go("Settings"), self.settings.select_page("AI")))
-        self.assistant.turn_done.connect(self.automation.assistant_page.refresh)
+        self.assistant.turn_done.connect(self.automation.assistant_page.refresh_when_seen)
         from ui.statusstrip import StatusStrip
         self.strip = StatusStrip(self)
         status = QStatusBar()
@@ -391,7 +395,7 @@ class Main(QMainWindow):
         if not connected and self.assistant_open():
             self.show_assistant(False)
         self.assistant.show_model()
-        self.automation.assistant_page.refresh()
+        self.automation.assistant_page.refresh_when_seen()
         self._place_ai_button()
 
     PANEL_MS = 220                                                      # the panel's slide and fade
@@ -734,10 +738,25 @@ class Main(QMainWindow):
         self.settings_applied(lists=False)             # being looked at runs through the sections)
         self._redraw_lists()
 
+    def open_found(self, org, name="", details=False):
+        """Go to an organization (as the switcher does: it may be refused over unsaved settings) and to a device there, by name.
+        True when it is on screen."""
+        self.tabs.org.setCurrentIndex(max(0, self.tabs.org.findData(org)))
+        if db.home() != org:
+            return False
+        dev = db.find_device(name) if name else None
+        if dev:
+            self.go("Inventory")
+            self.inventory.select_device(dev["id"], dev["org"])
+            if details:
+                self.open_device_view(dev)
+        return bool(dev)
+
     def _redraw_lists(self):
         self.results.reset_view()
         self.scanning.reset_view()
         self.tools.topology.reset_view()
+        self.sessions.elsewhere.clear()
         self.sessions.refresh()
         self.inventory.org_switched()
         self.inventory.changed.emit()                  # everything that follows the inventory refills itself, the headers too
@@ -821,7 +840,7 @@ class Main(QMainWindow):
             self.open_device_view(dev)
 
     def open_device_view(self, dev):
-        key = dev.get("key") or dev["name"]
+        key = db.qualified(dev["name"], dev.get("org"))        # two organizations can have a device of the same name
         view = self.views.get(key)
         if view is None:
             view = DeviceView(dev, self)
@@ -845,6 +864,7 @@ class Main(QMainWindow):
         self.configs.refresh()
 
     def open_palette(self):
+        from core import orgs
         entries = []
         can = perms.allowed
         for i in range(self.tabs.count()):
@@ -880,6 +900,10 @@ class Main(QMainWindow):
         for s in sessions.list_sessions() if can("tool:sessions") else []:
             entries.append((f"Session: {s['name']}", " - ".join(x for x in (sessions.NAMES[s["kind"]], sessions.path_of(s)) if x),
                             lambda s=s: (self.go("Sessions"), self.sessions.open_session(s["id"], s["org"]))))
+        if db.above_orgs():                                              # Global: go to an organization, or look for a device in all of them
+            entries.append(("Find a device", "in every organization", lambda: (self.go("Overview"), self.dashboard.find_device())))
+            entries.append(("Check organizations", "run the checks of those you choose", lambda: (self.go("Overview"), self.dashboard._check_orgs())))
+            entries += [(f"Organization: {o['name']}", o["code"], lambda o=o: self.open_found(o["id"])) for o in orgs.list_orgs(archived=False)]
         for d in db.list_devices():
             entries.append((f"Device: {d['name']}", d["host"], lambda d=d: self.open_device_view(d)))
             if d["vendor"] in ("cisco", "juniper", "arista", "hpe", "mikrotik") and can("tool:sessions"):
@@ -899,7 +923,7 @@ class Main(QMainWindow):
                 if label not in shown:
                     shown.add(label)
                     entries.append((f"Check: {label}", "Settings > Checks", lambda: (self.go("Settings"), self.settings.select_page("Checks"))))
-        self.palette.set_entries(entries)
+        self.palette.set_entries(entries, (lambda org, name: self.open_found(org, name, details=True)) if db.above_orgs() else None)
         self.palette.popup()
 
     # ---------- tray and background running
@@ -1177,6 +1201,9 @@ class Main(QMainWindow):
             self._quitting = self._signing_out = False
             event.ignore()
             return
+        for search in (self.palette.search, self.dashboard.finder and self.dashboard.finder.search):
+            if search:
+                search.stop()                  # a look through the organizations' files
         for v in list(self.views.values()):
             v.close()
         self.assistant.shutdown()      # a question still being answered is stopped

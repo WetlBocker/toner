@@ -204,9 +204,6 @@ db.set_home(globex)
 orgs.set_archived(globex, True)
 check("archiving the open organization goes back to Global", db.home() == 0 and orgs.current() == 0)
 check("an archived organization is hidden from Global", not any(d["org"] == globex for d in wide(db.list_devices)))
-db._local.archived = True
-check("...unless archived ones are asked for", any(d["org"] == globex for d in wide(db.list_devices)))
-db._local.archived = False
 orgs.set_archived(globex, False)
 check("restored", any(d["org"] == globex for d in wide(db.list_devices)))
 orgs.set_current(acme)

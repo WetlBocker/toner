@@ -126,7 +126,12 @@ def every_org_totals(month=None):
 
 def all_totals(month=None):
     """This month across every organization: {'tokens', 'cost', 'conversations', 'turns'}."""
-    rows = [t for _o, _n, t in every_org_totals(month)]
+    return add_up(every_org_totals(month))
+
+
+def add_up(every):
+    """every_org_totals() as one."""
+    rows = [t for _o, _n, t in every]
     return {"tokens": sum(t["tokens"] for t in rows), "tokens_in": sum(t["tokens_in"] for t in rows), "tokens_out": sum(t["tokens_out"] for t in rows),
             "cost": sum(t["cost"] for t in rows), "conversations": sum(t["conversations"] for t in rows), "turns": sum(t["turns"] for t in rows)}
 

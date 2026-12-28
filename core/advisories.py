@@ -954,11 +954,15 @@ def check_cve(dev, version, cve, record, exploited):
     return NA, (NOT_ANALYSED if rec else NO_RECORD).format(cve=cve), page
 
 
-def check_all(devices, cves, on_rows=None):
+def check_all(devices, cves, on_rows=None, asked=None, stop=None):
     """Check CVEs: [{device, cve, status, details, link}] for every device and CVE, one device at a time (online sources rate-limit);
-    on_rows(rows) per device as it finishes. NVD is asked about each CVE once, whatever the number of devices."""
-    records, kev_list = {}, []
-    _freshen(devices, always=True)                       # a CVE asked about by name is often days or hours old
+    on_rows(rows) per device as it finishes. NVD is asked about each CVE once, whatever the number of devices, and one answer serves every
+    device that runs the same software. `asked` (a dict of the caller's) keeps those answers from one call to the next; stop() ends it early."""
+    asked = {} if asked is None else asked
+    records, kev_list, answers = asked.setdefault("records", {}), asked.setdefault("kev", []), asked.setdefault("answers", {})
+    if not asked.get("fresh"):
+        _freshen(devices, always=True)                   # a CVE asked about by name is often days or hours old
+        asked["fresh"] = bool(devices)
 
     def record(cve):
         if cve not in records:
@@ -981,6 +985,8 @@ def check_all(devices, cves, on_rows=None):
 
     out = []
     for dev in devices:
+        if stop and stop():
+            break
         rows = []
         try:
             prepared, version, _source, why = _prepared(dev)
@@ -990,11 +996,13 @@ def check_all(devices, cves, on_rows=None):
         for cve in cves:
             if why:
                 status, details, link = NA, why, ""
+            elif (same := (prepared.get("vendor"), prepared.get("platform") or "", version, cve)) in answers:
+                status, details, link = answers[same]
             else:
                 try:
-                    status, details, link = check_cve(prepared, version, cve, record, exploited)
+                    status, details, link = answers[same] = check_cve(prepared, version, cve, record, exploited)
                 except LookupError_ as e:
-                    status, details, link = ERROR, f"{version}: {e}", NVD_PAGE.format(cve=cve)
+                    status, details, link = answers[same] = ERROR, f"{version}: {e}", NVD_PAGE.format(cve=cve)
                 except Exception as e:
                     quiet.ignored()
                     status, details, link = ERROR, f"Scan failed: {e}", NVD_PAGE.format(cve=cve)
@@ -1003,6 +1011,36 @@ def check_all(devices, cves, on_rows=None):
         if on_rows:
             on_rows(rows)
     return out
+
+
+def check_orgs(cves, on_org, stop=None):
+    """Check CVEs for every organization that isn't archived, one after another, Global's own devices first: on_org({org, affected, unsure,
+    checked, cves: {cve: devices affected}, why}) as each is done. `unsure` counts the devices it cannot tell about, `why` is one reason a
+    source could not answer. Only these counts are kept."""
+    asked = {}
+    for org in db.each_org():
+        if stop and stop():
+            return
+        n = {"org": org, "affected": 0, "unsure": 0, "checked": 0, "cves": {}, "why": ""}
+
+        def add(rows):
+            hit = [r["cve"] for r in rows if r["status"] in (WARN, FAIL)]
+            n["checked"] += 1
+            n["affected"] += bool(hit)
+            n["unsure"] += not hit and any(r["status"] in (NA, ERROR) for r in rows)
+            n["why"] = n["why"] or next((r["details"] for r in rows if r["status"] == ERROR), "")
+            for cve in hit:
+                n["cves"][cve] = n["cves"].get(cve, 0) + 1
+        try:
+            with db.within(org):
+                check_all([d for d in db.list_devices(enabled_only=True) if d["org"] == org], cves, add, asked, stop)
+        except Exception as e:                               # its file can't be read, or it was removed meanwhile: the others go on
+            if org not in db.each_org():
+                continue
+            log.exception("Check CVEs: organization %s could not be read", org)
+            n["why"] = f"Could not read its devices: {e}"
+        if not (stop and stop()):
+            on_org(n)
 
 
 def test(cid, secret, nvd_key=""):

@@ -4,6 +4,7 @@ from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 from core import db, display, reports, scope
+from core.findall import text_of
 from core.alerts import base as device_of
 from core.runner import run_all
 from core.threads import Thread
@@ -41,7 +42,7 @@ class ResultDelegate(StatusDelegate):
         value = index.sibling(index.row(), ResultsTab.VALUE).data(Qt.ItemDataRole.DisplayRole) or ""
         extra = option.fontMetrics.horizontalAdvance(str(value)) + 14 if value else 0
         return QSize(s.width() + extra, s.height())
-from ui.finder import FilterButton, SearchBox, Section, device_ok, device_sections, device_text, listed_devices, shown_devices, wants_archived
+from ui.finder import FilterButton, SearchBox, Section, device_ok, device_sections, shown_devices
 from ui.toast import toast
 
 
@@ -70,11 +71,11 @@ class ResultsTab(QWidget):
     device_done = Signal(str)                  # a device's results are all in
     check_done = Signal(str, str)              # (device name, check): one more check of a device has its row (the Inventory pane's line)
     open_device = Signal(str)
-    COLS = ["Device", "Check", "Result", "Value", "Message", "Organization"]      # Result draws the status chip and the value together
+    COLS = ["Device", "Check", "Result", "Value", "Message"]      # Result draws the status chip and the value together
     VALUE = 3                                                                    # (Value stays a column, hidden unless chosen, for a plain copy)
     EXPLAIN = "FAIL means the check ran and the device failed it. ERROR means Toner couldn't run the check, for example the device didn't answer."
     NA_BUNDLE = "Checks that do not apply to this device, folded away; open the row to see them"
-    MESSAGE, ORG = 4, 5
+    MESSAGE = 4
     FILTERS = ["All results", "Problems only", "Warnings", "Failing", "Healthy devices"]
     FILTER_KEYS = {"all": 0, "problems": 1, "warn": 2, "fail": 3, "healthy": 4}
     # what the Scanning section says and does differently (ui/scanning.py)
@@ -101,7 +102,7 @@ class ResultsTab(QWidget):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_menu)
         self.table.setItemDelegateForColumn(2, ResultDelegate(self.table))
-        self.columns = ColumnChooser(self.table, self.table.header(), self.COLUMNS_KEY, self.COLS, locked=(0, 2), org_col=self.ORG,
+        self.columns = ColumnChooser(self.table, self.table.header(), self.COLUMNS_KEY, self.COLS, locked=(0, 2),
                                      auto=lambda: {self.VALUE})                   # right-click a heading; Value is in the Result column already
         self.table.setIndentation(18)
         self.table.setAlternatingRowColors(False)
@@ -179,8 +180,7 @@ class ResultsTab(QWidget):
         """Show every device's latest stored results, so the section is not empty after a restart. A run started here replaces them."""
         if self.running() or (self.results and not self.stored):
             return
-        with db.including_archived(wants_archived(self.funnel)):
-            rows, at = self._stored()
+        rows, at = self._stored()
         self.results = [Result(r["device"], r["check_name"], r["status"], r["value"] or "", r["message"] or "", r.get("numeric"), org=r.get("org"))
                         for r in rows]
         self.results.sort(key=lambda r: (-SEVERITY.get(r.status, 0), r.device, r.check))
@@ -248,7 +248,7 @@ class ResultsTab(QWidget):
         self.repopulate()
 
     def _sections(self):
-        return device_sections(listed_devices(self.funnel)) + [Section("status", "Status", list(zip(self.FILTERS, range(5))), exclusive=True)]
+        return device_sections(db.list_devices()) + [Section("status", "Status", list(zip(self.FILTERS, range(5))), exclusive=True)]
 
     def status_mode(self):
         """0 All results, 1 Problems only, 2 Warnings, 3 Failing, 4 Healthy devices (the funnel's Status menu)."""
@@ -280,15 +280,15 @@ class ResultsTab(QWidget):
     def _searched(self, groups):
         """The devices and rows the search box and the funnel leave: a device that matches shows all its rows; otherwise only
         the rows whose check, value or message match."""
-        if not self.find.words() and not any(self.funnel.selected(k) for k in ("org", "vendor", "location", "folder", "tag")):
+        if not self.find.words() and not any(self.funnel.selected(k) for k in ("vendor", "location", "folder", "tag")):
             return groups
-        devs, paths = {d["key"]: d for d in listed_devices(self.funnel)}, None
+        devs, paths = {d["key"]: d for d in db.list_devices()}, None
         out = {}
         for name, rows in groups.items():
             d = devs.get(name)
             if d is None or not device_ok(d, self.funnel, paths):
                 continue
-            if self.find.matches(device_text(d)):
+            if self.find.matches(text_of(d)):
                 out[name] = rows
                 continue
             hits = [r for r in rows if self.find.matches(r.device, r.check, r.value, r.message)]
@@ -300,7 +300,7 @@ class ResultsTab(QWidget):
         """The devices on screen; with no Status choice, also those that pass the search and the funnel but have no results yet."""
         names = {self.table.topLevelItem(i).data(0, ROLE) for i in range(self.table.topLevelItemCount())}
         if self.status_mode() == 0:
-            names |= {d["key"] for d in shown_devices(listed_devices(self.funnel), self.find, self.funnel)}
+            names |= {d["key"] for d in shown_devices(db.list_devices(), self.find, self.funnel)}
         return names
 
     def _rows_for(self, rows):
@@ -412,7 +412,7 @@ class ResultsTab(QWidget):
             include, listed = self._rows_for(rows)
             if not include and not (self._active and not rows):
                 continue
-            top = QTreeWidgetItem([db.label(name), "", "", "", "", db.org_name(db.split_key(name)[1])])
+            top = QTreeWidgetItem([db.label(name), "", "", "", ""])
             top.setData(0, ROLE, name)
             top.setFont(0, bold)
             if rows:
@@ -553,7 +553,7 @@ class ResultsTab(QWidget):
         if self.running():
             return
         label = label or ", ".join(picked) or db.ALL_DEVICES
-        devices = [] if none_shown else [d for d in listed_devices(self.funnel, enabled_only=True) if db.in_groups(d, picked)]
+        devices = [] if none_shown else [d for d in db.list_devices(enabled_only=True) if db.in_groups(d, picked)]
         if scheduled:                                        # a schedule covers the organization's own devices (Global's: its own and Shared)
             devices = [d for d in devices if d.get("org", db.home()) == db.home()]
         if not scheduled:                                    # a run started here covers the client being looked at; a scheduled one, its own groups
@@ -564,7 +564,6 @@ class ResultsTab(QWidget):
                       "No enabled devices in this group. Add or enable devices on the Inventory tab.")
             return
         self.last_ran, self.last_scheduled = [d["key"] for d in devices], scheduled   # for notifications
-        self._qualify = db.everything()                  # Global: results of other organizations' devices are keyed apart
         self.results = []
         self.stored = False
         self.summary.setToolTip("")
@@ -586,9 +585,6 @@ class ResultsTab(QWidget):
         self.worker.start()
 
     def add(self, batch):
-        if getattr(self, "_qualify", False):
-            for r in batch:
-                r.device = db.qualified(r.device, r.org)
         self.results.extend(batch)
         self._repopulate_soon()
         for name in {device_of(r.device) for r in batch} & set(self.last_ran):

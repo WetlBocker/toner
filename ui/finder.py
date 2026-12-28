@@ -8,6 +8,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QLineEdit
 
 from core import db, display, vendors
+from core.findall import text_of
 from ui.widgets import FunnelButton
 
 DEVICE_TIP = "Filter by vendor, location, folder or tag"
@@ -117,24 +118,9 @@ class FilterButton(FunnelButton):
         return [self._labels.get((k, v), str(v)) for k, vals in self.sel.items() for v in sorted(vals, key=str)]
 
 # ---------------------------------------------------------------- devices: the same choices and matching as Inventory
-def org_section():
-    """Global listing everything: Organization (archived ones too, so they can still be looked at here)."""
-    from core import orgs
-    opts = [("Global", db.GLOBAL)] + [(o["name"] + ("  (archived)" if o["archived"] else ""), o["id"]) for o in orgs.list_orgs()]
-    return [Section("org", "Organization", opts)] if db.everything() and len(opts) > 1 else []
-
-def wants_archived(fb):
-    """True when the funnel's Organization menu picks an archived organization (lists then read its file too)."""
-    return bool(db.everything() and fb is not None and set(fb.selected("org")) & db.archived_ids())
-
-def listed_devices(fb=None, enabled_only=False):
-    """db.list_devices for a page with this funnel: archived organizations are included only when the funnel picks one."""
-    with db.including_archived(wants_archived(fb)):
-        return db.list_devices(enabled_only=enabled_only)
-
 def device_sections(devs, folders=True):
-    """Organization (in Global), Vendor, Location, Folder (each folder that holds devices, and the folders above it) and Tag."""
-    out = org_section() + [Section("vendor", "Vendor", sorted(((display.vendor_name(v) if v else "(no vendor)", v) for v in {vendors.family(d["vendor"]) for d in devs}),
+    """Vendor, Location, Folder (each folder that holds devices, and the folders above it) and Tag."""
+    out = [Section("vendor", "Vendor", sorted(((display.vendor_name(v) if v else "(no vendor)", v) for v in {vendors.family(d["vendor"]) for d in devs}),
                                               key=lambda x: x[0].lower()))]
     locs = sorted({d.get("location") for d in devs if d.get("location")}, key=str.lower)
     out.append(Section("location", "Location", [(x, x) for x in locs] + ([("(none)", "")] if any(not d.get("location") for d in devs) else [])))
@@ -149,18 +135,9 @@ def device_sections(devs, folders=True):
     out.append(Section("tag", "Tag", [(t, t) for t in sorted({t for d in devs for t in db.split_tags(d.get("tags"))}, key=str.lower)]))
     return [s for s in out if s.options]
 
-def device_text(d):
-    """What the search box looks in, as on Inventory: name, address, vendor, location, details, tags, site, platform."""
-    org = db.org_name(d["org"]) if db.everything() and d.get("org") is not None else ""      # Global: the organization's name too
-    return " ".join(str(x) for x in (d.get("name"), d.get("host"), display.vendor_name(d.get("vendor", "")), d.get("location"),
-                                     d.get("details"), d.get("tags"), d.get("site"), d.get("platform"), org) if x)
-
 def device_ok(d, fb, paths=None):
     """Does the device pass the funnel's Vendor, Location, Folder and Tag ticks?"""
     v, loc, fol, tags = fb.selected("vendor"), fb.selected("location"), fb.selected("folder"), {t.lower() for t in fb.selected("tag")}
-    org = fb.selected("org")
-    if org and d.get("org", db.GLOBAL) not in org:
-        return False
     if v and vendors.family(d["vendor"]) not in v:
         return False
     if loc and (d.get("location") or "") not in loc:
@@ -176,4 +153,4 @@ def device_ok(d, fb, paths=None):
 def shown_devices(devs, box, fb):
     """The devices the search box and the funnel leave on screen."""
     paths = db.folder_paths()
-    return [d for d in devs if device_ok(d, fb, paths) and box.matches(device_text(d))]
+    return [d for d in devs if device_ok(d, fb, paths) and box.matches(text_of(d))]

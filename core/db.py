@@ -307,22 +307,6 @@ def org_name(org):
     return _orgs_cache["names"].get(int(org), f"Organization {org}")
 
 
-class including_archived:
-    """`with db.including_archived(on):` everywhere()'s lists on this thread also cover archived organizations."""
-
-    def __init__(self, on=True):
-        self.on = bool(on)
-
-    def __enter__(self):
-        self.prev = getattr(_local, "archived", False)
-        _local.archived = self.on or self.prev
-        return self
-
-    def __exit__(self, *exc):
-        _local.archived = self.prev
-        return False
-
-
 def archived_ids():
     return {r["id"] for r in org_rows() if r["archived"]}
 
@@ -330,7 +314,7 @@ def archived_ids():
 def _files():
     """[(org, shared_only)]: the files a list reads right now. shared_only: just the rows marked Shared (Global's, seen from an organization)."""
     if everything():
-        return [(o, False) for o in each_org(archived=getattr(_local, "archived", False))]
+        return [(o, False) for o in each_org()]
     org = target()
     return [(org, False)] + ([(GLOBAL, True)] if org else [])
 
@@ -1012,9 +996,15 @@ def list_devices(enabled_only=False):
 
 
 def find_device(key):
-    """The device a key (or plain name) from a list of the current view stands for, or None."""
-    with including_archived():
-        devs = list_devices()
+    """The device a key (or plain name) from a list of the current view stands for, or None. A key that names an organization
+    (qualified) is looked up there."""
+    name, org = split_key(key)
+    if org is not None:
+        if org not in each_org(archived=True):
+            return None                                                 # (removed since)
+        with within(org):
+            return next((d for d in list_devices() if d["name"] == name and d["org"] == org), None)
+    devs = list_devices()
     return next((d for d in devs if d["key"] == key), None) or next((d for d in devs if d["name"] == key), None)
 
 
