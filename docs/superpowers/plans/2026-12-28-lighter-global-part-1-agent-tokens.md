@@ -72,8 +72,8 @@ The first report with the current token turns `UNTAKEN` into now plus `TOKEN_GRA
 **Files:** modify `core/orgs.py` (`create`, `remove`, `_move_from`, `_move_data`), `core/agents.py`, `core/db.py` (setting `org_last_id`, in `GLOBAL_ONLY` and `NOT_PORTABLE`); test in `tests/test_agent_tokens.py`.
 
 **Interfaces, produces:**
-- `agents.note_moved(c, rows: list[dict], dst: int)`: in the file a device leaves, on its open connection and in the transaction that deletes its rows.
-- `agents.arrived(c, rows: list[dict])`: in the destination, drops notes about hashes that are here again.
+- `agents.moved_out(c, rows: list[dict], dst: int)`: in the file a device leaves, on its open connection and in the transaction that deletes its rows.
+- `agents.moved_in(c, rows: list[dict])`: in the destination, drops notes about hashes that are here again.
 - `agents.drop_notes()`: deletes the notes of the current file whose token is found nowhere any more; runs with the hourly purge in `store`.
 
 Lookup order in a file: the device's row, then a note (each organization visited once). A number or a note that leads to an organization which no longer exists falls back to going through the files.
@@ -96,14 +96,13 @@ Lookup order in a file: the device's row, then a note (each organization visited
 
 ### Task 5: scripts that need replacing
 
-**Files:** modify `core/agents.py` (`script_for`, `old_scripts`), `ui/settings_pages/network.py`, `ui/agentfleet.py`, `README.md`, `docs/agent-design.md`; test in `tests/test_agent_tokens.py` and `tests/test_windows_ui.py`.
+**Files:** modify `core/agents.py` (`script_for`, `overview`), `ui/settings_pages/network.py`, `ui/agentfleet.py`, `README.md`, `docs/agent-design.md`; test in `tests/test_agent_tokens.py` and `tests/test_windows_ui.py`.
 
 **Interfaces, produces:**
-- `agents.old_scripts() -> int`: agents that send no version and report with a token that does not name their organization. In Global, over every organization, one file at a time.
-- `overview()` rows gain `old_script: bool`.
+- `overview()` rows gain `old_script: bool`: the agent sends no version and reports with a token that does not name its organization. Settings > Agents counts them.
 - `script_for` on such a device makes a numbered token; the script installed now keeps working until a week after the new one is first used.
 
-Wording, Settings > Agents, after the sentence about Inventory > Agents: `{n} computer(s) use an older script. It keeps working, but Toner finds it faster with a new one: open the device, Windows tab, Get agent script.` In Inventory > Agents, Notes: `older script`.
+Wording, Settings > Agents, after the sentence about Inventory > Agents: `{n} computers use an older agent script. They keep working, but Toner has to look for each report in every organization. To give one a new script, open the device, then its Windows tab > Get agent script.` In Inventory > Agents, Notes: `older script`.
 
 - [ ] Test: counted, listed, and gone from both once the new script has reported.
 - [ ] Test: Get agent script on it does not stop the installed one.
