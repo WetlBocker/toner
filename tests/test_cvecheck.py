@@ -151,7 +151,7 @@ check("while it runs: what it is checking, and Check waits", dlg.info.text() == 
 end = time.time() + 10
 while dlg.worker.isRunning() and time.time() < end:
     app.processEvents(); time.sleep(0.02)
-app.processEvents()
+from _pause import ended; ended()
 m = dlg.table.model()
 check("the answers fill the table: Device, CVE, Status, Details", [m.headerData(i, __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Orientation.Horizontal) for i in range(4)]
       == ["Device", "CVE", "Status", "Details"] and m.rowCount() == 2 and [r["status"] for r in dlg.rows] == ["FAIL", "OK"])
