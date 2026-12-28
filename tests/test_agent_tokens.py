@@ -94,7 +94,7 @@ check("a token from before is found by going through the files", agents.token_ow
 print("== old tokens are replaced as their agents report")
 db.set_setting("agent_enabled", True); db.set_setting("agent_port", 0); db.set_setting("agent_bind", "127.0.0.1"); agents.apply()
 port = agents.status()["port"]
-ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+ctx = ssl.create_default_context(); ctx.minimum_version = ssl.TLSVersion.TLSv1_2; ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 def post(token, version=agents.AGENT_VERSION, **data):
     """(status, answer) of one report. version None: a script from before agents said their version."""
     h = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
