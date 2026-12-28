@@ -205,7 +205,7 @@ class ReportsPage(Page):
         self.folder.setPlaceholderText("where the Save dialog opens (blank = wherever it opened last)")
         browse = QPushButton("Browse...")
         browse.clicked.connect(self.browse)
-        self.include_all = Switch("Include the full per-device listing (not just 'Needs attention')")
+        self.include_all = Switch("Include the full per-device listing (HTML only for more than 40 devices)")
         form = self.form
         form.section("Every report")
         form.add("Report title", self.report_title)

@@ -398,7 +398,7 @@ out = os.path.join(SP, "scan.html"); S.QFileDialog.getSaveFileName = lambda *a, 
 S.QDesktopServices.openUrl = lambda *a: None
 tab.export("HTML report", "HTML (*.html)", S.reports.save_html, True)
 html = open(out, encoding="utf-8").read()
-check("Export writes what is shown, under its own title", "<h1>Toner Vulnerability Report</h1>" in html and "cisco-sa-iosxe-webui-privesc-j22SaA4z" in html and "CVE-2024-1111" in html and "Global" in html)
+check("Export writes what is shown, under its own title", "<h1>Toner Vulnerability Report</h1>" in html and "cisco-sa-iosxe-webui-privesc-j22SaA4z" in html and "CVE-2024-1111" in html and "Global" not in html)
 check("every device is listed with a link to its own section, after what to update", '<a href="#dev-c9300">c9300</a>' in html and '<a href="#dev-edge-fw">edge-fw</a>' in html
       and 'id="dev-c9300"' in html and html.index("<h2>What to update") < html.index("<h2>Devices") < html.index("#dev-c9300") < html.index('id="dev-c9300"'))
 check("the report links each advisory id to its page", '<a href="https://nvd.nist.gov/vuln/detail/CVE-2024-1111">CVE-2024-1111</a>' in html

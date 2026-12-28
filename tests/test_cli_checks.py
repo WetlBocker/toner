@@ -228,7 +228,7 @@ from drivers.base import Result
 ev = alerts.evaluate([Result("na-dev", "bgp", "N/A", "not configured", "BGP is not configured on this device")], ["na-dev"])
 check("an N/A row raises no alert", ev == [], ev)
 html = reports.to_html([Result("na-dev", "bgp", "N/A", "not configured", "BGP is not configured on this device"), Result("na-dev", "cpu", "OK", "5%")])
-check("a report lists N/A in its counts but not under Needs attention", "2 checks: 1 OK, 1 N/A." in html and "No problems found." in html)
+check("a report counts N/A neither as a check nor as a problem", "1 of 1 check passed." in html and "No problems found." in html)
 reports.apply_colors("Color-blind safe"); cb = reports.COLORS.get("N/A"); reports.apply_colors("Default")
 check("N/A is grey in every colour preset", cb == reports.NA_COLOR and reports.COLORS["N/A"] == reports.NA_COLOR)
 JT = {"show chassis environment": jn, "show ntp associations": junos.replace("*10.0.0.1", " 10.0.0.1"), "show | compare": "[edit system]\n-  host-name old;\n+  host-name new;\n",

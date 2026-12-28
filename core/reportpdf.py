@@ -23,7 +23,7 @@ class _Page:
         full = writer.pageLayout().fullRectPixels(DPI)
         self.width, self.height = full.width(), full.height()
         self.left, self.right, self.bottom = EDGE * S, self.width - EDGE * S, self.height - FOOT * S
-        self.fonts, self.pages = {}, []
+        self.fonts, self.pages, self.anchors = {}, [], {p.anchor for p in report.parts if isinstance(p, D.Section)}
         self.new_page()
 
     # ---------- the page
@@ -62,7 +62,9 @@ class _Page:
             if font[1].horizontalAdvance(part) <= width:
                 out.append(part)
                 continue
-            lay = QTextLayout(part, font[0])
+            # no line ends at a hyphen inside a name ("main-sw07") unless the name alone is too wide; U+2011 is only for measuring
+            whole = all(font[1].horizontalAdvance(w) <= width for w in set(part.split(" ")) if "-" in w)
+            lay = QTextLayout(part.replace("-", "\u2011") if whole else part, font[0])
             opt = QTextOption()
             opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
             lay.setTextOption(opt)
@@ -76,6 +78,8 @@ class _Page:
     def words(self, x, y, text, font, colour=D.TEXT, url="", anchor=""):
         """One line of text with its top at y. A link or a place to link to goes through a QTextDocument, which is what writes those into a PDF."""
         f, fm = font
+        if url.startswith("#") and url[1:] not in self.anchors:      # (a device whose section only the web page has)
+            url, colour = "", D.TEXT if colour == D.LINK else colour
         if not (url or anchor):
             self.add(lambda p: (p.setFont(f), p.setPen(QColor(colour)), p.drawText(QPointF(x, y + fm.ascent()), text)))
             return
@@ -184,6 +188,8 @@ class _Page:
 
     def heading(self, p, keep=100):
         """A heading, on a new page when less than `keep` points are left for it and what follows."""
+        if p.page and self.y > EDGE * S:
+            self.new_page()
         self.gap(24)
         self.need(keep * S)
         self.paragraph(p.text, 14, SEMI)
@@ -330,7 +336,7 @@ class _Page:
             end, top = self.left + font[1].horizontalAdvance(line), self.y
             self.y += font[1].height()
         if p.status:
-            self.chip(end + 8 * S, top + 1.6 * S, p.status)
+            self.chip(end + 8 * S, top + 1.6 * S, p.status, p.word)
         if p.note:
             self.paragraph(p.note, 8.5, colour=D.MUTED)
         self.gap(6)
@@ -372,6 +378,8 @@ class _Page:
         self.y += tall
 
     def part(self, p):
+        if isinstance(p, D.Web):
+            return
         if isinstance(p, D.Heading):
             self.heading(p)
         elif isinstance(p, D.Para):

@@ -47,6 +47,7 @@ class Level:
 class Heading:
     text: str
     note: str = ""
+    page: bool = False               # starts a new page
 
 
 @dataclass
@@ -106,6 +107,13 @@ class Section:
     note: str = ""
     parts: list = field(default_factory=list)
     open: bool = True
+    word: str = ""                   # another word than the status itself
+
+
+@dataclass
+class Web:
+    """Parts for the web page only: there they fold away; a PDF of a large network leaves them out (and so does printing the page)."""
+    parts: list
 
 
 @dataclass
@@ -171,7 +179,7 @@ td b{{font-weight:600}}
 .chip{{display:inline-block;border-radius:4px;padding:1px 8px;font-size:12px;font-weight:600;white-space:nowrap;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 .meter,.level{{display:flex;align-items:center;gap:10px}}
 .meter span:first-child{{display:flex;gap:2px;flex:0 0 96px;height:8px}}
-.meter i{{min-width:3px;border-radius:2px}}
+.meter{{min-height:1.45em}}.meter i{{min-width:3px;border-radius:2px}}
 .level span:first-child{{position:relative;flex:1 1 auto;max-width:260px;height:8px;border-radius:4px;background:{TRACK}}}
 .level i{{position:absolute;inset:0 auto 0 0;border-radius:4px}}
 .level u{{position:absolute;top:-3px;bottom:-3px;width:2px;background:{TEXT}}}
@@ -183,13 +191,15 @@ summary{{cursor:pointer;display:flex;align-items:center;gap:10px;list-style:none
 summary::-webkit-details-marker{{display:none}}
 summary::before{{content:"";flex:none;width:7px;height:7px;border:solid {MUTED};border-width:0 2px 2px 0;transform:rotate(-45deg)}}
 details[open]>summary::before{{transform:rotate(45deg)}}
+details details{{margin-left:18px}}details details:last-child{{padding-bottom:0}}
+h2.page{{margin-top:64px;padding-top:32px;border-top:3px solid {NAVY}}}
 summary small{{font-size:13px;font-weight:400;color:{MUTED}}}
 details>p.note{{margin-top:6px}}
 details .table,details .grid{{margin-top:12px}}
 figure{{margin:0;overflow-x:auto}}figure svg{{display:block;width:100%;min-width:640px;height:auto}}
 footer{{margin:48px 0 32px;color:{MUTED};font-size:13px}}
 @media (max-width:640px){{.in{{padding:0 18px}}h1{{font-size:24px}}.verdict{{font-size:20px}}header svg{{width:44px;height:44px}}}}
-@media print{{@page{{margin:14mm}}.in{{padding:0;max-width:none}}header .in{{padding:0 20px}}tr,.grid div{{break-inside:avoid}}h2,summary{{break-after:avoid}}
+@media print{{@page{{margin:14mm}}.in{{padding:0;max-width:none}}header .in{{padding:0 20px}}tr,.grid div{{break-inside:avoid}}h2,summary{{break-after:avoid}}h2.page{{break-before:page;margin-top:0;border:0;padding:0}}.web{{display:none}}
 .table{{overflow:visible}}table{{min-width:0}}summary::before{{display:none}}details::details-content{{content-visibility:visible;height:auto}}}}
 """
 
@@ -300,7 +310,7 @@ def apart(labels, gap, low, high):
 
 def _part(p):
     if isinstance(p, Heading):
-        return f"<h2>{escape(p.text)}</h2>" + (f'<p class="note">{escape(p.note)}</p>' if p.note else "")
+        return f"<h2{' class=page' if p.page else ''}>{escape(p.text)}</h2>" + (f'<p class="note">{escape(p.note)}</p>' if p.note else "")
     if isinstance(p, Para):
         return f'<p{" class=note" if p.muted else ""}>{escape(p.text)}</p>'
     if isinstance(p, Share):
@@ -316,8 +326,10 @@ def _part(p):
     if isinstance(p, Lines):
         return _lines(p)
     if isinstance(p, Section):
-        return (f'<details id="{escape(p.anchor)}"{" open" if p.open else ""}><summary>{escape(p.name)}{_chip(p.status) if p.status else ""}</summary>'
+        return (f'<details id="{escape(p.anchor)}"{" open" if p.open else ""}><summary>{escape(p.name)}{_chip(p.status, p.word) if p.status else ""}</summary>'
                 + (f'<p class="note">{escape(p.note)}</p>' if p.note else "") + "".join(map(_part, p.parts)) + "</details>")
+    if isinstance(p, Web):
+        return f'<div class="web">{"".join(map(_part, p.parts))}</div>'
     raise TypeError(p)
 
 

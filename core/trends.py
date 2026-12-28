@@ -4,7 +4,7 @@ import csv
 import os
 from datetime import datetime, timedelta
 
-from core import backup, db, display, fleet, periods, reportdoc, reports
+from core import backup, db, display, fleet, periods, reportdoc, reportlarge, reports
 from core.reportdoc import Chip, Heading, Level, Lines, Para, Report, Row, Table, Text
 
 PERIODS = [("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90)]
@@ -42,6 +42,13 @@ def compute(days=7, now=None):
                      None if d not in prev else _pct(prev[d]["healthy"], prev[d]["runs"])) for d, s in cur.items() if s["runs"]),
                    key=lambda r: (r[1], r[0].lower()))
     worst = [w for w in worst if w[1] < 100][:10]
+    title, place = reportlarge.places([db.label_org(d) for d in cur])
+    sites = {}
+    for d, s in cur.items():                           # each location's share of healthy runs, now and in the period before
+        at = sites.setdefault(place[db.label_org(d)], [0, 0, 0, 0, 0])
+        for i, n in enumerate((1, s["runs"], s["healthy"], prev.get(d, {}).get("runs", 0), prev.get(d, {}).get("healthy", 0))):
+            at[i] += n
+    sites = sorted(((p, n, _pct(h, r), _pct(ph, pr)) for p, (n, r, h, pr, ph) in sites.items() if r), key=lambda x: (x[2], x[0].lower()))
     failing, still, cpu, growth, runs, daily = {}, [], [], [], 0, {}
     for org, only in db._each_file():                  # every organization's file in Global; one's own (and Shared devices) otherwise
         with db.within(org):
@@ -68,7 +75,7 @@ def compute(days=7, now=None):
     daily = [(day, _pct(daily[day][1], daily[day][0]), _pct(daily[day][2], daily[day][0])) if day in daily else (day, None, None) for day in dates]
     return {"days": days, "start": start.strftime(FMT), "end": now.strftime(FMT), "runs": runs, "devices": len(cur),
             "healthy": now_o["healthy"], "reachable": now_o["reachable"], "daily": daily, "previous": before_o["healthy"], "delta": delta,
-            "worst": worst, "failing": failing, "still": still, "changes": len(backup.recent_changes(24 * days)),
+            "worst": worst, "by": title, "places": sites, "failing": failing, "still": still, "changes": len(backup.recent_changes(24 * days)),
             "busiest": cpu, "disk_growth": growth[:5], "certs": s["sections"]["certs"] if s else [],
             "silent": s["sections"]["silent"] if s else [], "computers": s["computers"] if s else 0}
 
@@ -119,6 +126,37 @@ def _lasted(since, end):
     return reports._n(round(hours / 24), "day") if hours >= 36 else reports._n(max(1, round(hours)), "hour")
 
 
+SHOWN = 10                                # rows of a list in a large network's report
+
+
+def _first(rows, many):
+    """The rows of a list of (device, detail); a large network's stops at SHOWN and names the others."""
+    out = [Row([Text(a, bold=True), b]) for a, b in (rows[:SHOWN] if many else rows)]
+    rest = [a for a, _b in rows[SHOWN:]] if many else []
+    return out + ([Row([f"{len(rest):,} more", Text("", sub=", ".join(rest[:reportlarge.NAMES]))])] if rest else [])
+
+
+def _open(data, rows):
+    words = reports.WORDS["health"]
+    return Table([("Device", 24), ("Status", 12), ("Check", 27), ("Since", 21), ("For", 11)],
+                 [Row([Text(a, bold=True), Chip(st, words.get(st, "")), display.check_name(c), display.read_on(since), _lasted(since, data["end"])]) for a, c, st, since in rows])
+
+
+def _open_by_problem(data):
+    """What is still wrong in a large network: each check once with its devices, then the problems that have been open longest."""
+    by = {}
+    for row in data["still"]:
+        by.setdefault(row[1], []).append(row)
+    order = sorted(by.items(), key=lambda kv: (min(reports.ORDER.get(r[2], 9) for r in kv[1]), -len(kv[1]), kv[0]))
+    words, rows = reports.WORDS["health"], []
+    for check, had in order:
+        worst, oldest = min((r[2] for r in had), key=lambda s: reports.ORDER.get(s, 9)), min(r[3] or data["end"] for r in had)
+        what, why = reportlarge.plain(check)
+        rows.append(Row([Text(what, sub=why, bold=True), Chip(worst, words.get(worst, "")), f"{len({r[0] for r in had}):,}", _lasted(oldest, data["end"])]))
+    return [Heading("Still wrong now"), Table([("Problem", 54), ("Level", 13), ("Devices", 13), ("Oldest", 15)], rows),
+            Heading("Open the longest"), _open(data, sorted(data["still"], key=lambda r: r[3] or "")[:SHOWN])]
+
+
 def report(data):
     """The trend report (core/reportdoc.Report) of compute()'s numbers."""
     days, h, d = data["days"], data["healthy"], data["delta"]
@@ -138,22 +176,32 @@ def report(data):
         parts += [Heading("Day by day", "The share of runs in which a device had nothing failing, and in which it answered."),
                   Lines([x[0] for x in daily], [("Healthy", [x[1] for x in daily], reportdoc.LINK), ("Reachable", [x[2] for x in daily], reportdoc.MUTED)],
                         data["previous"], "Healthy before")]
-    parts.append(Heading("Worst offenders", "The mark on a bar is the period before." if any(w[4] is not None for w in data["worst"]) else ""))
+    many, sites = data["devices"] > reports.LARGE, data.get("places") or []
+    if many and len(sites) > 1:
+        top = reportlarge.PLACES
+        more = f" The {top} lowest of {len(sites)}." if len(sites) > top else ""
+        parts += [Heading(f"By {data['by'].lower()}", ("The mark on a bar is the period before." if any(x[3] is not None for x in sites) else "") + more),
+                  Table([(data["by"], 30), ("Devices", 11), ("Healthy", 43), ("Before", 11)],
+                        [Row([Text(p, bold=True), f"{n:,}", Level(now, _fmt(now), _status(now), was), _fmt(was)]) for p, n, now, was in sites[:top]])]
+    failing = []
+    if data["failing"]:
+        most = max(n for _c, n, _k in data["failing"])
+        failing = [Heading("What keeps failing"), Table([("Check", 24), ("Times failed", 49), ("Devices", 22)],
+                                                       [Row([display.check_name(c), Level(n / most * 100, f"{n:,}"), str(k)]) for c, n, k in data["failing"][:5 if many else None]])]
+    parts += failing if many else []
+    parts.append(Heading("Worst offenders", "The mark on a bar is the period before." if any(w[4] is not None for w in data["worst"]) else "", page=many))
     parts.append(Table([("Device", 24), ("Healthy", 38), ("Before", 11), ("Reachable", 13), ("Runs", 9)],
                        [Row([Text(w[0], bold=True), Level(w[1], _fmt(w[1]), _status(w[1]), w[4]), _fmt(w[4]), _fmt(w[2]), str(w[3])]) for w in data["worst"]])
                  if data["worst"] else Para("Every device was healthy in every run."))
-    if data["failing"]:
-        most = max(n for _c, n, _k in data["failing"])
-        parts += [Heading("What keeps failing"), Table([("Check", 24), ("Times failed", 49), ("Devices", 22)],
-                                                       [Row([display.check_name(c), Level(n / most * 100, f"{n:,}"), str(k)]) for c, n, k in data["failing"]])]
-    parts += [Heading("Still wrong now"),
-              Table([("Device", 24), ("Status", 10), ("Check", 28), ("Since", 22), ("For", 11)],
-                    [Row([Text(a, bold=True), Chip(st), display.check_name(c), display.read_on(since), _lasted(since, data["end"])]) for a, c, st, since in data["still"]])
-              if data["still"] else Para("Nothing is open.")]
+    parts += [] if many else failing
+    if many and len(data["still"]) > 2 * SHOWN:
+        parts += _open_by_problem(data)
+    else:
+        parts += [Heading("Still wrong now"), _open(data, data["still"]) if data["still"] else Para("Nothing is open.")]
     if data["certs"]:
-        parts += [Heading("Certificates running out"), Table([("Device", 24), ("Detail", 71)], [Row([Text(a, bold=True), b]) for a, b in data["certs"]])]
+        parts += [Heading("Certificates running out"), Table([("Device", 24), ("Detail", 71)], _first(data["certs"], many))]
     if data["silent"]:
-        parts += [Heading("Windows computers not reporting"), Table([("Computer", 24), ("Last report", 71)], [Row([Text(a, bold=True), b]) for a, b in data["silent"]])]
+        parts += [Heading("Windows computers not reporting"), Table([("Computer", 24), ("Last report", 71)], _first(data["silent"], many))]
     if data["computers"] and data["busiest"]:
         parts += [Heading("Busiest Windows computers", "Average CPU over the period. The mark is the peak."),
                   Table([("Computer", 24), ("Average", 49), ("Peak", 22)], [Row([Text(a, bold=True), Level(b, f"{b:.0f}%", mark=c), f"{c:.0f}%"]) for a, b, c in data["busiest"]])]
@@ -161,7 +209,8 @@ def report(data):
         parts += [Heading("Disks filling up", "Disk space used now. The mark is the start of the period."),
                   Table([("Computer", 24), ("Used now", 44), ("At the start", 13), ("Growth", 14)],
                         [Row([Text(a, bold=True), Level(c, f"{c:.0f}%", mark=b), f"{b:.0f}%", f"+{g:.1f} points"]) for a, b, c, g in data["disk_growth"]])]
-    return Report(title, db.get_setting("report_org").strip(), [f"Generated {datetime.now():%Y-%m-%d %H:%M}", f"Covers {display.read_on(data['start'])} to {display.read_on(data['end'])}"],
+    org, by = reports.whose()
+    return Report(title, org, ([f"Prepared by {by}"] if by else []) + [f"Generated {datetime.now():%Y-%m-%d %H:%M}", f"Covers {display.read_on(data['start'])} to {display.read_on(data['end'])}"],
                   verdict, detail, parts)
 
 
