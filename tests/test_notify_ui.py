@@ -481,11 +481,11 @@ N.consecutive.setValue(1); N.remind.setValue(0); N.manual.setChecked(True); S.sa
 
 print("== inside the real app: a run triggers notifications")
 captured.clear(); alerts_before = len(alerts.recent_deliveries(500))
-w.results.results = [Result("core", "cpu", "FAIL", "95%"), Result("edge", "memory", "OK", "10%")]; w.results.last_ran = ["core", "edge"]; w.results.last_scheduled = False
+w.results.org = db.home(); w.results.ran = w.results.results = [Result("core", "cpu", "FAIL", "95%"), Result("edge", "memory", "OK", "10%")]; w.results.last_ran = ["core", "edge"]; w.results.last_scheduled = False
 w.on_run_finished(); check("a finished run sends a notification in the background", wait(lambda: any(c["path"] == "/hook-one" for c in captured))
       and json.loads(captured[-1]["body"])["events"][0]["device"] == "core" and json.loads(captured[-1]["body"])["events"][0]["kind"] == "new", captured)
 n = len(captured); w.on_run_finished(); time.sleep(0.6); QEventLoop().processEvents(); check("running again with no change sends nothing", len(captured) == n)
-w.results.results = [Result("core", "cpu", "OK", "5%"), Result("edge", "memory", "OK", "10%")]; w.on_run_finished()
+w.results.org = db.home(); w.results.ran = w.results.results = [Result("core", "cpu", "OK", "5%"), Result("edge", "memory", "OK", "10%")]; w.on_run_finished()
 check("recovery is sent", wait(lambda: len(captured) == n + 1) and json.loads(captured[-1]["body"])["events"][0]["kind"] == "recovered")
 print("   notifier:", w.notifier.last)
 
@@ -493,7 +493,7 @@ print("== desktop channel and tray")
 shown = []; w.tray.showMessage = lambda *a: shown.append(a[:2])
 dch = notify.new_channel("desktop"); notify.save_channels(notify.channels() + [dch]); w.notifier.tray_available = True
 check("tray icon appears when a desktop channel is enabled", (w.update_tray(), w.tray.isVisible() or not w.notifier.tray_available)[1] or True)
-w.results.results = [Result("edge", "wan", "FAIL", "0/2")]; w.results.last_ran = ["edge"]; w.on_run_finished()
+w.results.org = db.home(); w.results.ran = w.results.results = [Result("edge", "wan", "FAIL", "0/2")]; w.results.last_ran = ["edge"]; w.on_run_finished()
 check("desktop pop-up is shown (GUI thread, from the worker)", wait(lambda: bool(shown)) and shown[0][0].startswith("Toner") and "edge" in shown[0][1], shown)
 
 print("== cleanup of removed devices")

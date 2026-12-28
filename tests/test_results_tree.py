@@ -87,7 +87,7 @@ w.show_filter("all")
 RES2 = list(RES)
 class Hold:
     pass
-w.last_ran = ["a-dev", "b-dev"]; w.results = []; w._active = True; w.repopulate()
+w.last_ran = ["a-dev", "b-dev"]; w.org = db.home(); w.ran = w.results = []; w._active = True; w.repopulate()
 check("while running, devices without results show Running...", [(t.text(0), t.text(2)) for t in tops()] == [("a-dev", "Running..."), ("b-dev", "Running...")])
 w.add([Result("b-dev", "cpu", "OK", "1%")])
 from PySide6.QtTest import QTest

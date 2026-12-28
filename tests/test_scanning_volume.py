@@ -42,7 +42,8 @@ def filled(label, n_devices, vendor, rows_of=rows_for):
         names.append(d["name"])
     tab = ScanningTab(); tab.resize(1000, 600); tab.show(); app.processEvents()
     tab._save = lambda: None                                  # the save is timed on its own
-    tab.last_ran, tab._active, tab.results, tab.stored = names, True, [], False
+    tab.org, tab.last_ran, tab._active, tab.stored = db.home(), names, True, False
+    tab.ran = tab.results = []
     t = time.perf_counter()
     for name in names:                                        # a worker's batches, as ScanWorker.batch delivers them to add()
         rows = rows_of(name)
