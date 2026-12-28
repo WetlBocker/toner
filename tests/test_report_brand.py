@@ -58,7 +58,7 @@ db.set_setting("report_brand", HOME)
 
 print("== files and email")
 db.save_run([Result("sw1", "cpu", "OK", "5%")]); now = datetime.now()
-made = trends.make(SP, "weekly", now)
+made = [trends.make(SP, "weekly", now)]
 check("the trend report's file carries the name", os.path.basename(made[0]).startswith("Sentinel-Technologies-trend-"), made)
 sent = []; real = notify.mail_files
 notify.mail_files = lambda to, subject, body, files: (sent.append(body), (True, ""))[1]
@@ -110,11 +110,10 @@ with db.within(org):
     db.set_setting("report_brand", "Other Partner"); db.set_setting("report_logo", {})
     check("...or has its own", R.report(rows).title == "Other Partner Health Report" and brand.logo() is None)
 check("Global's are not changed", brand.name() == HOME and brand.logo() == got)
-db.set_setting("trend_per_org", True)
 with db.within(org): db.save_run([Result("c1", "cpu", "OK", "5%")])
-made = trends.make(SP, "weekly", datetime.now() + timedelta(minutes=1))
-check("one trend report per organization: each under its own name", [os.path.basename(p).split("-trend-")[0] for p in made] == ["Sentinel-Technologies", "Other-Partner"], made)
-db.set_setting("trend_per_org", False)
+made = [trends.make(SP, "weekly", datetime.now() + timedelta(minutes=1))]
+with db.within(org): made.append(trends.make(SP, "weekly", datetime.now() + timedelta(minutes=1)))
+check("Global's trend report and an organization's: each under its own name", [os.path.basename(p).split("-trend-")[0] for p in made] == ["Sentinel-Technologies", "Other-Partner"], made)
 with db.within(org): db.follow_global("report_brand"); db.follow_global("report_logo")
 db.set_setting("report_org", HOME)
 with db.within(org): check("the name is not said again under the title", R.whose()[1] == "", R.whose())

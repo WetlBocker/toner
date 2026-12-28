@@ -96,9 +96,9 @@ check("the metrics page", "toner_devices 5\n" in text and 'device="edge (Acme Ch
 folder = os.path.join(SP, "reports%d" % int(time.time())); os.makedirs(folder, exist_ok=True)
 now = datetime.now() + timedelta(minutes=1)      # (a run counts from the minute after)
 made = trends.make(folder, "weekly", now)
-check("the trend report", "bolt-core (Bolt Logistics)" in open(made[0], encoding="utf-8").read())
+check("the trend report has a row for each organization", "Bolt Logistics" in open(made, encoding="utf-8").read() and "bolt-core" not in open(made, encoding="utf-8").read())
 page = scanreports.make("vuln_report", folder, now)
-check("the scan reports", page.endswith("html") and "acme-sw (Acme Charter)" in open(page, encoding="utf-8").read(), page)
+check("the scan reports too", page.endswith("html") and "Acme Charter" in open(page, encoding="utf-8").read() and "acme-sw" not in open(page, encoding="utf-8").read(), page)
 def says(*args):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

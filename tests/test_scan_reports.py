@@ -86,19 +86,19 @@ with db.within(acme):
     dev("a1")
 db.save_scan(scan_rows("a1", org=acme))
 got = attempt(SR("rows"), "vuln_report"); got = got if isinstance(got, list) else []
-with db.whole(): got = attempt(SR("rows"), "vuln_report"); got = got if isinstance(got, list) else []      # (as make reads them)
-check("in Global the report covers every organization's devices, labelled with their organization", sorted({r.device for r in got}) == sorted({"gw", "sw", db.label_org(db.qualified("a1", acme))}), sorted({r.device for r in got}))
+check("Global's rows are of its own devices", sorted({r.device for r in got}) == ["gw", "sw"], sorted({r.device for r in got}))
 db.set_home(acme)
 got = attempt(SR("rows"), "vuln_report"); got = got if isinstance(got, list) else []
 check("in an organization, only that organization's devices", sorted({r.device for r in got}) == ["a1"], sorted({r.device for r in got}))
 db.set_home(db.GLOBAL)
 
 print("== the files")
+orgs.set_archived(acme, True)                       # (with organizations Global's report is a summary: test_global_reports.py)
 path = attempt(SR("make"), "vuln_report", folder, NOW)
 check("the vulnerability report is saved as Toner-vulnerability-YYYY-MM-DD, HTML without a window", path == os.path.join(folder, "Toner-vulnerability-2026-06-15.html"), path)
 html = open(path, encoding="utf-8").read() if isinstance(path, str) and os.path.exists(path) else ""
-check("...made with the Scanning page's writer: its title, the scope, a line per device, no hardening rows",
-      "<h1>Toner Vulnerability Report</h1>" in html and "Covers every organization" in html and "cisco-sa-test-1" in html and "<td>17.3.1</td>" in html and "Telnet" not in html, html[:300])
+check("...made with the Scanning page's writer: its title, a line per device, no hardening rows",
+      "<h1>Toner Vulnerability Report</h1>" in html and "cisco-sa-test-1" in html and "<td>17.3.1</td>" in html and "Telnet" not in html, html[:300])
 path = attempt(SR("make"), "hardening_report", folder, NOW)
 html = open(path, encoding="utf-8").read() if isinstance(path, str) and os.path.exists(path) else ""
 check("the hardening report: Toner-hardening-YYYY-MM-DD, titled Toner Hardening Report, hardening rows only",
@@ -169,25 +169,30 @@ class Catch(logging.Handler):
     def __init__(self): super().__init__(); self.lines = []
     def emit(self, r): self.lines.append(r.getMessage())
 stand_in = lambda scanning, busy=lambda: False: types.SimpleNamespace(scanning=scanning, scheduler=types.SimpleNamespace(scanning_now=busy), tools=types.SimpleNamespace(topology=types.SimpleNamespace(running=lambda: False, reload=lambda: None)), notifier=types.SimpleNamespace(tray_available=False))
+from core import schedreports
+def keep_house(win):
+    """Main.do_housekeeping, and the reports it starts on their thread."""
+    schedreports._again.clear()                      # (one that failed is otherwise tried again after half an hour)
+    A.Main.do_housekeeping(win); schedreports.wait()
 def housekeeping():
-    """Main.do_housekeeping on a stand-in window (it only needs .scheduler, .tools.topology and .notifier); returns what it did and what it logged."""
+    """keep_house on a stand-in window (it only needs .scheduler, .tools.topology and .notifier); returns what it did and what it logged."""
     did, catch = [], Catch()
     real = (A.agents.running, A.agents.check_cert, A.scheduler.start_topology)
     A.agents.running = lambda: True; A.agents.check_cert = lambda: did.append("cert"); A.scheduler.start_topology = lambda tab, desktop=None: did.append("topology")
     A.log.addHandler(catch)
     try:
-        attempt(A.Main.do_housekeeping, stand_in(None))
+        attempt(keep_house, stand_in(None))
     finally:
         A.log.removeHandler(catch); A.agents.running, A.agents.check_cert, A.scheduler.start_topology = real
     return did, catch.lines
 for k in ("trend", "vuln_report", "hardening_report"): db.set_setting(f"{k}_schedule", "weekly"); db.set_setting(f"{k}_last", "")
 made = []
 real_make, real_tmake = scanreports.make, trends.make
-def failing(report, folder, now):
+def failing(report, folder, now, stop=None):
     made.append(report)
     if report == "vuln_report": raise PermissionError("the report folder is read-only")
-    return real_make(report, folder, now)
-def failing_trend(folder, kind, now):
+    return real_make(report, folder, now, stop)
+def failing_trend(folder, kind, now, stop=None):
     made.append("trend"); raise OSError("disk full")
 scanreports.make, trends.make = failing, failing_trend
 did, lines = housekeeping()
@@ -260,7 +265,7 @@ check("each is followed by its own 'Email it to' row with a Send now button",
 note = "Each report is saved to the default folder and emailed to its addresses through the first Email channel in Settings > Notifications. The vulnerability and hardening reports use the latest scan."
 texts = [l.text() for l in page.findChildren(QLabel)]
 check("the approved note replaces the old one", note in texts and "Sent through the first Email channel in Settings > Notifications, to these addresses only." not in texts)
-check("'Also one report per organization' stays with the trend report", page.per_org.text() == "Also one report per organization")
+check("each has its 'Also one report per organization'", all(b.text() == "Also one report per organization" for b in page.per_org.values()) and set(page.per_org) == set(REPS))
 for rep, b in buttons.items():
     emails[rep].setText("")
 check("Send now is disabled while its box is empty", not any(b.isEnabled() for b in buttons.values()))
@@ -385,27 +390,27 @@ from core import jobs
 engine = jobs.Engine(alerts=False)
 real_agents = A.agents.running; A.agents.running = lambda: False
 win = stand_in(None, engine.scanning)
-A.Main.do_housekeeping(win); early = gs("vuln_report_last")
-engine.step(); A.Main.do_housekeeping(win)
+keep_house(win); early = gs("vuln_report_last")
+engine.step(); keep_house(win)
 check("window: a housekeeping pass with the scan due or running makes neither scan report, nor stamps it",
       early == "" and engine.active("scan") and gs("vuln_report_last") == "" and gs("hardening_report_last") == "" and not report_text("vulnerability"), (engine.active(), gs("vuln_report_last")))
 check("...the trend report is made as before", gs("trend_last") != "")
-A.Main.do_housekeeping(win)
+keep_house(win)
 check("...nor on a later pass while that scan is still running", engine.active("scan") and gs("vuln_report_last") == "" and gs("hardening_report_last") == "" and not report_text("hardening"))
 held.set(); engine.drain(15); app.processEvents()
-A.Main.do_housekeeping(win)
+keep_house(win)
 check("the next housekeeping after the scan has finished makes both, with the new scan's rows",
       gs("vuln_report_last") != "" and gs("hardening_report_last") != "" and NEW[0] in report_text("vulnerability") and NEW[1] in report_text("hardening"),
       (gs("vuln_report_last"), os.listdir(folder)))
 for rep in ("vuln_report", "hardening_report"): db.set_setting(f"{rep}_last", "")
 for f in os.listdir(folder): os.remove(os.path.join(folder, f))
-real_ours = scheduler._ours; scheduler._ours = lambda: False             # the service started first and runs the schedule
-A.Main.do_housekeeping(win)
+real_ours = service.owns_schedule; service.owns_schedule = lambda: False             # the service started first and runs the schedule
+keep_house(win)
 check("window that does not own the schedule: both scan reports are due and no scan is, and it still makes neither (the service does)",
       gs("vuln_report_last") == "" and gs("hardening_report_last") == "" and not report_text("vulnerability") and not report_text("hardening") and not os.listdir(folder),
       (gs("vuln_report_last"), os.listdir(folder)))
-scheduler._ours = real_ours
-A.Main.do_housekeeping(win)
+service.owns_schedule = real_ours
+keep_house(win)
 check("...and makes them again once the schedule is its own", gs("vuln_report_last") != "" and gs("hardening_report_last") != "", gs("vuln_report_last"))
 advisories.scan_all = orig_all; A.agents.running = real_agents; advisories.scan = real_scan; scanreports.rows = real_rows
 print(f"\n{ok} passed, {bad} failed")

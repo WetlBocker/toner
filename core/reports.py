@@ -1,6 +1,6 @@
 """The reports of check results and of scans, as CSV, HTML and PDF. What a report says is put together here (report()); how it looks is
-core/reportdoc.py (the parts, and HTML) and core/reportpdf.py (PDF). A network of many devices gets the layout of core/reportlarge.py.
-The trend report is core/trends.py."""
+core/reportdoc.py (the parts, and HTML) and core/reportpdf.py (PDF). A network of many devices gets the layout of core/reportlarge.py. Global's reports of
+many organizations are core/globalreports.py. The trend report is core/trends.py."""
 import copy
 import csv
 import re
@@ -211,15 +211,36 @@ def _key(a):
     return (ORDER[a["status"]], a["cvss"] is None, -(a["cvss"] or 0), a["id"])
 
 
-def _scan(results, title, org, when, scope):
+def is_rule(check):
+    """A scan's row of a hardening rule (else it is one of the version's)."""
+    return check == HARDENING.rstrip(": ") or check.startswith(HARDENING)
+
+
+def split_scan(results):
+    """A scan's rows as ({device: its version lookups}, {device: its hardening rules})."""
     vuln, hard = {}, {}
     for d, rows in _by_device(results).items():
-        rules = [r for r in rows if r.check == HARDENING.rstrip(": ") or r.check.startswith(HARDENING)]
+        rules = [r for r in rows if is_rule(r.check)]
         rest = [r for r in rows if r not in rules]
         if rules:
             hard[d] = rules
         if rest:
             vuln[d] = rest
+    return vuln, hard
+
+
+def vuln_state(rows):
+    """A device's status from its version lookups: FAIL (critical or exploited), WARN (high), OK, ERROR, or N/A (could not be checked)."""
+    return "N/A" if unconfirmed(rows) and _worst(rows) not in BAD else _worst(rows)
+
+
+def hard_state(rows):
+    """A device's status from its hardening rules; N/A when none of them could be checked."""
+    return "N/A" if all(r.status == "N/A" for r in rows) else _worst(rows)
+
+
+def _scan(results, title, org, when, scope):
+    vuln, hard = split_scan(results)
     hot = {d: re.findall(r"CVE-\d{4}-\d+", " ".join(r.message for r in rows if r.check == KEV and r.status == "FAIL")) for d, rows in vuln.items()}
     advs = {}
     for d, rows in vuln.items():
@@ -228,8 +249,8 @@ def _scan(results, title, org, when, scope):
             a["hot"] = a["id"] in hot[d] or (a["status"] == "FAIL" and (a["cvss"] or 0) < 9)      # (under 9 only CISA's list makes one a FAIL)
             a["maybe"] = bool(hot[d]) and a["status"] == "FAIL" and not a["hot"] and not a["id"].startswith("CVE-")
         advs[d].sort(key=_key)
-    state = {d: "N/A" if unconfirmed(rows) and _worst(rows) not in BAD else _worst(rows) for d, rows in vuln.items()}
-    kept = {d: "N/A" if all(r.status == "N/A" for r in rows) else _worst(rows) for d, rows in hard.items()}
+    state = {d: vuln_state(rows) for d, rows in vuln.items()}
+    kept = {d: hard_state(rows) for d, rows in hard.items()}
     said, parts, links = [], [], {d: f"#{_anchor(d)}" for d in {**vuln, **hard}
                                   if advs.get(d) or any(r.check.startswith(HARDENING) for r in hard.get(d, ())) or any(r.status in BAD for r in vuln.get(d, ()))}
     sections = []
@@ -281,7 +302,10 @@ def _vulnerable(vuln, state, hot):
 
 
 def _vuln_share(state):
-    count = {s: sum(v == s for v in state.values()) for s in ORDER}
+    return vuln_share({s: sum(v == s for v in state.values()) for s in ORDER})
+
+
+def vuln_share(count):
     return Share([("ERROR", "Scan failed", count["ERROR"]), ("FAIL", "Critical, or known to be exploited", count["FAIL"]), ("WARN", "High severity", count["WARN"]),
                   ("OK", "Nothing serious known", count["OK"]), ("N/A", "Could not be checked", count["N/A"])])
 
@@ -356,7 +380,10 @@ def _hardened(hard, kept):
 
 
 def _hard_share(kept):
-    count = {s: sum(v == s for v in kept.values()) for s in ORDER}
+    return hard_share({s: sum(v == s for v in kept.values()) for s in ORDER})
+
+
+def hard_share(count):
     return Share([("ERROR", "Scan failed", count["ERROR"]), ("FAIL", "With a serious problem", count["FAIL"]), ("WARN", "With moderate ones only", count["WARN"]),
                   ("OK", "Every rule kept", count["OK"]), ("N/A", "Could not be checked", count["N/A"])])
 

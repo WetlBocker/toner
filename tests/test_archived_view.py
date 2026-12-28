@@ -153,13 +153,15 @@ sent, real_mail = [], notify.mail_files
 notify.mail_files = lambda to, subject, body, files: (sent.append((to, [os.path.basename(x) for x in files])), (True, "sent"))[1]
 with db.within(0):
     for k, v in (("report_folder", folder), ("trend_schedule", "weekly"), ("trend_last", "2020-01-01 00:00:00"), ("trend_email", "me@msp.example")): db.set_setting(k, v)
-seen, real_compute = [], trends.compute
-trends.compute = lambda *a, **k: (seen.append(db.everything()), real_compute(*a, **k))[1]
-w.do_housekeeping()
+from core import globalreports, schedreports
+seen, real_gather = [], globalreports.gather
+def gather(*a, **k): seen.extend(r["name"] for r in real_gather(*a, **k)); return real_gather(*a, **k)
+globalreports.gather = gather
+w.do_housekeeping(); schedreports.wait()
 with db.within(0): due = trends.due()
-check("Global's report is made meanwhile, over every organization", len(sent) == 1 and seen == [True] and not due, (sent, seen, due))
+check("Global's report is made meanwhile, over every organization but that one", len(sent) == 1 and len(seen) > 1 and not due and db.org_name(db.home()) not in seen, (sent, seen, due))
 check("...and none is made of the archived one", not db.overridden("trend_last") and not [e for e in audit.recent(50) if "report" in e["action"]], audit.recent(5))
-notify.mail_files, trends.compute = real_mail, real_compute
+notify.mail_files, globalreports.gather = real_mail, real_gather
 with db.within(0): db.set_setting("trend_schedule", "")
 
 print("== Settings")

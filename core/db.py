@@ -136,7 +136,7 @@ DEFAULT_SETTINGS = {
     "ssh_tunnel": {"enabled": False, "host": "", "port": 22, "username": "", "key_file": "", "otp": "", "local_port": 1080,
                    "autostart": False},
     # Windows agents (see core/agents.py): Toner listens for their reports while this is on
-    "agent_cert_warned": "", "trend_schedule": "", "trend_per_org": False, "trend_last": "", "scan_schedule": "", "scan_groups": [], "scan_last": "", "cve_update": "daily", "cve_checked": "", "cve_sequence": 0, "cve_error": "", "trend_email": "", "vuln_report_schedule": "", "vuln_report_email": "", "vuln_report_last": "", "hardening_report_schedule": "", "hardening_report_email": "", "hardening_report_last": "", "monitoring_profiles": [], "tls_sweep": False, "tls_sweep_ports": "443", "agent_enabled": False, "agent_enroll": False, "agent_token_days": 0, "agent_port": 8750, "agent_minutes": 5, "agent_push_minutes": False, "agent_bind": "0.0.0.0", "agent_address": "",
+    "agent_cert_warned": "", "trend_schedule": "", "trend_per_org": False, "vuln_report_per_org": False, "hardening_report_per_org": False, "trend_round": "", "vuln_report_round": "", "hardening_report_round": "", "trend_last": "", "scan_schedule": "", "scan_groups": [], "scan_last": "", "cve_update": "daily", "cve_checked": "", "cve_sequence": 0, "cve_error": "", "trend_email": "", "vuln_report_schedule": "", "vuln_report_email": "", "vuln_report_last": "", "hardening_report_schedule": "", "hardening_report_email": "", "hardening_report_last": "", "monitoring_profiles": [], "tls_sweep": False, "tls_sweep_ports": "443", "agent_enabled": False, "agent_enroll": False, "agent_token_days": 0, "agent_port": 8750, "agent_minutes": 5, "agent_push_minutes": False, "agent_bind": "0.0.0.0", "agent_address": "",
     "vault_provider": "toner", "vault_config": {}, "vault_collections_migrated": {}, "vault_direct": False, "update_direct": False, "vault_keep_copies": True,   # (the last two: ignore the proxy)             # where passwords are kept: Toner's vault, or a password manager (core/extstore.py)
     # Demarc (see core/demarc.py): this install's permanent ID, and the Demarc it sends to (its token is in the vault)
     "install_uid": "", "demarc": {"address": "", "pin": "", "trusted": False, "enabled": False, "history": "all"},
@@ -1776,18 +1776,24 @@ def latest_scan_results():
     rows, newest = [], ""
     for org, only in _each_file():
         with within(org):
-            with connect() as c:
-                latest = {r["device"]: r["sid"] for r in c.execute("SELECT device, MAX(scan_id) AS sid FROM scan_results GROUP BY device")}
-                times = {r["id"]: r["started_at"] for r in c.execute("SELECT id, started_at FROM scans")}
-                part = [dict(r) for r in c.execute("SELECT scan_id, device, check_name, status, value, message FROM scan_results")
-                        if latest.get(r["device"]) == r["scan_id"]]
+            part = own_scan()
         for r in part:
             if only is None or r["device"] in only:
-                at = times.get(r.pop("scan_id"), "")
-                r["device"], r["org"], r["at"] = dkey(r["device"], org), org, at
+                r["device"], r["org"] = dkey(r["device"], org), org
                 rows.append(r)
-                newest = max(newest, at)
+                newest = max(newest, r["at"])
     return rows, newest
+
+def own_scan():
+    """The same rows, of the file being written to alone."""
+    with connect() as c:
+        latest = {r["device"]: r["sid"] for r in c.execute("SELECT device, MAX(scan_id) AS sid FROM scan_results GROUP BY device")}
+        times = {r["id"]: r["started_at"] for r in c.execute("SELECT id, started_at FROM scans")}
+        rows = [dict(r) for r in c.execute("SELECT scan_id, device, check_name, status, value, message FROM scan_results")
+                if latest.get(r["device"]) == r["scan_id"]]
+    for r in rows:
+        r["at"] = times.get(r.pop("scan_id"), "")
+    return rows
 
 def list_runs(limit=200):
     """Runs, newest first, each with 'org'. An organization lists its own; Global listing everything lists every file's."""
@@ -2321,6 +2327,11 @@ def _availability_between(cutoff, until):
 
 
 _availability_between = _remembered(_availability_between, lambda a: {k: dict(v) for k, v in a.items()})
+
+
+def own_availability(start, end):
+    """The same between two times, for the file being written to alone, and not kept."""
+    return _availability_between.afresh(start, end)
 
 
 def last_run():

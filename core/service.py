@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime
 
-from core import audit, backup, db, jobs, metrics, notify, orgsummary, platforms
+from core import audit, backup, db, jobs, metrics, notify, orgsummary, platforms, schedreports
 from core.runner import run_all
 from drivers.base import SEVERITY
 
@@ -149,45 +149,29 @@ class Daemon:
     next_checks = property(lambda self: self.jobs.next_at(db.GLOBAL, "checks"))
     next_backup = property(lambda self: self.jobs.next_at(db.GLOBAL, "backup"))
 
+    REPORTS = 60                                             # seconds between looks at the reports' schedules
+
     def tick(self, now=None):
         """Run whatever is due, all of it, and return a list of what it did. (The service itself never waits for a job: run.)"""
         now = now or datetime.now()
-        self.did = did = self._trend(now)
+        self.did = did = []
         self.jobs.step(now)
         self.jobs.drain()
-        self._scan_reports(now)                              # after the scan, so a report due with it is made from it
+        did += [(label.lower(), path) for label, path in schedreports.run(now, **self._how(now))]      # after the scan, so a report due with it is made from it
         return did
 
-    def _trend(self, now):
-        try:
-            from core import trends
-            if trends.due(now):
-                path = trends.generate_scheduled(now)
-                if path:
-                    self.log(f"{now:%Y-%m-%d %H:%M:%S} trend report: {path}")
-                    return [("trend report", path)]
-        except Exception as e:
-            self.log(f"trend report failed: {type(e).__name__}: {e}")
-        return []
+    def _how(self, now=None):
+        """A report of the scan waits for one that is due or running."""
+        from core import scansched
+        return dict(scans=lambda: not scansched.scan_due(now) and not self.jobs.scanning(), said=lambda text: self.log(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"), who="service")
 
-    def _scan_reports(self, now):
-        """Only the schedule's owner: it knows its own scan has finished (the window's can't be seen from here, and a report made while it
-        runs would be of the scan before)."""
-        from core import scanreports, scansched
-        for report, (label, _title, _word) in scanreports.KINDS.items():
-            try:
-                if owns_schedule() and scanreports.due(report, now) and not scansched.scan_due(now) and not self.jobs.scanning():
-                    path = scanreports.generate_scheduled(report, now)
-                    if path:
-                        self.did.append((label.lower(), path))
-                        self.log(f"{now:%Y-%m-%d %H:%M:%S} {label.lower()}: {path}")
-            except Exception as e:
-                self.log(f"{label.lower()} failed: {type(e).__name__}: {e}")
+    _looked = 0.0
 
     def _between(self):
-        now = datetime.now()
-        self.did = self._trend(now)
-        self._scan_reports(now)
+        self.did = []
+        if time.monotonic() - self._looked >= self.REPORTS:
+            self._looked = time.monotonic()
+            schedreports.start(**self._how())
 
     def run(self, poll=jobs.POLL):
         from core import agents
@@ -210,6 +194,7 @@ class Daemon:
     def stop(self):
         self.stop_event.set()
         self.jobs.stop()
+        schedreports.stop()
         from core import agents, demarc
         agents.stop()
         demarc.stop()
