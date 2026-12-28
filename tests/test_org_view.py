@@ -24,6 +24,7 @@ from drivers.base import Result
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtTest import QTest
+from _pause import pause
 app = QApplication([])
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
 import app as A
@@ -73,7 +74,7 @@ def settle(ms=20000):
     """Wait until every summary has been read, worked out where it did not match, and drawn."""
     end = time.monotonic() + ms / 1000
     app.processEvents()
-    while b.busy() and time.monotonic() < end: QTest.qWait(10)
+    while b.busy() and time.monotonic() < end: pause(10)
     app.processEvents()
     return not b.busy()
 def tops(): return [b.tree.topLevelItem(i) for i in range(b.tree.topLevelItemCount())]
@@ -186,7 +187,7 @@ def slowly(now=None):
     seen_on.append(QThread.currentThread() is app.thread()); time.sleep(2); return real_update(now)
 orgsummary.update = slowly
 with db.within(calm): db.save_run([Result("calm-sw", "cpu", "FAIL", "99%")])
-d.refresh(); QTest.qWait(200)
+d.refresh(); pause(200)
 check("the old numbers stay until the new ones are ready", rowof("Calm").text(1) == "OK" and b.busy(), rowof("Calm").text(1))
 settle()
 check("...then the row changes", rowof("Calm").text(1) == "FAIL" and seen_on == [False], (rowof("Calm").text(1), seen_on))
@@ -222,7 +223,7 @@ at = b.tree.visualItemRect(target).center()
 d.open_org.disconnect()
 QTest.mousePress(b.tree.viewport(), Qt.MouseButton.LeftButton, pos=at)
 with db.within(calm): db.save_run([Result("calm-sw", "cpu", "WARN", "91%")])
-b.look([calm]); QTest.qWait(600)
+b.look([calm]); pause(600)
 QTest.mouseRelease(b.tree.viewport(), Qt.MouseButton.LeftButton, pos=at); app.processEvents()
 check("a click is not lost when new numbers arrive between press and release", clicked == [calm], clicked)
 settle(); check("...and they are drawn after it", rowof("Calm").text(1) == "WARN")
@@ -285,13 +286,13 @@ d.refresh = lambda *a: (refreshed.append(1), real_refresh())[1]
 b.look = lambda ids: (looked.append(list(ids)), real_look(ids))[1]
 b._again.stop()                                          # (its own look every few seconds)
 w.on_background_run(bolt, [], []); w.on_background_run(acme, [], [])
-QTest.qWait(w.SOON + 300)
+pause(w.SOON + 300)
 check("Global reads the summary of each that finished, and nothing else", looked == [[bolt], [acme]] and refreshed == [], (looked, refreshed))
 w.set_org(bolt); app.processEvents(); refreshed.clear(); looked.clear()
 for _ in range(10): w.on_background_run(bolt, [], [])
 w.on_background_run(acme, [], [])
 check("the one on screen is not refreshed at each run", refreshed == [])
-QTest.qWait(w.SOON + 300)
+pause(w.SOON + 300)
 check("...but once, a moment after the first, and not for another's", refreshed == [1], refreshed)
 d.refresh, b.look = real_refresh, real_look
 

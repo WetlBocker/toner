@@ -20,7 +20,7 @@ def check(name, cond, extra=""):
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
 from PySide6.QtWidgets import QApplication
-from PySide6.QtTest import QTest
+from _pause import pause
 app = QApplication([])
 from core import bulk, importer, orgs, orgsummary
 from ui.devicedialog import BulkEditDialog, DeviceDialog
@@ -83,16 +83,16 @@ for n in range(6): orgs.create(f"Site {n}", f"S{n}")
 done, real = [], orgsummary.update
 def slowly(now=None): time.sleep(1); done.append(db.target()); return real(now)
 orgsummary.update = slowly
-b = OrgBoard(); b.fill(); QTest.qWait(200)
+b = OrgBoard(); b.fill(); pause(200)
 check("not one has a number yet, and it says so", b.summary == "counting, 7 to go" or "to go" in b.summary, b.summary)
 check("...in the rows too", b.tree.topLevelItemCount() and b.tree.topLevelItem(0).text(1) == "Counting...")
 began = time.monotonic(); b.shutdown()
 check("closing waits for the one it is on, not for the rest", time.monotonic() - began < 3.5 and len(done) <= 2, (time.monotonic() - began, done))
-b.fill(); QTest.qWait(100)
+b.fill(); pause(100)
 check("...and nothing is started after that", len(done) <= 2 and not b.reader)
 b.resume(); orgsummary.update = real; b.fill()
 end = time.monotonic() + 20
-while b.busy() and time.monotonic() < end: QTest.qWait(10)
+while b.busy() and time.monotonic() < end: pause(10)
 check("a reset that could not go ahead: the list works again", "to go" not in b.summary and len(b.known) == 8, b.summary)
 
 print(f"\n{ok} passed, {bad} failed")

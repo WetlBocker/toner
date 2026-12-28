@@ -9,7 +9,6 @@ same file says what the organization's checks, backup or scan are doing (core/jo
 import functools
 import logging
 import threading
-import time
 
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
@@ -89,34 +88,14 @@ def job_tip(job):
     return f"{DOING[job['kind']]}: {job['done']} of {job['total']} devices" if job and job["state"] == "running" and job["total"] else ""
 
 
-AFRESH = 60                                   # seconds after which an organization is read again even if its file is as it was: "Overdue"
-                                              # and the end of a snooze come with time
-
-
-def _stamp(org):
-    """What an organization's file looks like on disk, and the schedule that makes it Overdue: the same as last time means there is
-    nothing to read. Opening a file takes far longer than asking for its times, on Windows above all, and this is done every few seconds."""
-    out = []
-    p = db.org_path(org)
-    for f in (p, p.with_name(p.name + "-wal")):
-        try:
-            st = f.stat()
-            out.append((st.st_mtime_ns, st.st_size))
-        except OSError:
-            out.append(None)
-    with db.within(db.GLOBAL):
-        return (*out, db.get_setting("schedule_enabled"), db.get_setting("schedule_minutes"))
-
-
 class Reader(Thread):
     """Reads the summaries asked for, all of them first, then works out again the ones that no longer match, one at a time. It ends
     when nothing is left (ask() then says no: start another)."""
     summary = Signal(int, object)             # organization, its summary
     job = Signal(int, object)                 # organization, what its jobs are doing (core/jobs.glance)
 
-    def __init__(self, asked, seen=None):
+    def __init__(self, asked):
         super().__init__()
-        self.seen = {} if seen is None else seen              # organization -> (its _stamp when it was last read, when that was)
         self._lock = threading.Lock()
         self._asked, self._late, self._over = list(asked), [], False
 
@@ -147,10 +126,6 @@ class Reader(Thread):
             if org and not db.org_path(org).exists():         # removed meanwhile
                 continue
             try:
-                stamp, now = _stamp(org), time.monotonic()    # (before it is read: what changes meanwhile is read next time)
-                was = self.seen.get(org)
-                if not redo and was and was[0] == stamp and now - was[1] < AFRESH:
-                    continue
                 with db.within(org):
                     kept, matches = orgsummary.read()
                     if not redo:
@@ -165,10 +140,6 @@ class Reader(Thread):
                 continue
             if kept is not None:
                 self.summary.emit(org, kept)
-            if matches:
-                self.seen[org] = stamp, now
-            else:
-                self.seen.pop(org, None)
             if not matches and org not in self._late and tries.get(org, 0) < TRIES:
                 self._late.append(org)
 
@@ -234,7 +205,6 @@ class OrgBoard(QWidget):
         self.put_away = []                   # the archived ones, while they are shown: no part of the cards or the counts
         self.known = {}                      # organization -> the newest summary read
         self.jobs = {}                       # organization -> what its jobs are doing
-        self.seen = {}                       # organization -> how its file was when it was read (Reader)
         self.unfolded = set()
         self._lines = {}                     # organization -> its problems as they are shown
         self._shown = None                   # what the rows were made from, so the same is not drawn again
@@ -266,8 +236,6 @@ class OrgBoard(QWidget):
         self.put_away = [r[:3] for r in rows if r[3]] if self.old.isChecked() else []
         ids = [o for o, _n, _c in self.listed + self.put_away]
         self.known, self.jobs = ({o: x for o, x in d.items() if o in ids} for d in (self.known, self.jobs))
-        for o in [o for o in list(self.seen) if o not in self.known]:
-            self.seen.pop(o, None)
         self._paint()
         self.look(ids)
 
@@ -275,7 +243,7 @@ class OrgBoard(QWidget):
         """Read these organizations' summaries, and work out again those that no longer match."""
         if self._closed or (self.reader is not None and self.reader.ask(ids)):
             return
-        self.reader = Reader(ids, self.seen)
+        self.reader = Reader(ids)
         self.reader.summary.connect(self._got)
         self.reader.job.connect(self._got_job)
         self.reader.finished.connect(self._done)

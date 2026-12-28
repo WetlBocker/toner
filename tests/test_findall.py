@@ -64,6 +64,7 @@ db.set_home(0)
 print("== Find a device")
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from _pause import pause
 from PySide6.QtWidgets import QApplication, QMessageBox
 app = QApplication([])
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -72,7 +73,7 @@ A.apply_look(app)
 w = A.Main(); w.resize(1440, 900); w.show(); app.processEvents(); w.go("Overview"); app.processEvents()
 def until(cond, ms=10000):
     end = time.monotonic() + ms / 1000
-    while not cond() and time.monotonic() < end: QTest.qWait(10)
+    while not cond() and time.monotonic() < end: pause(10)
     return bool(cond())
 d = w.dashboard
 check("its button is beside Check organizations", d.find_btn.isVisibleTo(d) and d.find_btn.parent() is d.check_orgs_btn.parent())
@@ -90,7 +91,7 @@ def slowly(text, **k):
         slow.append(m["name"]); time.sleep(0.3); yield m
 findall.devices = slowly
 f.box.setText("fw"); until(lambda: slow)                          # the first search is under way...
-f.box.setText("hq"); until(lambda: not f.search.busy()); QTest.qWait(700)
+f.box.setText("hq"); until(lambda: not f.search.busy()); pause(700)
 check("typing on starts again, and nothing of the search before it turns up", rows() == [["hq-core", "10.0.0.1", "Cisco", "", "Global"]], rows())
 findall.devices = real
 f.box.setText("fw"); until(lambda: not f.search.busy())
@@ -121,7 +122,7 @@ def listed(): return [w.palette.list.item(i).text() for i in range(w.palette.lis
 w.open_palette(); app.processEvents()
 w.palette.box.setText("organization: "); app.processEvents()
 check("lists the organizations, not the archived ones", [t for t in listed() if t.startswith("Organization:")] == ["Organization: Acme    ACME", "Organization: Bolt    BOLT"], listed())
-w.palette.box.setText("b"); QTest.qWait(400)
+w.palette.box.setText("b"); pause(400)
 check("one letter does not search the organizations", not any("bolt-fw" in t for t in listed()))
 w.palette.box.setText("bolt"); until(lambda: any("bolt-fw2" in t for t in listed()))
 check("from two letters on their devices come after the rest", listed()[0].startswith("Organization: Bolt") and [t for t in listed() if t.startswith("Device:")] ==
@@ -131,7 +132,7 @@ check("Global's own is there once", sum("10.0.0.1" in t and t.startswith("Device
 w.palette.run_item(next(w.palette.list.item(i) for i in range(w.palette.list.count()) if ", Acme" in w.palette.list.item(i).text())); app.processEvents()
 check("picking one opens it there", db.home() == acme and any(x.dev["host"] == "10.1.0.1" for x in w.views.values()))
 for x in list(w.views.values()): x.close()
-w.open_palette(); w.palette.box.setText("bolt"); QTest.qWait(500)
+w.open_palette(); w.palette.box.setText("bolt"); pause(500)
 check("in an organization, only its own as before", not any("bolt" in t.lower() for t in listed()), listed())
 w.palette.hide()
 w.set_org(0); w.open_palette(); w.palette.box.setText("organization: bolt"); app.processEvents(); w.palette.run_item(w.palette.list.item(0)); app.processEvents()
@@ -171,7 +172,7 @@ c.check(); until(lambda: not c.running() and c.go.isEnabled())
 check("when a source does not answer the row says so", "NVD: did not answer" in next(r for r in c.rows if r["name"] == "Bolt")["details"] and c.info.text().startswith("No affected devices were found. Toner cannot tell for "), c.rows)
 def slow_answer(*a): time.sleep(0.4); return advisories.OK, "Not affected", ""
 advisories.check_cve = slow_answer
-c.box.setPlainText(" ".join(f"CVE-2024-{i:04d}" for i in range(1, 9))); c.check(); QTest.qWait(200); c.halt.click()
+c.box.setPlainText(" ".join(f"CVE-2024-{i:04d}" for i in range(1, 9))); c.check(); pause(200); c.halt.click()
 t0 = time.monotonic(); until(lambda: not c.running() and c.go.isEnabled())
 check("Stop ends it after the device it is at", time.monotonic() - t0 < 6 and c.info.text().startswith("Stopped."), (time.monotonic() - t0, c.info.text()))
 c.hide()
