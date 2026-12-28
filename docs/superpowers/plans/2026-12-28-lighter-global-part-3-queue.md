@@ -57,8 +57,8 @@
 - `jobs.glance(now) -> {"late", "kind", "state", "done", "total"}` for the list
 - `jobs.adopt(owner)`
 
-- [ ] Tests: due after an interval from `since`, then from `last`; off and on again starts a new interval; a clock set back; a shorter interval counts at once; late at 90 minutes and not at 89 for 60; late counts from `good`; `adopt` clears another owner's states and keeps `asked` and its own.
-- [ ] Implement, run, commit.
+- [x] Tests: due after an interval from `since`, then from `last`; off and on again starts a new interval; a clock set back; a shorter interval counts at once; late at 90 minutes and not at 89 for 60; late counts from `good`; `adopt` clears another owner's states and keeps `asked` and its own.
+- [x] Implement, run, commit.
 
 ### Task 2: the engine
 
@@ -66,30 +66,30 @@
 
 **Interfaces, produces:**
 
-- `Engine(log, spawn=thread, here=None, done=None, alerts=True, topology=False)`; `step(now=None) -> [(org, kind)]` started or queued; `drain(seconds) -> bool`; `run(stop_event, poll)`; `wake()`; `stop(seconds)`; `next_at(org, kind) -> datetime or None`; `note(org, kind, done, total)`; `ended(org, kind, ok)`
-- `here(org, kind, groups) -> bool`: the window takes this job itself (the organization being looked at) and calls `ended`
+- `Engine(log, spawn, here=None, done=None, alerts=True, topology=False, hold=..., who=None)`; `step(now=None) -> [(org, kind)]` started or queued; `drain(seconds) -> bool`; `run(stop_event, poll)`; `wake()`; `stop(seconds)`; `next_at(org, kind) -> datetime or None`; `note(org, kind, done, total)`; `ended(org, kind, ok)`
+- `here(org, kind, groups)`: the window runs this job itself (the organization being looked at) and calls `ended`
 - `done(org, kind, results, names)`: after a job, on its thread
 - `scansched.begin(now, who) -> [organizations]` asks each for a scan; `scansched.scan_org(on_row) -> rows`; `scansched.waiting() -> bool`
 - `Daemon.tick(now) -> [(kind, count)]` = one `step`, then `drain`; `Daemon.run` never waits for a job
 
-- [ ] Tests, with stand-in runs that block on events: no more than the places at once, and a changed setting counts; the latest first, a request before those; a second time due while running is skipped; a failure is logged and the rest go on; a request runs all devices and alerts as by hand; cut short and adopted; two engines in one process; removed and archived meanwhile; scans two at once and a cut-short round goes on with those left.
-- [ ] Implement, adapt the service's tests, run, commit.
+- [x] Tests, with stand-in runs that block on events: no more than the places at once, and a changed setting counts; the latest first, a request before those; a second time due while running is skipped; a failure is logged and the rest go on; a request runs all devices and alerts as by hand; cut short and adopted; two engines in one process; removed and archived meanwhile; scans two at once and a cut-short round goes on with those left.
+- [x] Implement, adapt the service's tests, run, commit.
 
 ### Task 3: the window
 
 **Files:** `ui/scheduler.py` (one `Schedules` object in place of two sets of timers and `ScanJob`), `app.py`, `ui/statusstrip.py`, `ui/factoryreset.py`, `ui/settings_pages/general.py` (the number at once, in Global with organizations); tests `tests/test_scheduler_signout.py`, `tests/test_ui.py`, `tests/test_ux_round2.py`, `tests/test_signin_ui.py`.
 
-- [ ] Tests: the organization being looked at runs through its section; the others in the background with their alerts; nothing runs after Sign out; closing waits only for running jobs; the note and the strip show the next run.
-- [ ] Implement, run, commit.
+- [x] Tests: the organization being looked at runs through its section; the others in the background with their alerts; nothing runs after Sign out; closing waits only for running jobs; the note and the strip show the next run.
+- [x] Implement, run, commit.
 
 ### Task 4: the list
 
 **Files:** `ui/orgboard.py`, new `ui/checkorgs.py`, `core/orgsummary.py` (`RANK` with Overdue between FAIL and WARN), `ui/dashboard.py`; tests `tests/test_org_summary_ui.py`.
 
-- [ ] Tests: Overdue replaces OK, WARN and Not checked but not FAIL or ERROR; "Waiting", "Checking, 120 of 512" in Last run; the list looks every 5 seconds while something runs; progress changes one cell without drawing the list again; Check organizations asks those ticked, or all, and only them.
-- [ ] Implement, screenshots light and dark, run, commit.
+- [x] Tests: Overdue replaces OK, WARN and Not checked but not FAIL or ERROR; "Waiting", "Checking 23%" in Last run; the list looks every 5 seconds while something runs; progress changes one cell without drawing the list again; Check organizations asks those ticked, or all, and only them.
+- [x] Implement, screenshots light and dark, run, commit.
 
 ### Task 5: measure and describe
 
-- [ ] 100 organizations on the harness with a stand-in run: one step's time, the window's longest pause, threads, time for all 100.
-- [ ] README, the spec's "Settled while planning part 3", boxes ticked; fresh reviewer; full suite; pull request.
+- [x] 100 organizations on the harness with a stand-in run: one step's time, the window's longest pause, threads, time for all 100.
+- [x] README, the spec's "Settled while planning part 3", boxes ticked; fresh reviewer; full suite; pull request.
