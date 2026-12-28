@@ -1,6 +1,6 @@
 # Lighter Global, part 5: reports, metrics, the command line and the Assistant. Implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** the last four things that still read every organization's devices at once go through one organization at a time and keep only totals, so parts 4 and 5 can be released.
 
@@ -49,9 +49,9 @@
 
 **Produces:** `metrics.text() -> str`; `metrics.chunks() -> iterator of bytes`; `service.metrics_text()` stays as `metrics.text`.
 
-- [ ] Tests: the page equals one put together by hand from every file (status, value and device lines; `toner_devices`; newest run; changes in 24 hours); a second read builds no part again; a run in one organization rebuilds that one only; so do a device added, removed or renamed, and the organization renamed; an archived or removed one goes; a file that can't be read leaves the others; a change older than 24 hours stops counting without a rebuild; two readers at once build each part once; every metric's lines stay together under its own header.
-- [ ] Implement: a part is the three blocks of lines, compressed, with the device count and the newest run, kept under (the file's `org_summary.changes`, the organization's name). The mark is read before the rows. Config changes are counted at each read.
-- [ ] Commit.
+- [x] Tests: the page equals one put together by hand from every file (status, value and device lines; `toner_devices`; newest run; changes in 24 hours); a second read builds no part again; a run in one organization rebuilds that one only; so do a device added, removed or renamed, and the organization renamed; an archived or removed one goes; a file that can't be read leaves the others; a change older than 24 hours stops counting without a rebuild; two readers at once build each part once; every metric's lines stay together under its own header.
+- [x] Implement: a part is the three blocks of lines, compressed, with the device count and the newest run, kept under (the file's `org_summary.changes`, the organization's name). The mark is read before the rows. Config changes are counted at each read.
+- [x] Commit.
 
 ### Task 2: Global's reports
 
@@ -59,9 +59,9 @@
 
 **Produces:** `globalreports.on() -> bool` (writing to Global, and there are organizations); `globalreports.gather(report, days, now, stop=None) -> [dict]`; `globalreports.report(report, days, now, stop=None) -> Report | None` (None: nothing scanned anywhere); `reports.vuln_states(rows)`, `reports.hard_states(rows) -> {device: status}`; `trends.make(folder, kind, now) -> path`; `trends.file_name(word, now) -> str` with the organization's code in it.
 
-- [ ] Tests: each row's numbers equal a full count of that file; deleted devices don't count; the change from the period before; the order; "No runs", "Not scanned"; archived left out; no device name of any organization in the file; without organizations the reports are the ones of today; an organization's report has its code in the name.
-- [ ] Implement.
-- [ ] Commit.
+- [x] Tests: each row's numbers equal a full count of that file; deleted devices don't count; the change from the period before; the order; "No runs", "Not scanned"; archived left out; no device name of any organization in the file; without organizations the reports are the ones of today; an organization's report has its code in the name.
+- [x] Implement.
+- [x] Commit.
 
 ### Task 3: the schedules
 
@@ -69,9 +69,9 @@
 
 **Produces:** `schedreports.run(now=None, scans=True, said=print, who=None, stop=None) -> [(label, path)]`; `schedreports.start(...)` (the same on a thread, one at a time); `schedreports.stop(wait=5)`.
 
-- [ ] Tests: an organization's own schedule is followed with Global or another one picked; Off in an organization keeps it out of Global's round; per-organization reports for all three; who is emailed, and what the subject says; cut short after one, the next look makes the rest and not that one again; a failure is tried again after 30 minutes and stops nothing; the scan reports wait for a scan; two looks at once make one; without the schedule lock nothing is made; the window's thread isn't held; Settings shows a switch per report in Global with organizations.
-- [ ] Implement.
-- [ ] Commit.
+- [x] Tests: an organization's own schedule is followed with Global or another one picked; Off in an organization keeps it out of Global's round; per-organization reports for all three; who is emailed, and what the subject says; cut short after one, the next look makes the rest and not that one again; a failure is tried again after 30 minutes and stops nothing; the scan reports wait for a scan; two looks at once make one; without the schedule lock nothing is made; the window's thread isn't held; Settings shows a switch per report in Global with organizations.
+- [x] Implement.
+- [x] Commit.
 
 ### Task 4: the command line
 
@@ -79,17 +79,17 @@
 
 **Produces:** `service.everywhere(run, groups=None, do_notify=True, orgs=None) -> (results, [(organization's name, error)])`; `--org NAME` (name or code, repeatable) on `run`, `backup` and `status`.
 
-- [ ] Tests: at most `checks_at_once` at a time and more than one; results in the order of the organizations; `--org` by name, by code, in any case, twice, "Global"; an unknown one and an archived one exit with 2 and say why; a group is looked for in the named organizations only; one that raises: the rest are there, stderr names it, exit code 1; `status` keeps nothing in memory after an organization is read.
-- [ ] Implement.
-- [ ] Commit.
+- [x] Tests: at most `checks_at_once` at a time and more than one; results in the order of the organizations; `--org` by name, by code, in any case, twice, "Global"; an unknown one and an archived one exit with 2 and say why; a group is looked for in the named organizations only; one that raises: the rest are there, stderr names it, exit code 1; `status` keeps nothing in memory after an organization is read.
+- [x] Implement.
+- [x] Commit.
 
 ### Task 5: the Assistant
 
 **Files:** modify `core/assistant/tools.py`, `core/assistant/agent.py`; test `tests/test_assistant.py`.
 
-- [ ] Tests: `list_organizations` and `find_device` are offered in Global only; the list says what the Overview says (status, counts, five worst problems, last run), Overdue included, and leaves archived ones out; the search finds a device in any organization and says which to pick, at most 50; both are masked and audited; asking for another organization's device by name in the other tools still says it isn't there; the page says what it can see.
-- [ ] Implement.
-- [ ] Commit.
+- [x] Tests: `list_organizations` and `find_device` are offered in Global only; the list says what the Overview says (status, counts, five worst problems, last run), Overdue included, and leaves archived ones out; the search finds a device in any organization and says which to pick, at most 50; both are masked and audited; asking for another organization's device by name in the other tools still says it isn't there; the page says what it can see.
+- [x] Implement.
+- [x] Commit.
 
 ### Task 6: measure, describe, review
 

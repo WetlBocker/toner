@@ -163,6 +163,11 @@ def update(now=None):
     return summary
 
 
+def shown(summary, late):
+    """The status an organization is shown with: its own, or Overdue when its scheduled checks are late and nothing is worse."""
+    return "Overdue" if late and RANK[summary["status"]] < RANK["Overdue"] else summary["status"]
+
+
 def after_run(orgs):
     """The organizations whose results were just stored, by whoever ran the checks. Never raises: the run itself went well."""
     for org in orgs:
