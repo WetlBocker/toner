@@ -139,6 +139,21 @@ orgassign.OrgAssignDialog.exec = real_exec
 check("what stayed in Global is listed", "n4" in tree_names(inv.table) and "n1" not in tree_names(inv.table), tree_names(inv.table))
 check("the message says how many went where, the most first", inv.elsewhere.text.text() == "Added 2 devices to Acme Charter and n3 to Bolt Logistics."
       and [b.text() for b in inv.elsewhere.buttons] == ["Open Acme Charter", "Open Bolt Logistics"], inv.elsewhere.text.text())
+from core import profiles
+with db.within(acme): own = profiles.save({"name": "Edge login"}, {"main": "x"})
+with db.within(bolt): profiles.save({"name": "Other"}, {"main": "x"}); theirs = profiles.save({"name": "Edge login"}, {"main": "y"})
+with open(csv, "w", encoding="utf-8") as f:
+    f.write("name,vendor,host,folder,jump,profile\nj1,cisco,10.9.1.1,Acme Charter,n1,Edge login\nj2,cisco,10.9.1.2,Bolt Logistics,,Edge login\nj3,cisco,10.9.1.3,Bolt Logistics,n1,\n")
+said, info = [], QMessageBox.information
+QMessageBox.information = staticmethod(lambda *a, **k: said.append(a[2]))
+orgassign.OrgAssignDialog.exec = lambda self: True
+inv.import_file(); app.processEvents()
+orgassign.OrgAssignDialog.exec, QMessageBox.information = real_exec, info
+with db.within(acme): j1 = next((x for x in db.list_devices() if x["name"] == "j1"), {})
+with db.within(bolt): got = {x["name"]: x for x in db.list_devices()}
+check("a jump host and a profile are looked up in the organization each device goes to", "n1" in (j1.get("jump") or "") and j1.get("profile_id") == own and got["j2"]["profile_id"] == theirs != own,
+      (j1.get("jump"), j1.get("profile_id"), own, theirs))
+check("...and another organization's jump host is refused", "j3" not in got and "jump host 'n1' is not in the inventory" in said[-1], said)
 from ui.kit import InlineMessage
 from ui.orgfield import went_to
 more = [orgs.create(f"Org {i}", f"O{i}") for i in range(3)]

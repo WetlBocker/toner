@@ -98,6 +98,12 @@ class ScanningTab(ResultsTab):
         self.cve_dialog.raise_()
         self.cve_dialog.activateWindow()
 
+    def reset_view(self):
+        """Another organization was picked: what Check CVEs found in the one before goes too."""
+        super().reset_view()
+        if self.cve_dialog is not None:
+            self.cve_dialog.reset()
+
     def open_org_cves(self, org):
         """A row of Check CVEs in Global was double-clicked: that organization's devices, one by one."""
         dlg = self.cve_dialog
@@ -244,7 +250,7 @@ class ScanningTab(ResultsTab):
         return ScanWorker(devices)
 
     def _save(self):
-        db.save_scan(self.results)
+        db.save_scan(self.ran)
 
     def shown_rows(self):
         """The rows on screen, device by device, worst first: what an export holds."""

@@ -109,6 +109,13 @@ check("Enter opens it: its organization, the Inventory at it, and its window", d
 check("...and the search goes away", not f.isVisible())
 v.close(); w.set_org(0); w.go("Overview"); app.processEvents()
 
+from core import findall
+real, findall.devices = findall.devices, lambda *a, **k: (m for m in real(*a, **k) if not time.sleep(.2))
+w.dashboard.find_device(); f.box.setText(""); f.box.setText("fw"); until(lambda: f.tree.topLevelItemCount() > 0)
+f.hide(); app.processEvents(); w.dashboard.find_device()
+check("closed in the middle and opened again, it looks again to the end", until(lambda: f.info.text().endswith("devices.")) and len(rows()) == len({tuple(r) for r in rows()}) > 1, (f.info.text(), rows()))
+findall.devices = real; f.hide()
+
 print("== Ctrl+K")
 def listed(): return [w.palette.list.item(i).text() for i in range(w.palette.list.count())]
 w.open_palette(); app.processEvents()

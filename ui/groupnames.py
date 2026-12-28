@@ -95,18 +95,19 @@ def scopes():
 
 def _fill(picker, ticked):
     skip, also = picker.property("skipGroups") or "", getattr(picker, "also_offered", list)()
-    offered = [l for l in labels() if not (skip and l.startswith(skip))] + also
+    offered = ([db.ALL_DEVICES] if picker.property("offerAll") else []) + [l for l in labels() if not (skip and l.startswith(skip))] + also
     if db.above_orgs():                          # not gathered yet, or no device is in it now: it stays ticked, so that saving the page
-        offered += [l for l in ticked if l not in offered and not l.startswith("Device: ")]      # does not turn "these groups" into "every device"
+        offered += [l for l in ticked if l not in offered]      # does not turn "these groups" into "every device" (nor lose a single device)
     if list(picker.boxes) != offered:
         picker.set_labels(offered)
     picker.set_selected(ticked)
 
 
-def offer(picker, ticked=None, skip="", also=None):
+def offer(picker, ticked=None, skip="", also=None, every=False):
     """Fill a GroupPicker with the groups there are, and again when the organizations' arrive. ticked: what is picked (None: what is
-    picked in it now); skip: leave out the labels that start with this; also(): more to offer, after the groups."""
+    picked in it now); skip: leave out the labels that start with this; also(): more to offer, after the groups; every: "All devices" is a choice too."""
     picker.setProperty("skipGroups", skip)
+    picker.setProperty("offerAll", every)
     if also is not None:
         picker.also_offered = also
     n = names()

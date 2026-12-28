@@ -358,6 +358,8 @@ class ConfigsTab(QWidget):
         if not self.running():
             self._start(labels, scheduled=True)
 
+    org = None                                       # whose devices the backup going now (or the last one) is of
+
     def _start(self, labels, scheduled, only=None, among=None):
         if self.running() or (viewonly.looking() if scheduled else viewonly.refused(self)):
             return
@@ -371,7 +373,7 @@ class ConfigsTab(QWidget):
             if not scheduled:
                 toast(self, "No enabled devices are shown." if among is not None else "No enabled devices in this group.")
             return
-        self.scheduled = scheduled
+        self.scheduled, self.org = scheduled, db.home()
         self.run_btn.setEnabled(False)
         self.one_btn.setEnabled(False)
         self.status.setText(f"{'Scheduled backup: ' if scheduled else ''}backing up {len(devices)} device(s)...")
@@ -394,7 +396,8 @@ class ConfigsTab(QWidget):
         errors = sum(1 for r in results if r.status == "ERROR")
         self.status.setText(f"Done: {changed} changed, {errors} failed, "
                             f"{sum(1 for r in results if r.status == 'OK' and r.value in ('unchanged', 'first copy'))} unchanged or new.")
-        audit.log("config backup", f"{len(results)} device(s), {changed} changed, {errors} failed")
+        with db.within(self.org):                            # (another one may be on screen by now)
+            audit.log("config backup", f"{len(results)} device(s), {changed} changed, {errors} failed")
         if results:
             self.refresh()
             self.backed_up.emit(results, self.ran, self.scheduled)

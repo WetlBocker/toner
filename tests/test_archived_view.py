@@ -127,6 +127,41 @@ view.act("checks"); view.act("backup")
 check("...and nothing starts", view.job is None)
 view.close()
 
+print("== the pages that write to its file by themselves")
+with db.connect() as c:
+    c.execute("INSERT INTO agent_reports(device, token_hash, received_at, source, version, report, token_org) VALUES('mill-sw','h','2026-12-28T00:00:00+00:00','x','2.0','{}',?)", (old,))
+w.go("Inventory"); inv.show_view("agents"); app.processEvents()
+f = inv.fleet; f.refresh(); f.table.selectRow(0); app.processEvents()
+check("Agents: listed, and Revoke and Remove are off", f.table.rowCount() == 1 and off(f.revoke, f.remove) == [], (f.table.rowCount(), off(f.revoke, f.remove)))
+f._revoke(); f._remove()
+with db.connect() as c: kept = [r[0] for r in c.execute("SELECT token_hash FROM agent_reports")]
+check("...and do nothing", kept == ["h"] and len(db.list_devices()) == 2, kept)
+inv.show_view("devices"); disc = w.tools.discovery; w.go("Tools"); w.tools.refresh(); app.processEvents()
+disc.checked_rows = lambda: [dict(ip="10.9.9.9", name="found-sw", vendor="cisco", platform="", descr="", hostname="", community="", ports=[], hint="")]
+disc.add()
+check("Find devices can look, not add", off(disc.add_btn) == [] and disc.go.isEnabled() and len(db.list_devices()) == 2, [x["name"] for x in db.list_devices()])
+del disc.checked_rows
+topo = w.tools.topology
+topo.start(); topo.auto.setCurrentIndex(1); topo._schedule()
+check("Topology: Discover and its schedule are off, the map stays", off(topo.go, topo.auto, topo.show_macs) == [] and not topo.running() and not db.overridden("topology_schedule"),
+      off(topo.go, topo.auto, topo.show_macs))
+
+print("== reports on a schedule")
+from core import audit, notify, trends
+folder = os.path.join(SP, "reports"); os.makedirs(folder)
+sent, real_mail = [], notify.mail_files
+notify.mail_files = lambda to, subject, body, files: (sent.append((to, [os.path.basename(x) for x in files])), (True, "sent"))[1]
+with db.within(0):
+    for k, v in (("report_folder", folder), ("trend_schedule", "weekly"), ("trend_last", "2020-01-01 00:00:00"), ("trend_email", "me@msp.example")): db.set_setting(k, v)
+seen, real_compute = [], trends.compute
+trends.compute = lambda *a, **k: (seen.append(db.everything()), real_compute(*a, **k))[1]
+w.do_housekeeping()
+with db.within(0): due = trends.due()
+check("Global's report is made meanwhile, over every organization", len(sent) == 1 and seen == [True] and not due, (sent, seen, due))
+check("...and none is made of the archived one", not db.overridden("trend_last") and not [e for e in audit.recent(50) if "report" in e["action"]], audit.recent(5))
+notify.mail_files, trends.compute = real_mail, real_compute
+with db.within(0): db.set_setting("trend_schedule", "")
+
 print("== Settings")
 w.go("Settings"); app.processEvents()
 st = w.settings
@@ -147,7 +182,7 @@ check("the next start opens Global", orgs.current() == 0 and db.home() == old)
 w.set_org(acme); app.processEvents()
 check("back in another organization the switcher does not offer it", w.tabs.org.findData(old) < 0 and w.tabs.org.currentText() == "Acme" and w.tabs.org.count() == 2)
 check("...and everything can be used again", d.run_btn.isEnabled() and w.results.run_btn.isEnabled() and w.scanning.run_btn.isEnabled() and w.configs.run_btn.isEnabled()
-      and w.sessions.new_btn.isEnabled() and inv.buttons["Add"].isEnabled() and inv.more_actions["Import..."].isEnabled() and w.results.run_btn.toolTip() != viewonly.TIP)
+      and disc.add_btn.isEnabled() and topo.go.isEnabled() and topo.auto.isEnabled() and w.sessions.new_btn.isEnabled() and inv.buttons["Add"].isEnabled() and inv.more_actions["Import..."].isEnabled() and w.results.run_btn.toolTip() != viewonly.TIP)
 check("...the settings of its own too", next(p for p in st.pages if p.title == "Thresholds").isEnabled() and st.scope_note.text().startswith("Changes here"))
 check("an organization that is gone is not opened", (w.set_org(999), db.home())[1] == acme)
 

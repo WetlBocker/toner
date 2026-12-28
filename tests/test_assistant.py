@@ -161,6 +161,11 @@ with db.within(acme):
     check("a wrong id is an error the model can read, not a failure", "error" in r and "no backup with id 999" in r["error"])
     r = tool("latest_results", device="nope")
     check("an unknown device is an error naming it", "error" in r and "nope" in r["error"] and "list_devices" in r["error"])
+    with db.within(globex): db.save_device({"name": "core-sw1", "vendor": "cisco", "host": "10.77.0.1", "platform": "cisco_ios", "username": "gx-admin", "enabled": 1})
+    for name in (f"core-sw1@@{globex}", f"core-sw1@@{acme}"):
+        r = tool("device_details", device=name)
+        check("another organization's device is out of reach, however it is named", "error" in r and "10.77.0.1" not in json.dumps(r), r)
+    with db.within(globex): db.delete_device(db.list_devices()[0]["id"])
     r = tool("firmware_check")
     check("firmware_check: nothing yet says where the results come from", r["results"] == [] and "Firmware Transfer" in r["note"])
     T.firmware_snapshot([{"key": "core-sw1", "name": "core-sw1", "host": "10.0.0.1", "platform": "cisco_ios", "version": "15.2(4)E7", "mode": "", "image": "c2960x.bin", "boot": ["flash:/c2960x.bin"],

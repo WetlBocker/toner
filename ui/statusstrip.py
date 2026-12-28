@@ -270,6 +270,14 @@ class StatusStrip(QWidget):
             bits.append(f"<span style='color:{st.ink('OK')}; font-weight:600'>all OK</span>")
         return ", ".join(bits)
 
+    orgs_ran = ""                                 # when the newest run of any organization was, as their summaries say
+
+    def on_totals(self, total):
+        """The list of organizations has added up its summaries."""
+        if total["last_run"] != self.orgs_ran:
+            self.orgs_ran = total["last_run"]
+            self.refresh()
+
     def refresh(self):
         if self.running:
             done, total = self.running
@@ -280,8 +288,13 @@ class StatusStrip(QWidget):
                 run = db.last_run()
             except Exception:
                 run = None
-            self.run.setText(f"Last run {display.ago(run['started_at'])}: {self._counts(run)}" if run else "No checks run yet")
-            self.run.setToolTip(f"{run['started_at']}. Open Results." if run else "Open Results to run the checks")
+            other = self.orgs_ran if db.above_orgs() else ""              # Global: an organization's may be newer than its own
+            if other > (run["started_at"] if run else ""):
+                self.run.setText(f"Last run {display.ago(other)}")
+                self.run.setToolTip(f"{other}, in one of the organizations. The Overview lists them.")
+            else:
+                self.run.setText(f"Last run {display.ago(run['started_at'])}: {self._counts(run)}" if run else "No checks run yet")
+                self.run.setToolTip(f"{run['started_at']}. Open Results." if run else "Open Results to run the checks")
         text, tip = self._proxy_part()
         self.proxy.setText(text)
         self.proxy.setToolTip(tip)

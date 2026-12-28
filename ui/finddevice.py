@@ -126,6 +126,8 @@ class FindDevice(QDialog):
         self.activateWindow()
         self.box.setFocus()
         self.box.selectAll()
+        if self.box.text().strip():                              # closing it ended the search: look again
+            self._typed(self.box.text())
 
     def _typed(self, text):
         self.tree.clear()

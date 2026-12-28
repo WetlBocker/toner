@@ -158,6 +158,19 @@ check("inside an organization: its own, without the table", not ag.counts.isVisi
 w.set_org(0); app.processEvents()
 until(lambda: ag.counts.worker is None)
 w.strip.refresh() if hasattr(w, "strip") else None
+
+print("== a monitoring profile for one device of an organization, opened in Global")
+from ui.settings_pages.monitoring import MonitoringProfileDialog
+p = {"name": "Edge", "vendor": "cisco", "checks": ["cpu"], "thresholds": {}, "scopes": ["Device: only-in-acme", "Location: Gone"]}
+dlg = MonitoringProfileDialog(p, [])
+until(lambda: groupnames.names().worker is None)
+check("OK without a change keeps the device and the group nobody has", sorted(dlg.values()["scopes"]) == sorted(p["scopes"]), dlg.values()["scopes"])
+check("...and All devices can be picked", list(dlg.scope.boxes)[0] == "All devices", list(dlg.scope.boxes))
+new = MonitoringProfileDialog(None, [])
+own = [l for l in new.scope.boxes if l.startswith("Device: ")]
+if own: new.scope.set_selected(own[:1])
+new.vendor.setCurrentIndex(new.vendor.findData("fortinet"))
+check("another vendor for a new one drops the devices of the vendor before", not [l for l in new.scope.selected() if l.startswith("Device: ")], new.scope.selected())
 w.dashboard.org_board.shutdown(); st.shutdown()
 w.close()
 print(f"\n{ok} passed, {bad} failed")

@@ -276,6 +276,7 @@ class Main(QMainWindow):
         self.results.device_done.connect(self.dashboard.device_done)
         self.scanning.progress.connect(self.strip.on_progress)
         self.results.run_finished.connect(self.strip.refresh)
+        self.dashboard.org_board.totals.connect(self.strip.on_totals)
         self.palette = CommandPalette(self)
         self.palette_shortcut = QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
         for i in range(min(9, tabs.count())):
@@ -769,6 +770,8 @@ class Main(QMainWindow):
     def _redraw_lists(self):
         self.results.reset_view()
         self.scanning.reset_view()
+        self.inventory.pane.run_finished()             # a run still going is of the organization before
+        self.dashboard.run_started([])
         self.tools.topology.reset_view()
         self.sessions.elsewhere.clear()
         self.sessions.refresh()
@@ -999,7 +1002,7 @@ class Main(QMainWindow):
             QApplication.quit()
 
     def on_run_finished(self):
-        self.notifier.handle_run(self.results.results, self.results.last_ran, self.results.last_scheduled)
+        self.notifier.handle_run(self.results.ran, self.results.last_ran, self.results.last_scheduled)
 
     def on_background_run(self, org, results, ran, scheduled=True):
         """An organization's checks or backups finished in the background (stored already): alert, and refresh what shows them: its row
@@ -1045,6 +1048,7 @@ class Main(QMainWindow):
 
     def do_housekeeping(self):
         from core import scanreports, scansched
+        from ui import viewonly
         # Each report on its own: one that fails (a full folder) is logged and tried again next time (every 30 minutes, as the service
         # retries each tick), and never stops another report, the scheduled scan or the certificate check.
         def scan_waits():      # the scan reports wait for a scheduled scan that is due or still running, and are the schedule's owner's to make
@@ -1053,8 +1057,9 @@ class Main(QMainWindow):
             (label, lambda r=r: not scan_waits() and scanreports.due(r), lambda r=r: scanreports.generate_scheduled(r)) for r, (label, _t, _w) in scanreports.KINDS.items()]
         for label, due, generate in made:
             try:
-                if due():
-                    path = generate()
+                # an archived organization is only looked at: no report of its own, and Global's are made meanwhile as if Global was picked
+                with db.everywhere() if viewonly.looking() else db.within(None):
+                    path = generate() if due() else ""
                     if path:
                         log.info("%s saved to %s", label, path)
                         audit.log(f"{label.lower()} made", path)

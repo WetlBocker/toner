@@ -48,7 +48,7 @@ class MonitoringProfileDialog(QDialog):
         self.checks.set_vendor(self.vendor.currentData())
         self.checks.load({"checks": profile["checks"], "thresholds": profile["thresholds"]} if profile else None)
         self._vendor_changed()
-        groupnames.offer(self.scope, profile["scopes"] if profile else [], skip="Vendor: ", also=self.scope.also_offered)
+        groupnames.offer(self.scope, profile["scopes"] if profile else [], skip="Vendor: ", also=self.scope.also_offered, every=True)
         self.vendor.currentIndexChanged.connect(lambda _: self._vendor_changed())
 
     def _vendor_changed(self):
@@ -56,7 +56,8 @@ class MonitoringProfileDialog(QDialog):
         v = self.vendor.currentData()
         if self.checks.vendor != v:
             self.checks.set_vendor(v)
-        groupnames.offer(self.scope, skip="Vendor: ", also=lambda: [f"Device: {d['name']}" for d in db.list_devices() if d["vendor"] == v])
+        groups = [l for l in self.scope.selected() if not l.startswith("Device: ")]      # (the devices ticked were of the vendor before)
+        groupnames.offer(self.scope, groups, skip="Vendor: ", also=lambda: [f"Device: {d['name']}" for d in db.list_devices() if d["vendor"] == v], every=True)
 
     def values(self):
         v = self.checks.values()

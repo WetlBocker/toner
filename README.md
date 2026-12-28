@@ -188,8 +188,8 @@ ones keep their own groups). The window title names the client.
 ### Global and the organizations
 
 Each organization has a file of its own, and nothing about its devices is shared with another. With **Global** picked, Toner reads
-Global's own file and a short summary of each organization, not every device, so it opens as quickly with 100 organizations as with
-one. That has a price: every section lists Global's own and Shared devices only. Switch to an organization to see its devices.
+Global's own file and a short summary of each organization, not every device, so it opens in seconds with 100 organizations too.
+That has a price: every section lists Global's own and Shared devices only. Switch to an organization to see its devices.
 
 What still covers every organization with Global picked:
 
@@ -204,7 +204,8 @@ What still covers every organization with Global picked:
 
 **Archived organizations** can still be looked at: tick **Show archived** above the list and click one. The sidebar and the title say
 "(archived)". Its devices, results, configurations and settings can be read and exported, but not changed, checked, backed up or
-scanned. They are not part of the cards. Restore it under Settings > Organizations to work in it again.
+scanned, no agent can be revoked, Find devices can't add to it and no report is made of it on a schedule. The other tools and playbooks
+still work there, and keep their own history. It is not part of the cards. Restore it under Settings > Organizations to work in it again.
 
 ### The list of organizations
 

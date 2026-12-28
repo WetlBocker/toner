@@ -65,6 +65,8 @@ class AgentCounts(QWidget):
         self.worker = None
 
     def _show(self, rows):
+        if not db.above_orgs():                                                # an organization was picked while they were counted
+            return
         self.sums = {k: sum(r[2][k] for r in rows) for k in ("agents", "silent", "old_scripts")}
         rows = [r for r in rows if r[2]["agents"]]                             # those with none say nothing
         self.table.setRowCount(len(rows))

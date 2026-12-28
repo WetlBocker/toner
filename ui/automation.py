@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from core import ansible as AN, audit, db, perms
 from core.threads import Thread
-from ui import status as st
+from ui import status as st, viewonly
 from ui.nav import PageStack
 from ui.kit import CommandBar, heading
 from ui.theme import SPACE
@@ -56,12 +56,13 @@ class _RunWorker(Thread):
 
     def __init__(self, spec):
         super().__init__()
-        self.spec = spec
+        self.spec, self.org = spec, db.home()
         self.cancel = threading.Event()
 
     def run(self):
         try:
-            res = AN.run(self.spec, self.line.emit, self.cancel)
+            with db.within(self.org):               # its history keeps the run, whatever is on screen when it ends
+                res = AN.run(self.spec, self.line.emit, self.cancel)
         except Exception as e:                  # a missing WSL, a wrong password: shown in the output, not raised into the event loop
             res = e
         self.done.emit(res)
@@ -430,7 +431,7 @@ class HistoryPage(QWidget):
                 fh.write(self.output.toPlainText())
 
     def clear(self):
-        if not self.runs:
+        if not self.runs or viewonly.refused(self):
             return
         if QMessageBox.question(self, "Clear history", f"Delete all {len(self.runs)} saved runs and their output?") != QMessageBox.StandardButton.Yes:
             return

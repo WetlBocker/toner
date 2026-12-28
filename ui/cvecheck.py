@@ -24,25 +24,25 @@ def checking(cves, devices):
 
 
 class CheckWorker(Thread):
-    batch = Signal(list)
+    batch = Signal(object, list)               # itself, more rows
 
     def __init__(self, devices, cves):
         super().__init__()
         self.devices, self.cves = devices, cves
 
     def run(self):
-        advisories.check_all(self.devices, self.cves, on_rows=self.batch.emit, stop=self.isInterruptionRequested)
+        advisories.check_all(self.devices, self.cves, on_rows=lambda rows: self.batch.emit(self, rows), stop=self.isInterruptionRequested)
 
 
 class OrgsWorker(Thread):
-    batch = Signal(list)
+    batch = Signal(object, list)
 
     def __init__(self, cves):
         super().__init__()
         self.cves = cves
 
     def run(self):
-        advisories.check_orgs(self.cves, lambda n: self.batch.emit([n]), stop=self.isInterruptionRequested)
+        advisories.check_orgs(self.cves, lambda n: self.batch.emit(self, [n]), stop=self.isInterruptionRequested)
 
 
 def org_row(n):
@@ -126,7 +126,20 @@ class CveCheckDialog(QDialog):
         self.worker.finished.connect(self._done)
         self.worker.start()
 
-    def _add(self, rows):
+    def reset(self):
+        """Another organization was picked: a check still going stops, and what it found goes with it. The CVEs typed stay."""
+        if self.running():
+            self.worker.requestInterruption()
+        self.worker, self.rows, self.columns = None, [], COLUMNS
+        self.table.show_rows([], self.columns)
+        self.prompt.setText(PROMPT_ORGS if db.above_orgs() else PROMPT)
+        self.info.setText("")
+        self.halt.hide()
+        self.go.setEnabled(True)
+
+    def _add(self, worker, rows):
+        if worker is not self.worker:                            # of the organization before
+            return
         if self.columns is ORG_COLUMNS:                          # (Global itself has no row without devices of its own)
             self.rows += [org_row(n) for n in rows if n["org"] or n["checked"]]
             self.rows.sort(key=lambda r: (-r["affected"], -r["unsure"], r["name"].lower()))
@@ -136,6 +149,8 @@ class CveCheckDialog(QDialog):
         self.table.show_rows(self.rows, self.columns)
 
     def _done(self):
+        if self.worker is None or self.worker.isRunning():       # (the one before has ended)
+            return
         text = ""
         if self.columns is ORG_COLUMNS:
             hit, n = sum(1 for r in self.rows if r["affected"]), sum(r["affected"] for r in self.rows)

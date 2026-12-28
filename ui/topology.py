@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
 
 from core import db, l3map, macs, perms, periods, toprates, topodraw, topology
 from core.threads import Thread
-from ui import icons, theme
+from ui import icons, theme, viewonly
 from ui import status as st
 from ui.kit import CommandBar
 from ui.finder import FilterButton, SearchBox, device_sections, shown_devices
@@ -1118,12 +1118,14 @@ class TopologyTab(QWidget):
         self.auto_alert.setChecked(bool(db.get_setting("topology_alert")))
         self.show_macs.setChecked(bool(db.get_setting("topology_macs")))
         for w in (self.auto, self.auto_alert):
-            w.setEnabled(perms.allowed("settings:Checks"))
+            viewonly.gate(w, perms.allowed("settings:Checks"))
+        viewonly.gate(self.show_macs)                             # (ticking it may start a discovery)
+        viewonly.gate(self.go, not self.running())
         self.auto_alert.setVisible(bool(self.auto.currentData()))
 
     def _schedule(self):
         """The schedule was changed. One that is turned on counts from the discovery on the screen."""
-        if not perms.allowed("settings:Checks"):
+        if not perms.allowed("settings:Checks") or viewonly.looking():
             self.refresh()
             return
         kind = self.auto.currentData()
@@ -1196,7 +1198,8 @@ class TopologyTab(QWidget):
         self.nodes, self.links, self.nodes3, self.links3, self.by_mac, self.by_arp = {}, [], {}, [], ({}, []), []
         self._blank()
         self._list_routers()
-        self.status.setText("")
+        away = self.running() and self.org != db.home()
+        self.status.setText(f"A discovery of {db.org_name(self.org)} is still going. It is kept there." if away else "")
         self.changes_line.setText("")
         self.path_from = self.since = self.card_link = None
         self.again = False
@@ -1219,14 +1222,17 @@ class TopologyTab(QWidget):
     def running(self):
         return bool(self.worker and self.worker.isRunning())
 
+    org = None                                    # whose network the discovery asks (it is kept there, whatever is on screen when it ends)
+
     def start(self):
-        if self.running():
+        if self.running() or viewonly.refused(self):
             return
         devs = shown_devices(topology.devices(), SearchBox("x"), self.funnel)      # the search only lights up the map
         if not devs:
             QMessageBox.information(self, "Topology", topology.NOTHING)
             return
         self.go.setEnabled(False)
+        self.org = db.home()
         self.total, self.n = len(devs), 0
         self.asked = [d.get("key") or d["name"] for d in devs]
         self.with_macs, self.again = bool(db.get_setting("topology_macs")), False
@@ -1251,13 +1257,18 @@ class TopologyTab(QWidget):
 
     def _step(self, name):
         self.n += 1
-        self.status.setText(f"{self.n} of {self.total} answered...")
+        if self.org == db.home():
+            self.status.setText(f"{self.n} of {self.total} answered...")
 
     def _done(self, rows, l3, errors):
-        self.go.setEnabled(True)
-        k = topology.last()
-        rows, l3 = topology.keep_unanswered(rows, l3, [key for key in self.asked if key not in errors])
-        topology.remember(rows, l3, errors)
+        with db.within(self.org):
+            k = topology.last()
+            rows, l3 = topology.keep_unanswered(rows, l3, [key for key in self.asked if key not in errors])
+            topology.remember(rows, l3, errors)
+        viewonly.gate(self.go)
+        if self.org != db.home():                                          # another organization is on screen now, with its own map
+            self.status.setText("")
+            return
         self._apply(rows, l3, errors, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), k["rows"], k["l3"])
         if self.again:                                                     # Devices by MAC address was ticked while this one ran
             self.worker.wait()

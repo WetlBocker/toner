@@ -1,5 +1,6 @@
 """Settings pages: custom checks, configuration backups and the audit log."""
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
@@ -372,8 +373,16 @@ class AuditPage(Page):
         self.lay.setStretchFactor(self.table, 1)
         self.put(self.info)
         when_empty(self.table, "Nothing to show", "No entry matches, or nothing was recorded yet")
-        self.search.textChanged.connect(self.refresh)
+        self.search.textChanged.connect(self._typed)
         self.rows = []
+        self.pause = QTimer(self)
+        self.pause.setSingleShot(True)
+        self.pause.setInterval(300)
+        self.pause.timeout.connect(self.refresh)
+
+    def _typed(self, _text):
+        """With Global picked every organization's file is read: once, when the typing pauses."""
+        self.pause.start() if db.above_orgs() else self.refresh()
 
     def _read(self):
         with db.whole():

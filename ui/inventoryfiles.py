@@ -51,21 +51,20 @@ class InventoryFiles:
             label = importer.label(raw, i)
             try:
                 dev, secret = importer.normalize(raw)
-                community = importer.finalize(dev)
             except ValueError as e:
                 bad.append(f"{label}: {e}")
                 continue
             folder = [p for p in (dev.pop("folder", "") or "").replace("\\", "/").split("/") if p.strip()]
             ssh_pw = dev.pop("ssh_password", "")
-            ready.append((label, dev, (secret, ssh_pw), community, folder))
+            ready.append((label, dev, (secret, ssh_pw), folder))
         made = []
-        picks = orgassign.choose([(dev["name"], folder, "Device") for _l, dev, _s, _c, folder in ready], self, made)   # Global: whose each one is
+        picks = orgassign.choose([(dev["name"], folder, "Device") for _l, dev, _s, folder in ready], self, made)   # Global: whose each one is
         if picks is None:
             return
         if made:
             self.orgs_created.emit()
         existing, went, names = {}, {}, {}                    # went: {organization: devices}, for the message that offers to open it
-        for (label, dev, (secret, ssh_pw), community, folder), org in zip(ready, picks):
+        for (label, dev, (secret, ssh_pw), folder), org in zip(ready, picks):
             with db.within(org):                              # an import only adds to the organization it goes to
                 here = db.target()
                 if here not in existing:
@@ -74,6 +73,7 @@ class InventoryFiles:
                     dupes.append(dev["name"])
                     continue
                 try:
+                    community = importer.finalize(dev)        # its profile and jump host are looked up where it goes
                     dev["folder_id"] = db.ensure_folder_path("/".join(orgassign.strip_top(folder, org)))
                     db.save_device({**dev, "org": here})
                 except sqlite3.IntegrityError:

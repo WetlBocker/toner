@@ -106,7 +106,8 @@ def masked(obj, values=None):
 
 # ---------------------------------------------------------------- helpers
 def _find(name):
-    dev = db.find_device(name or "")
+    devs = db.list_devices()                      # (not db.find_device: a name such as sw1@@4 would lead it to another organization's)
+    dev = next((d for d in devs if d["key"] == name), None) or next((d for d in devs if d["name"] == name), None)
     if dev is None:
         raise ToolError(f"No device called '{name}' in this organization. Use list_devices to see the names.")
     return dev
