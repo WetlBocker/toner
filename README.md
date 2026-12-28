@@ -270,14 +270,19 @@ Add a device with Vendor **Windows** and choose how to monitor it:
 
   The binary agent is a Windows service ("Toner Agent", LocalSystem) in `C:\ProgramData\Toner Agent`; the script agent is a scheduled task
   running as SYSTEM in the same folder. Either only sends: no port, no commands. Toner is
-  identified by its certificate fingerprint built into the package, and each computer gets its own token. The package holds a
+  identified by its certificate fingerprint built into the package, and each computer gets its own token, good for
+  its own organization only. The package holds a
   sign-up key, so keep it private and turn sign-up off when done (a new key makes old packages useless). For one computer by
   hand: add a device with How to monitor: Agent, then its Windows tab > Get agent script.
 
   A silent computer becomes a warning, then a failure. Inventory > **Agents** lists each one (system, last report, version, notes
   like "silent" or "reboot pending") and can **Revoke** an agent or **Remove** the computer. Agents **update themselves** when
-  Toner is newer (the agent version is always Toner's version), can get **a new token every N days**, and can have their **reporting
+  Toner is newer (the agent version is always Toner's version), can get **a new token every N days** (the old one works for a week after the new one is first used), and can have their **reporting
   interval changed from Toner** (Settings > Agents > Report every N minutes > *Also change computers that already have the agent*).
+  "Older script" in the notes marks a script from Get agent script made by an earlier Toner, or before its computer moved to another
+  organization: it keeps working, and a script made again lets Toner find its reports faster. A computer moved to another organization
+  keeps reporting. After an older copy of Toner's data is restored, a computer that was given a new token since then is turned away:
+  remove it and run the package on it again.
   Toner warns when a computer signs itself up that you did not add, and when the agent certificate is within 90 days of expiring.
 - **WinRM**: PowerShell remoting, nothing installed. Leave the user name empty to sign in as the account Toner runs as, or give
   `DOMAIN\user`, `user@domain` or `.\user` and a password. HTTP (5985) or HTTPS (5986). The server needs `Enable-PSRemoting`, the

@@ -111,7 +111,7 @@ DEFAULT_SETTINGS = {
     # inventory view
     "inventory_view": "Folders", "inventory_expanded": [], "window_geometry": "", "splitters": {}, "ansible_backend": "wsl", "ansible_distro": "", "ansible_command": "ansible-playbook", "ansible_playbooks": "",
     "ansible_server_device": "", "ansible_server": {"host": "", "port": 22, "user": "", "key_file": ""}, "ansible_check_default": True, "ansible_keep_runs": 200,
-    "sidebar_collapsed": False, "acks": {}, "client_scope": None, "org_current": 0, "onboarding_done": False, "inventory_columns": None, "results_columns": None, "scanning_columns": None,
+    "sidebar_collapsed": False, "acks": {}, "client_scope": None, "org_current": 0, "org_last_id": 0, "onboarding_done": False, "inventory_columns": None, "results_columns": None, "scanning_columns": None,
     "topology_last": None, "topology_prev": None, "topology_positions": None, "topology_top": None,
     "topology_history": [], "topology_schedule": "", "topology_schedule_last": "", "topology_alert": False, "topology_macs": False,       # core/toposched.py
     # configuration backups
@@ -151,7 +151,7 @@ DEFAULT_SETTINGS = {
 }
 # Per-machine state that must not travel in an exported settings file (channel secrets stay in
 # the vault, so an imported channel would be broken).
-NOT_PORTABLE = {"vault_provider", "vault_config", "vault_collections_migrated", "org_current", "window_geometry", "splitters", "inventory_details_hidden", "ansible_distro", "ansible_playbooks", "ansible_server", "ansible_server_device", "sidebar_collapsed", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "acks", "client_scope", "onboarding_done", "inventory_columns", "results_columns", "scanning_columns", "topology_last", "topology_prev", "topology_positions", "topology_top", "topology_history", "topology_schedule_last", "notify_channels", "notify_snooze_until", "inventory_expanded", "snippets", "fileserver", "iperf_path", "openssl_path",
+NOT_PORTABLE = {"vault_provider", "vault_config", "vault_collections_migrated", "org_current", "org_last_id", "window_geometry", "splitters", "inventory_details_hidden", "ansible_distro", "ansible_playbooks", "ansible_server", "ansible_server_device", "sidebar_collapsed", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "acks", "client_scope", "onboarding_done", "inventory_columns", "results_columns", "scanning_columns", "topology_last", "topology_prev", "topology_positions", "topology_top", "topology_history", "topology_schedule_last", "notify_channels", "notify_snooze_until", "inventory_expanded", "snippets", "fileserver", "iperf_path", "openssl_path",
                 "update_last_check", "update_skip", "update_pending", "sessions_expanded", "agent_enabled", "agent_enroll", "agent_bind",
                 "agent_address", "install_uid", "demarc", "assistant_button", "credential_manager_carried", "rules_key", "rules_signed",
                 "signin_session_hours", "signin_idle_minutes", "helper_off_notice"}
@@ -810,9 +810,28 @@ def _m18_uptime_lists(c):
             c.execute("UPDATE settings SET value = ? WHERE key = 'disabled_checks'", (json.dumps(off + add),))
 
 
+def _m19_agent_token_orgs(c):
+    """An agent's token starts with its organization's number (core/agents.py). `token_org` is the number in the current token (none
+    in one from before), the indexes find a token without reading every report, and `agent_moved` says which organization a computer
+    that left this one went to, by its token's hash."""
+    _m3_agent_tokens(c)                                  # a file stamped past step 3 whose table was just created lacks its columns
+    if "token_org" not in {r[1] for r in c.execute("PRAGMA table_info(agent_reports)")}:
+        try:
+            c.execute("ALTER TABLE agent_reports ADD COLUMN token_org INTEGER")
+        except sqlite3.OperationalError as e:                # the window and the service opened the file at the same moment: the other one did it
+            if "duplicate column" not in str(e):
+                raise
+    c.executescript("""
+    CREATE INDEX IF NOT EXISTS idx_agent_token ON agent_reports(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_agent_prev_token ON agent_reports(prev_hash);
+    CREATE TABLE IF NOT EXISTS agent_moved (token_hash TEXT PRIMARY KEY, org INTEGER NOT NULL) WITHOUT ROWID;
+    """)
+
+
 MIGRATIONS = [(1, _m1_legacy_columns), (2, _m2_agent_history), (3, _m3_agent_tokens), (4, _m4_device_checks), (5, _m5_ansible_runs),
               (6, _m6_shared), (7, _m7_org_uids), (8, _m8_faster_history), (9, _m9_api_tester), (10, _m10_assistant), (11, _m11_device_software),
-              (12, _m12_assistant_searches), (13, _m13_backup_secrets), (14, _m14_unifi_seen), (15, _m15_result_items), (16, _m16_runs_started), (17, _m17_device_settings), (18, _m18_uptime_lists)]
+              (12, _m12_assistant_searches), (13, _m13_backup_secrets), (14, _m14_unifi_seen), (15, _m15_result_items), (16, _m16_runs_started), (17, _m17_device_settings), (18, _m18_uptime_lists),
+              (19, _m19_agent_token_orgs)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
@@ -1257,7 +1276,7 @@ def ensure_folder_path(path):
 # ---------- settings ----------
 # Settings: Global's apply everywhere; an organization's file holds only the ones it changes (Settings > ... while it is picked).
 # These are about this computer or the whole program, so they are always read from and written to the Global file:
-GLOBAL_ONLY = {"credential_manager_carried", "rules_key", "rules_signed", "window_geometry", "splitters", "sidebar_collapsed", "inventory_details_hidden", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "onboarding_done", "org_current",
+GLOBAL_ONLY = {"credential_manager_carried", "rules_key", "rules_signed", "window_geometry", "splitters", "sidebar_collapsed", "inventory_details_hidden", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "onboarding_done", "org_current", "org_last_id",
                "theme", "motion", "contrast", "vendor_icons_folder", "font_size", "color_preset", "status_colors",
                "term_font", "rdp_embedded", "term_font_size", "term_scrollback", "term_scheme", "term_syntax", "scan_enabled", "hardening_off", "scan_schedule", "scan_groups", "scan_last", "cve_update", "cve_checked", "cve_sequence", "cve_error", "paging_cmd",
                "hostkey_mode", "ssh_legacy_algorithms", "run_in_background", "iplookup_url", "metrics_port", "proxy", "ssh_tunnel",

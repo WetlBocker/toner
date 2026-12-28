@@ -16,7 +16,8 @@ The posture is the product. Every version of the agent keeps:
 - **Toner is pinned, not trusted.** The agent is given the SHA-256 fingerprint of Toner's receiver certificate and refuses
   any server without exactly that certificate. No certificate authority, no trust on first use.
 - **One token per computer**, issued at enrollment with the package's sign-up key (used once, then forgotten); only its
-  hash is kept in Toner; rotated from Toner with a grace period.
+  hash is kept in Toner; rotated from Toner with a grace period. The token starts with the number of its organization, and
+  Toner looks for it in that organization's file only. To the agent it is opaque text.
 - **The receiver and the report evaluator** (`core/agents.py` `_Handler`, `drivers/windows.py`) keep working for the
   PowerShell agent while any are left. The two agents coexist; nothing has to be migrated on a flag day.
 
@@ -71,7 +72,7 @@ classes, registry keys and Win32 APIs those cmdlets read, and maps codes to the 
 One addition, ignored by today's receiver: `"agent": {"name": "toner-agent", "version": "1.14.0", "os": "windows",
 "arch": "amd64"}`.
 
-The reply is read as today: `token` (save it), `minutes` (change the interval, now without a scheduled task), `update`.
+The reply is read as today: `token` (save it; it comes again with every reply until it is used), `minutes` (change the interval, now without a scheduled task), `update`.
 
 ### Update
 

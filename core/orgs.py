@@ -9,7 +9,7 @@ from datetime import datetime
 
 import keyring
 
-from core import db, quiet
+from core import agents, db, quiet
 
 GLOBAL = db.GLOBAL
 SETTING = "org_current"
@@ -91,8 +91,10 @@ def create(name_, code, colour=""):
     colour = colour or COLOURS[len(db.org_rows()) % len(COLOURS)]
     with db.within(GLOBAL):
         with db.connect() as c:
-            org = c.execute("INSERT INTO orgs(name, code, colour, archived, created, uid) VALUES(?,?,?,0,?,?)",
-                            (name_, code, colour, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), db.new_uid())).lastrowid
+            # never a removed organization's number: its agents' tokens still name it (core/agents.py)
+            org = 1 + max(c.execute("SELECT IFNULL(MAX(id), 0) FROM orgs").fetchone()[0], int(db.get_setting("org_last_id") or 0))
+            c.execute("INSERT INTO orgs(id, name, code, colour, archived, created, uid) VALUES(?,?,?,?,0,?,?)",
+                      (org, name_, code, colour, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), db.new_uid()))
     db.forget_orgs()
     with db.within(org):
         db.init()
@@ -199,6 +201,8 @@ def _move_from(src, dst, devs, with_data):
         if not row:
             continue
         folder = paths.get(row.get("folder_id"))
+        with db.within(src):
+            agents.moving(row["name"], dst)                    # first, so its agent is let in whatever happens after
         with db.within(dst):
             new = {k: row.get(k) for k in db.DEVICE_FIELDS}
             new["shared"] = 0
@@ -213,12 +217,14 @@ def _move_from(src, dst, devs, with_data):
         else:                                                  # its agent's token goes with it, so the agent keeps reporting
             with db.within(src), db.connect() as c:
                 token = _rows(c, "agent_reports", "device=?", (row["name"],))
-                c.execute("DELETE FROM agent_reports WHERE device=?", (row["name"],))
-                c.execute("DELETE FROM unifi_seen WHERE device=?", (row["name"],))     # its console's device list is not history
             with db.within(dst), db.connect() as c:
+                agents.moved_in(c, token)
                 for r in token:
                     c.execute("DELETE FROM agent_reports WHERE device=?", (r["device"],))
                     _insert(c, "agent_reports", r)
+            with db.within(src), db.connect() as c:
+                c.execute("DELETE FROM agent_reports WHERE device=?", (row["name"],))
+                c.execute("DELETE FROM unifi_seen WHERE device=?", (row["name"],))     # its console's device list is not history
         with db.within(src):                                   # without its data, its history stays in the old organization's file
             db.delete_device(row["id"])
 
@@ -271,6 +277,7 @@ def _move_data(src, dst, dev_name):
             spaths = _session_paths(c)
     with db.within(dst):
         with db.connect() as c:
+            agents.moved_in(c, data["agent_reports"])
             for t, rows in data.items():
                 for r in rows:
                     if t in ("agent_reports", "agent_seen"):
@@ -363,6 +370,7 @@ def remove(org, move_to=None):
         quiet.ignored()
     channels = _own_channels(org)                          # (settings are not moved: they go with the file)
     _forget_secrets(org)
+    db.set_setting("org_last_id", max(org, int(db.get_setting("org_last_id") or 0)))      # (see create)
     with db.within(GLOBAL):
         with db.connect() as c:
             c.execute("DELETE FROM orgs WHERE id=?", (org,))

@@ -421,7 +421,7 @@ class AgentsPage(Page):
         adv.add("Listen on", self.bind)
         adv.add("Toner's address", self.address)
         adv.add("Certificate", row_of(self.print, self.renew), self.cert_note)
-        adv.add("Replace tokens every", self.token_days, "Computers that installed the package are given a new token this often. The old one still works for a week.")
+        adv.add("Replace tokens every", self.token_days, "Computers that installed the package are given a new token this often. The old one still works for a week after the computer first uses the new one.")
         adv.add("Windows Firewall", row_of(self.firewall, self.copy_fw), "The command that lets reports through, for PowerShell as an administrator.")
         self.advanced = Collapsible("Advanced: port, address, certificate, tokens, firewall", adv)
         self.intro = note(
@@ -494,7 +494,8 @@ class AgentsPage(Page):
         silent = sum(1 for r in rows if r["has_token"] and r["age"] is not None and r["age"] > silent_after)
         self.computers.setText((f"{len(rows)} computer(s) report through an agent" + (f", {silent} silent" if silent else "") + ". ") if rows else
                                "No computer reports through an agent yet. ")
-        self.computers.setText(self.computers.text() + "They are listed under Inventory > Agents, where you can revoke or remove one.")
+        self.computers.setText(self.computers.text() + "They are listed under Inventory > Agents, where you can revoke or remove one."
+                               + self._old_scripts(sum(r["old_script"] for r in rows)))
         if s["running"]:
             said = ("ok", f"Receiving reports on port {s['port']}. " + (f"{len(rows)} computer{'s' if len(rows) != 1 else ''} reporting"
                                                                        + (f", {silent} silent." if silent else ".") if rows else "No computer has reported yet."))
@@ -570,6 +571,13 @@ class AgentsPage(Page):
         QMessageBox.information(self, "Agent package", f"Saved {path}.\n\nCopy it to the computer, unzip it, and double-click "
                                 f"Install-TonerAgent.cmd" + (" (on Linux or a Mac: sudo ./install.sh)" if unix else "")
                                 + ". The package holds the sign-up key: keep it private.")
+
+    @staticmethod
+    def _old_scripts(n):
+        if not n:
+            return ""
+        return (f" {n} computer{' uses' if n == 1 else 's use'} an older agent script. {'It keeps' if n == 1 else 'They keep'} working. A new "
+                "script lets Toner find each report faster: open the device, then its Windows tab > Get agent script.")
 
     def _newkey(self):
         if QMessageBox.question(self, "New sign-up key", "Packages already downloaded will no longer be able to sign computers up "
