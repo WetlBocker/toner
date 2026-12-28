@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QPlainTextEdit, QScrollArea,
                                QSpinBox, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 from core import agents, audit, checks, custom, db, maintenance, notify, perms, proxy, reports, roles, vault
-from ui import theme, viewonly
+from ui import groupnames, theme, viewonly
 from ui.kit import announce
 from ui.theme import SPACE
 from ui.nav import NAV_ITEM, PageDelegate, add_heading
@@ -90,8 +90,9 @@ class _NavDelegate(PageDelegate):
 
 
 def _not_setting(w, page):
+    first = w
     while w is not None and w is not page:
-        if w.property("notSetting"):
+        if w.property("notSetting") or (w is not first and w.property("oneSetting")):
             return True
         w = w.parentWidget()
     return False
@@ -105,6 +106,9 @@ def signature(page):
     for w in page.findChildren(QWidget):
         if _not_setting(w, page):
             continue                                  # acts by its own buttons (Settings > Security's vault section)
+        if w.property("oneSetting"):
+            out.append(tuple(sorted(w.selected())))           # a GroupPicker: its ticks, not what it offers (the names arrive while the page is open)
+            continue
         if isinstance(w, QLineEdit):
             if w.isReadOnly() or (isinstance(w.parentWidget(), (QAbstractSpinBox, QComboBox)) and w.parentWidget().property("notSetting")):
                 continue                              # a read-only box shows something that follows (Agents' firewall command, Demarc's status), not a setting
@@ -543,6 +547,11 @@ class SettingsTab(QWidget):
         self.show_own()
         self.changed.emit()
         toast(self, f"{KEY_LABELS.get(key, key)} follows Global again.")
+
+    def shutdown(self):
+        """Toner closes or signs out: what is being gathered from every organization stops."""
+        groupnames.shutdown()
+        next(p for p in self.pages if isinstance(p, AgentsPage)).counts.shutdown()
 
     def reload(self, announce=True):
         """Show what is stored, discarding unsaved edits (and a look being previewed). announce=False: no `changed` signal, for a

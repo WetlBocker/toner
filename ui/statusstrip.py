@@ -289,8 +289,9 @@ class StatusStrip(QWidget):
         self.show_schedule()
         try:
             s = agents.status()
-            n = len(agents.overview())
-            self.receiver.setText(f"Agents: listening on {s['port']} ({n} computer{'s' if n != 1 else ''})" if s["running"]
+            n = 0 if db.above_orgs() else len(agents.overview())                 # (with Global picked: Settings > Agents counts every organization's)
+            count = "" if db.above_orgs() else f" ({n} computer{'s' if n != 1 else ''})"
+            self.receiver.setText(f"Agents: listening on {s['port']}{count}" if s["running"]
                                   else ("Agents: receiver stopped" if db.get_setting("agent_enabled") else "Agents off"))
         except Exception:
             self.receiver.setText("Agents off")

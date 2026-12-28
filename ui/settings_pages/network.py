@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QTimeEdit, QVBoxLayout, QWidget)
 from core import agents, audit, db, maintenance, orgs, proxy, tunnel
-from ui import status
+from ui import groupnames, status
+from ui.agentcounts import AgentCounts
 from ui.widgets import GroupPicker
 from ui.kit import CardForm, InlineMessage, Switch, when_empty
 from ui.settings_base import Collapsible, Page, actions, note, result_line, row_of, spin
@@ -399,6 +400,8 @@ class AgentsPage(Page):
         self.firewall = QLineEdit()
         self.firewall.setReadOnly(True)
         self.computers = note()
+        self.counts = AgentCounts()                                       # Global: a row per organization
+        self.counts.totals.connect(lambda _n: self._say_computers())
         self.token_days = spin(0, 3650, " days", choices=(0, 30, 90, 180, 365))
         self.token_days.setSpecialValueText("never")
         self.cert_note = note()
@@ -416,6 +419,7 @@ class AgentsPage(Page):
         form.add("", self.enroll, "Anyone holding the package can add a computer to Toner while this is on. Turn it off when you have installed what you need.")
         form.add("Sign-up key", row_of(self.key, self.newkey))
         form.add("Package", row_of(self.dest_label, self.dest, self.download), self.computers)
+        form.add("", self.counts)
         adv = CardForm()                                                  # what most people never change
         adv.add("Port", self.port, self.status)
         adv.add("Listen on", self.bind)
@@ -489,16 +493,29 @@ class AgentsPage(Page):
             self.cert_note.style().polish(self.cert_note)
         except Exception:
             self.cert_note.setText("")
-        rows = agents.overview()
-        silent_after = float(db.get_thresholds()["agent_silent"]["fail"])
-        silent = sum(1 for r in rows if r["has_token"] and r["age"] is not None and r["age"] > silent_after)
-        self.computers.setText((f"{len(rows)} computer(s) report through an agent" + (f", {silent} silent" if silent else "") + ". ") if rows else
-                               "No computer reports through an agent yet. ")
-        self.computers.setText(self.computers.text() + "They are listed under Inventory > Agents, where you can revoke or remove one."
-                               + self._old_scripts(sum(r["old_script"] for r in rows)))
+        if db.above_orgs():
+            self.counts.count()
+        else:
+            self.counts.hide()
+        self._say_computers()
+
+    def _say_computers(self):
+        """How many computers report, over the page and beside the package. With Global picked they are every organization's, counted on
+        a thread."""
+        s, above = agents.status(), db.above_orgs()
+        n = self.counts.sums if above else agents.tally()
+        if n is None:
+            self.computers.setText("Counting the computers of every organization...")
+        else:
+            many = n["agents"]
+            self.computers.setText((f"{many} computer(s) report through an agent" + (f", {n['silent']} silent" if n["silent"] else "") + ". " if many else
+                                    "No computer reports through an agent yet. ")
+                                   + ("They are listed under Inventory > Agents in their organization" if above else "They are listed under Inventory > Agents")
+                                   + ", where you can revoke or remove one." + self._old_scripts(n["old_scripts"]))
         if s["running"]:
-            said = ("ok", f"Receiving reports on port {s['port']}. " + (f"{len(rows)} computer{'s' if len(rows) != 1 else ''} reporting"
-                                                                       + (f", {silent} silent." if silent else ".") if rows else "No computer has reported yet."))
+            said = ("ok", f"Receiving reports on port {s['port']}." + ("" if n is None else " No computer has reported yet." if not n["agents"] else
+                                                                      f" {n['agents']} computer{'s' if n['agents'] != 1 else ''} reporting"
+                                                                      + (f", {n['silent']} silent." if n["silent"] else ".")))
         elif s["error"]:
             said = ("fail", "The receiver could not start: " + s["error"])
         else:
@@ -619,7 +636,7 @@ class MaintenanceDialog(QDialog):
         for w in (self.t_start, self.t_end):
             w.setDisplayFormat("HH:mm")
         self.scope = GroupPicker(all_text="All devices", noun="groups")
-        self.scope.set_labels(db.group_labels()[1:])
+        groupnames.offer(self.scope)
         self.enabled = QCheckBox("Enabled")
         self.enabled.setChecked(True)
         from ui.orgfield import OrgField, show_row
@@ -654,7 +671,7 @@ class MaintenanceDialog(QDialog):
             self.kind.setCurrentIndex(max(0, self.kind.findData(w["kind"])))
             self.note.setText(w.get("note") or "")
             self.enabled.setChecked(bool(w.get("enabled", 1)))
-            self.scope.set_selected(w.get("scope") or [])
+            groupnames.offer(self.scope, w.get("scope") or [])
             if w["kind"] == "once":
                 self.start.setDateTime(QDateTime.fromString(w["start_at"], "yyyy-MM-dd HH:mm"))
                 self.end.setDateTime(QDateTime.fromString(w["end_at"], "yyyy-MM-dd HH:mm"))

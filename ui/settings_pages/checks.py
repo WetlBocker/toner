@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 from core import audit, custom, db
+from ui import groupnames
 from ui.widgets import EmptyHint, GroupPicker
 from ui.kit import CommandBar, Switch, when_empty
 from ui.settings_base import Page, actions, note, spin
@@ -43,7 +44,7 @@ class CheckDialog(QDialog):
         self.warn.setPlaceholderText("off")
         self.fail.setPlaceholderText("off")
         self.scope = GroupPicker(all_text="All devices", noun="groups")
-        self.scope.set_labels(db.group_labels()[1:])
+        groupnames.offer(self.scope)
         self.enabled = QCheckBox("Enabled")
         self.enabled.setChecked(True)
         from ui.orgfield import OrgField, show_row
@@ -87,7 +88,7 @@ class CheckDialog(QDialog):
             self.warn.setText("" if chk.get("warn") is None else f"{chk['warn']:g}")
             self.fail.setText("" if chk.get("fail") is None else f"{chk['fail']:g}")
             self.unit.setText(chk.get("unit") or "")
-            self.scope.set_selected(chk.get("scope") or [])
+            groupnames.offer(self.scope, chk.get("scope") or [])
             self.enabled.setChecked(bool(chk.get("enabled", 1)))
             o = chk.get("options") or {}
             self.seconds.setValue(int(o.get("seconds", 10)))
@@ -307,7 +308,7 @@ class BackupsPage(Page):
         self.hours = spin(1, 720, " hours", choices=(6, 12, 24, 168))
         self.on_start = Switch("Also back up shortly after Toner starts")
         self.groups = GroupPicker()
-        self.groups.set_labels(db.group_labels()[1:])
+        groupnames.offer(self.groups)
         self.keep = spin(0, 1000, " versions", choices=(0, 5, 10, 30, 90))
         self.keep.setSpecialValueText("keep everything")
         self.mask = Switch("Mask passwords, keys and SNMP communities in stored copies")
@@ -329,13 +330,10 @@ class BackupsPage(Page):
         self.on_start.setChecked(bool(db.get_setting("backup_on_start")))
         self.keep.setValue(int(db.get_setting("backup_keep")))
         self.mask.setChecked(bool(db.get_setting("backup_mask")))
-        self.groups.set_labels(db.group_labels()[1:])
-        self.groups.set_selected(db.get_setting("backup_groups"))
+        groupnames.offer(self.groups, db.get_setting("backup_groups"))
 
     def refresh(self):
-        keep = self.groups.selected()
-        self.groups.set_labels(db.group_labels()[1:])
-        self.groups.set_selected(keep)
+        groupnames.offer(self.groups)
 
     def save(self):
         db.set_setting("backup_enabled", self.enabled.isChecked())

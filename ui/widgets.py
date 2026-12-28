@@ -765,6 +765,7 @@ class GroupPicker(QToolButton):
         super().__init__()
         self.all_text, self.noun = all_text, noun
         self.clear_text = clear_text or f"{all_text} (clear selection)"
+        self.setProperty("oneSetting", True)                                # what is ticked in it is one setting, however many are offered
         self.boxes = {}
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.setMinimumWidth(170)

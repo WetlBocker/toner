@@ -266,17 +266,16 @@ r.run_btn.setEnabled(True)
 w.tabs.org.setCurrentIndex(0); app.processEvents()
 check("Global shows everything again", ORGS.current() == 0 and d.cards["devices"].value.text() == "5" and w.tabs.org.currentText() == "Global")
 r._start([], scheduled=False)
-check("a run in Global covers every organization", ran[-1] == ["acme-dc", "acme-fw", "acme-sw1", "globex-pa", "globex-sw"], ran)
+check("a run in Global covers its own devices only: it has none here", ran == [["acme-dc", "acme-fw", "acme-sw1"]], ran)
 r._active = False
 A.ResultsTab.__init__.__globals__["Worker"] = real_worker
 r.run_btn.setEnabled(True)
 r.reset_view()
-orgcol = {r.table.topLevelItem(i).text(0): r.table.topLevelItem(i).text(r.ORG) for i in range(r.table.topLevelItemCount())}
-check("Results in Global names each device's organization", orgcol.get("acme-sw1") == "Acme Dental" and orgcol.get("globex-pa") == "Globex Law"
-      and not r.table.isColumnHidden(r.ORG), orgcol)
+check("Results in Global lists no organization's devices", r.table.topLevelItemCount() == 0, r.table.topLevelItemCount())
 inv.refresh()
 top = [inv.table.topLevelItem(i).text(0) for i in range(inv.table.topLevelItemCount())]
-check("the Inventory in Global has a branch per organization", top == ["Global  (0)", "Acme Dental  (3)", "Globex Law  (2)"], top)
+own = [k for k in inv.payload if k.startswith("device:")]
+check("nor does the Inventory: its folders are Global's own, empty since the devices moved", top == ["Acme Dental  (0)", "Globex Law  (0)"] and not own, (top, own))
 ORGS.set_archived(a_org, True); w.refresh_orgs(); app.processEvents()
 check("an archived organization leaves the switcher", [w.tabs.org.itemText(i) for i in range(w.tabs.org.count())] == ["Global", "Globex Law"])
 ORGS.set_archived(a_org, False); w.refresh_orgs()

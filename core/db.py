@@ -1032,9 +1032,22 @@ def name_clash(name, org=None, ignore_id=None, shared=False):
                 return r["name"]
     return None
 
-def group_labels():
-    """Selectable groups: 'All devices', 'Vendor: x', 'Location: y', 'Folder: a/b'."""
-    devs = list_devices()
+GROUP_KINDS = ("Vendor", "Location", "Folder", "Tag")
+
+def sort_labels(labels):
+    """Group labels in the order the pickers list them: vendors, locations, folders, tags, each by name."""
+    return sorted(labels, key=lambda l: (GROUP_KINDS.index(l.partition(": ")[0]) if l.partition(": ")[0] in GROUP_KINDS else len(GROUP_KINDS),
+                                         l.lower(), l))
+
+def own_labels():
+    """The groups the devices in the file being written to form, without reading the devices one by one."""
+    with connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT DISTINCT vendor, location, folder_id, tags FROM devices")]
+    return group_labels(rows)[1:]
+
+def group_labels(devs=None):
+    """Selectable groups: 'All devices', 'Vendor: x', 'Location: y', 'Folder: a/b', 'Tag: z'."""
+    devs = list_devices() if devs is None else devs
     paths = folder_paths()
     folders = set()
     for d in devs:                        # a folder is offered if it, or anything under it, holds a device
@@ -1442,11 +1455,6 @@ def follow_global(key):
 
 # ---------- per-device thresholds and runtime options ----------
 OVERRIDE_RANK = {"Vendor": 0, "Tag": 1, "Location": 1, "Folder": 2, "Device": 3}      # more specific wins
-
-def override_scopes():
-    """Scopes a threshold override can target: vendors, locations, individual devices."""
-    labels = [l for l in group_labels()[1:]]
-    return labels + [f"Device: {d['name']}" for d in list_devices()]
 
 def bad_pair(key, warn, fail):
     """True if a WARN/FAIL pair contradicts itself (for 'lower is worse' checks FAIL must be the smaller number)."""

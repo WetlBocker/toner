@@ -90,8 +90,8 @@ check("No leaves them as they are", not orgs.get(delta)["archived"])
 QMessageBox.question = staticmethod(lambda *a, **k: asked.append((a[1], a[2])) or QMessageBox.StandardButton.Yes)
 page.select_ids({delta}); page.toggle_archive()
 check("one organization still asks in its own words", asked[-1] == ("Archive organization",
-      "Archive Delta? Its devices and history stay saved but are hidden, its schedules and alerts stop, and it can only be viewed in the Global "
-      "context. Restore it any time in Global from Settings > Organizations.") and orgs.get(delta)["archived"], asked[-1:])
+      "Archive Delta? Its devices and history stay saved but are hidden, its schedules and alerts stop, and it can only be viewed, from the "
+      "Overview in Global (Show archived). Restore it any time in Global from Settings > Organizations.") and orgs.get(delta)["archived"], asked[-1:])
 
 print("== restoring several")
 n_asked = len(asked)

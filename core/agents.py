@@ -566,8 +566,7 @@ def latest(device):
 
 def overview():
     """[{device, received_at, source, age (minutes) or None, has_token, old_script, org}] for the Settings page; in Global, every
-    organization's (device is then a key, see db.dkey). old_script: it is a script that cannot take a new token by itself, and the
-    one it reports with names no organization, or the one its device was in before (see _find)."""
+    organization's (device is then a key, see db.dkey). old_script: see _old_script."""
     out = []
 
     def here():
@@ -591,12 +590,34 @@ def overview():
             rep = {}
         out.append({"device": r["device"], "org": r["org"], "received_at": r["received_at"], "source": r["source"], "age": age,
                     "has_token": bool(r["token_hash"]),
-                    "old_script": bool(r["token_hash"] and r["received_at"] and not r["version"]
-                                       and (r["token_org"] != r["org"] or r["prev_until"] == UNTAKEN)), "version": r["version"], "issued_at": r["issued_at"],
+                    "old_script": _old_script(r, r["org"]), "version": r["version"], "issued_at": r["issued_at"],
                     "computer": str(rep.get("computer") or ""), "os": str(rep.get("os") or ""),      # text, whatever was stored
                     "domain": str(rep.get("domain") or "") if rep.get("joined") else "",
                     "pending_reboot": bool(rep.get("reboot")), "uptime_h": rep.get("uptime_h"), "kind": agent_kind_of(rep) if rep else ""})
     return out
+
+
+def tally():
+    """{'agents', 'silent', 'old_scripts'} of the organization being written to, without reading the reports themselves."""
+    silent_after, now = float(db.get_thresholds()["agent_silent"]["fail"]), datetime.now(timezone.utc)
+    me, out = db.target(), {"agents": 0, "silent": 0, "old_scripts": 0}
+    with db.connect() as c:
+        rows = c.execute("SELECT token_hash, received_at, version, token_org, prev_until FROM agent_reports").fetchall()
+    for r in rows:
+        out["agents"] += 1
+        try:
+            age = (now - datetime.fromisoformat(r["received_at"])).total_seconds() / 60 if r["received_at"] else None
+        except ValueError:
+            age = None
+        out["silent"] += bool(r["token_hash"]) and age is not None and age > silent_after
+        out["old_scripts"] += _old_script(r, me)
+    return out
+
+
+def _old_script(r, org):
+    """It is a script that cannot take a new token by itself, and the one it reports with names no organization, or the one its device
+    was in before (see _find)."""
+    return bool(r["token_hash"] and r["received_at"] and not r["version"] and (r["token_org"] != org or r["prev_until"] == UNTAKEN))
 
 
 def cert_days_left():

@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QComboBox, QLineEdit, QListWidget, QListWidgetItem, QPushButton
 
 from core import advisories, db, hardening, periods
+from ui import groupnames
 from ui.cvedata import EVERY, CveDatabase
 from ui.kit import Switch
 from ui.settings_base import Page, result_line
@@ -83,8 +84,7 @@ class ScanningPage(Page):
         self.cve_update.setCurrentIndex(max(0, self.cve_update.findData(db.get_setting("cve_update"))))
         self.database.refresh()
         self.schedule.setCurrentIndex(max(0, self.schedule.findData(db.get_setting("scan_schedule"))))
-        self.groups.set_labels(db.group_labels()[1:])
-        self.groups.set_selected(db.get_setting("scan_groups"))
+        groupnames.offer(self.groups, db.get_setting("scan_groups"))
         off = hardening.rules_off()
         for it in self._rule_items():
             it.setCheckState(Qt.CheckState.Unchecked if it.data(Qt.ItemDataRole.UserRole) in off else Qt.CheckState.Checked)
@@ -109,9 +109,7 @@ class ScanningPage(Page):
 
     def refresh(self):
         self.database.refresh()
-        keep = self.groups.selected()
-        self.groups.set_labels(db.group_labels()[1:])
-        self.groups.set_selected(keep)
+        groupnames.offer(self.groups)
 
     def _rule_items(self):
         return [it for it in (self.rules.item(i) for i in range(self.rules.count())) if it.data(Qt.ItemDataRole.UserRole)]
