@@ -1176,6 +1176,7 @@ class Main(QMainWindow):
         self.configs.shutdown()
         self.results.shutdown()        # a health-check run or a scan still going: it would go on reaching devices after Sign out
         self.scanning.shutdown()
+        self.dashboard.org_board.shutdown()    # the organizations' summaries still being worked out wait for the next start
         self.scheduler.shutdown()
         self.backup_scheduler.shutdown()
         agents.stop()

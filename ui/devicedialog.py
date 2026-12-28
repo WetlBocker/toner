@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout,
                                QWidget)
-from core import audit, db, display, nettools, orgs, perms, profiles, proxy, vendors, winmon
+from core import audit, db, display, nettools, orgs, orgsummary, perms, profiles, proxy, vendors, winmon
 from core.runner import run_one
 from ui import status as st
 from ui.devicechecks import DeviceChecks
@@ -20,6 +20,19 @@ from ui.widgets import gate_push
 
 ROLE = Qt.ItemDataRole.UserRole
 _JOBS = set()                                   # worker threads still running for a closed window
+
+
+RED_LABEL = "Can turn its organization red"
+RED_TIP = ("Whether the organization turns red in Global's list when this device is down or has a failing check. Automatic: servers and network "
+           "equipment do, Windows PCs and Macs don't (Toner tells them apart by the system version it has read).")
+
+
+def red_choices(box, automatic="Automatic"):
+    """Fill a list with a device's turns_red choices."""
+    for text, value in ((automatic, ""), ("Always", "on"), ("Never", "off")):
+        box.addItem(text, value)
+    box.setToolTip(RED_TIP)
+    return box
 
 
 class DeviceDialog(QDialog):
@@ -92,6 +105,7 @@ class DeviceDialog(QDialog):
         self.ha = QCheckBox("HA pair expected")
         self.enabled = QCheckBox("Enabled")
         self.enabled.setChecked(True)
+        self.turns_red = red_choices(QComboBox())
         self.profile = QComboBox()
         self.profile.addItem("(none - use the values below)", None)
         for p in profiles.list_profiles():
@@ -187,8 +201,9 @@ class DeviceDialog(QDialog):
         self.page_general, self.form = page((("Organization", self.org_pick), ("Name", self.name), ("Vendor", self.vendor), ("Folder", self.folder),
                                              ("Location", self.location), ("Popular pages", self.preset), ("Host / DNS name", self.host),
                                              ("Port", self.port), ("Platform", self.platform), ("Platform ", self.sub_platform),
-                                             ("Details", self.details), ("", self.enabled)))
-        self.form.setRowVisible(self.org_pick, bool(orgs.list_orgs()))      # nothing to choose before there are organizations
+                                             ("Details", self.details), (RED_LABEL, self.turns_red), ("", self.enabled)))
+        for w in (self.org_pick, self.turns_red):               # nothing to choose before there are organizations
+            self.form.setRowVisible(w, bool(orgs.list_orgs()))
         self.page_access, self.access = page((("Credential profile", self.profile), ("Username", self.username), ("SSH password", self.ssh_pw),
                                               ("Password", self.secret), ("Enable password", self.enable_pw), ("", self.link_row), ("", self.get_key), ("Site", self.site), ("Sites", self.sites),
                                               ("Jump host", self.jump), ("Proxy", self.proxy_mode), ("Proxy Type", self.proxy_kind),
@@ -248,6 +263,7 @@ class DeviceDialog(QDialog):
             self.verify.setChecked(bool(dev.get("verify_ssl")))
             self.ha.setChecked(bool(dev.get("ha_expected")))
             self.enabled.setChecked(bool(dev.get("enabled", 1)))
+            self.turns_red.setCurrentIndex(max(0, self.turns_red.findData(dev.get("turns_red") or "")))
             self.profile.setCurrentIndex(max(0, self.profile.findData(dev.get("profile_id"))))
             self.tags.setText(dev.get("tags") or "")
             self.fields.setPlainText(fields_to_text(dev.get("fields")))
@@ -406,6 +422,8 @@ class DeviceDialog(QDialog):
         self.form.setRowVisible(self.platform, len(modes or info["platforms"]) > 1)
         self.form.labelForField(self.platform).setText("How to monitor" if vendor == "windows" or modes else "Platform")
         self._apply_type()
+        red = orgsummary.turns_red({"vendor": vendor, "sw_version": self.dev.get("sw_version")})
+        self.turns_red.setItemText(0, "Automatic (yes)" if red else "Automatic (no, it is a PC)")
 
     def _sub_platforms(self, vendor):
         """A way of monitoring that has platforms of its own (Cisco by SSH): the second Platform box lists them."""
@@ -585,7 +603,7 @@ class DeviceDialog(QDialog):
                 "platform": self._platform(),
                 "username": self.username.text().strip(), "site": self.site.text().strip() or "default",
                 "verify_ssl": int(self.verify.isChecked()), "ha_expected": int(self.ha.isChecked()),
-                "enabled": int(self.enabled.isChecked()),
+                "enabled": int(self.enabled.isChecked()), "turns_red": self.turns_red.currentData(),
                 "profile_id": self.profile.currentData(), "tags": self.tags.text().strip(),
                 "fields": text_to_fields(self.fields.toPlainText()),
                 "snmp": self.snmp.settings() if snmp_on else "",
@@ -885,6 +903,7 @@ class BulkEditDialog(QDialog):
         self.enabled = QComboBox()
         self.enabled.addItem("Enabled", True)
         self.enabled.addItem("Disabled", False)
+        self.turns_red = red_choices(QComboBox())
         self.vendor_box = QComboBox()
         self.vendor_box.addItem("(leave as is)", None)
         for v in vendors.listed():
@@ -897,6 +916,8 @@ class BulkEditDialog(QDialog):
         row("profile_id", "Credential profile", self.profile)
         row("jump", "Jump host", self.jump)
         row("enabled", "Checks", self.enabled)
+        if orgs.list_orgs():
+            row("turns_red", RED_LABEL, self.turns_red)
 
     def operations(self):
         ops = {}

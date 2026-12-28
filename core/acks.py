@@ -7,6 +7,7 @@ A device's problems can be put aside from the Overview:
 
 Put-aside devices drop out of "Needs attention" (they can be shown again, marked) and are not announced by the notification channels.
 Their checks still run, are recorded and count in the Overview's numbers: the problem is still there, it is just being handled."""
+import json
 from datetime import datetime, timedelta
 
 from core import db
@@ -109,8 +110,19 @@ def put_aside_devices(health, now=None):
     return out
 
 
-def _aside_here(health, now=None):
-    data = _load()
+def in_file(c):
+    """The entries as the file has them now (_load may answer with those of up to two seconds ago)."""
+    row = c.execute("SELECT value FROM settings WHERE key=?", (SETTING,)).fetchone()
+    try:
+        data = json.loads(row[0]) if row else {}
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _aside_here(health, now=None, data=None):
+    """data: entries to go by (in_file), which are then not saved when some have ended."""
+    save, data = data is None, _load() if data is None else data
     before = len(data)
     out = {}
     for name in list(data):
@@ -118,7 +130,7 @@ def _aside_here(health, now=None):
         st = state(name, problems, now, data=data, save=False)
         if st:
             out[name] = (st, data[name])
-    if len(data) != before:
+    if save and len(data) != before:
         _save(data)
     return out
 

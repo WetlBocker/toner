@@ -6,8 +6,8 @@ from core import audit, db
 
 def apply(devices, ops):
     """ops may hold any of: vendor (its default platform comes with it; None = leave as is), folder_id (None = top level),
-    location, add_tags, remove_tags, profile_id (None = detach), jump (device name, '' = direct), enabled (bool). A key that
-    is absent is left alone. Returns the number of devices
+    location, add_tags, remove_tags, profile_id (None = detach), jump (device name, '' = direct), enabled (bool), turns_red
+    ('on', 'off', '' = by what it is). A key that is absent is left alone. Returns the number of devices
     changed. Raises ValueError for a jump host that would loop."""
     changed = 0
     names = {d["name"] for d in db.list_devices()}
@@ -39,6 +39,8 @@ def apply(devices, ops):
             new["jump"] = {"device": ops["jump"]} if ops["jump"] else ""
         if "enabled" in ops:
             new["enabled"] = int(bool(ops["enabled"]))
+        if "turns_red" in ops:
+            new["turns_red"] = ops["turns_red"] or ""
         before = {k: d.get(k) for k in db.DEVICE_FIELDS}
         db.save_device(new)
         after = {k: db.get_device(d["id"], d.get("org")).get(k) for k in db.DEVICE_FIELDS}
