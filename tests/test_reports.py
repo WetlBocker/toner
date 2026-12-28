@@ -179,7 +179,7 @@ check("a message longer than a page does not stop the report", open(huge, "rb").
 out = os.path.join(SP, "scan.pdf"); linked = [res(*[getattr(r, k) for k in ("device", "check", "status", "value", "message")]) for r in scan]
 for r in linked: r.url = "https://nvd.nist.gov/vuln/detail/" + r.check if r.check.startswith("CVE") else ""
 R.save_pdf(linked, out, kind=R.SCAN); raw = open(out, "rb").read()
-check("links to web pages and to places in the report are clickable", raw.count(b"/Subtype /Link") >= 6 and b"/Dests" in raw and b"nvd.nist.gov" in raw, raw.count(b"/Subtype /Link"))
+check("links to web pages and to places in the report are clickable", raw.count(b"/Subtype /Link") >= 6 and b"/Dests" in raw and re.search(rb"/URI \(https://nvd\.nist\.gov/vuln/detail/CVE-2024-1\)", raw) is not None, raw.count(b"/Subtype /Link"))
 wrong = []
 def work():
     try: R.save_pdf(fleet, os.path.join(SP, "thread.pdf"))
