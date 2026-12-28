@@ -483,11 +483,12 @@ def parse_mikrotik(text):
 
 
 # ---------------------------------------------------------------- asking many
-def collect(devices, workers=6, on_done=None):
+def collect(devices, workers=6, on_done=None, tables=None):
     """Ask each device for its neighbours. Returns (Layer 2 rows, Layer 3 rows, errors) where errors is {device: message}. A row's
     'from' is the inventory device that gave it (a console gives rows of the devices it manages). With "Devices by MAC address" ticked the
-    switches' address tables are read too, and what they say is among the Layer 3 rows (core/macs.py)."""
-    rows, l3, errors, tables = [], [], {}, bool(db.get_setting("topology_macs"))
+    switches' address tables are read too, and what they say is among the Layer 3 rows (core/macs.py). tables: whether it is, for a
+    caller whose person can tick it, or pick another organization, before this thread has looked."""
+    rows, l3, errors, tables = [], [], {}, bool(db.get_setting("topology_macs")) if tables is None else tables
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         def one(d):
             with db.within(d.get("org")):                  # its SNMP settings and passwords are in its own organization

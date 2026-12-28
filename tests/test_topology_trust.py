@@ -168,7 +168,7 @@ asked = []
 class Sig:
     def connect(self, *_a): pass
 class Worker:
-    def __init__(self, devs): asked.append([d["name"] for d in devs]); self.step = self.done = Sig()
+    def __init__(self, devs, tables): asked.append([d["name"] for d in devs]); self.step = self.done = Sig()
     def start(self): pass
     def isRunning(self): return False
 real_worker, U.TopologyWorker = U.TopologyWorker, Worker
@@ -176,7 +176,7 @@ tab.find.setText("n9k"); tab.start(); tab.go.setEnabled(True)
 check("the search box lights up the map; it does not narrow the discovery", len(asked[0]) == len(topology.devices()) > 3, asked)
 tab.find.setText(""); tab.worker = None; U.TopologyWorker = real_worker
 
-topology.remember(rows); tab.total, tab.n, tab.asked = 2, 0, ["sw1", "n9k"]
+topology.remember(rows); tab.total, tab.n, tab.asked = 2, 0, ["sw1", "n9k"]; tab.org = db.home()
 tab._done([{**r, "from": r["device"]} for r in rows if r["device"] == "sw1"], [], {"n9k": "timed out"}); pump()
 check("a discovery in which a device timed out: nothing gone, the failure and the kept link are told", "gone" not in tab.changes_line.text() and "1 device(s) failed: n9k: timed out" in tab.status.text()
       and any(l["kept"] for l in tab.drawn["l2"][1]) and "not checked since" in next(e for e in view.lines if e.link["kept"]).toolTip(), (tab.changes_line.text(), tab.status.text()))

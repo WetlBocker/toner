@@ -111,4 +111,4 @@
 - [x] README, the help pages and the spec ("Settled while planning part 4").
 - [x] Light and dark screenshots of the Overview, Find a device, Check CVEs, Settings > Agents.
 - [x] One fresh reviewer on the whole branch; fix what is found, each with a test.
-- [ ] The full suite.
+- [x] The full suite.

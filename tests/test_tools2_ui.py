@@ -86,7 +86,7 @@ ROWS = [{"device": "core1", "via": "SSH", "protocol": "LLDP", "local_port": "Gi1
         {"device": "dist1", "via": "SNMP", "protocol": "CDP", "local_port": "Gi0/7", "remote_name": "SEP0011223344BB", "remote_port": "Port 1", "remote_addr": "", "remote_desc": "Cisco IP Phone 8845"}]
 L3 = [{"device": "core1", "protocol": "OSPF", "neighbor": "10.0.0.2", "state": "FULL", "up": True, "interface": "Gi1/0/1", "as": "", "router_id": "10.0.0.2"},
       {"device": "core1", "protocol": "BGP", "neighbor": "198.51.100.1", "state": "Established", "up": True, "interface": "", "as": "64500", "router_id": ""}]
-topology.collect = lambda devs, workers=6, on_done=None: ([on_done(d["name"]) for d in devs] and None) or (ROWS, L3, {"bad-one": "timeout"})
+topology.collect = lambda devs, workers=6, on_done=None, tables=None: ([on_done(d["name"]) for d in devs] and None) or (ROWS, L3, {"bad-one": "timeout"})
 topology.devices = lambda: [d for d in db.list_devices() if d["name"] in ("core1", "dist1")]
 P.go.click(); pump(lambda: P.go.isEnabled())
 check("the rail's checks count devices over both layers, links and one-way links; the status names the failure", P.stat_devices[1].text() == "6" and P.stat_links[1].text() == "3 + 2" and P.stat_oneway[1].text() == "0"
@@ -136,7 +136,7 @@ P.save_picture("svg"); check("the picture can be saved as SVG", os.path.exists(S
 T2.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (SP + (r"\links.csv").replace("\\", os.sep), ""))
 P.download_csv(); check("...and the links as CSV", open(SP + (r"\links.csv").replace("\\", os.sep), encoding="utf-8").read().startswith("Layer,Seen from,Device A"))
 tools.tabs.setCurrentWidget(P); P.grab().save(SP + (r"\tools_topology.png").replace("\\", os.sep))
-topology.collect = lambda devs, workers=6, on_done=None: ([on_done(d["name"]) for d in devs] and None) or (ROWS[:3], L3[:1], {})
+topology.collect = lambda devs, workers=6, on_done=None, tables=None: ([on_done(d["name"]) for d in devs] and None) or (ROWS[:3], L3[:1], {})
 P.go.click(); pump(lambda: P.go.isEnabled())
 check("the next discovery marks what is gone since the one before, in the status, the table and both maps", "3 gone" in P.changes_line.text() and any(l["change"] == "gone" for l in P.drawn["l2"][1])
       and any(l["change"] == "gone" for l in P.drawn["l3"][1]), P.changes_line.text())

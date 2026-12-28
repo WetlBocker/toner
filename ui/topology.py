@@ -849,12 +849,12 @@ class TopologyWorker(Thread):
     done = Signal(list, list, dict)
     step = Signal(str)
 
-    def __init__(self, devices):
+    def __init__(self, devices, tables):
         super().__init__()
-        self.devices = devices
+        self.devices, self.tables = devices, tables
 
     def run(self):
-        rows, l3, errors = topology.collect(self.devices, on_done=self.step.emit)
+        rows, l3, errors = topology.collect(self.devices, on_done=self.step.emit, tables=self.tables)
         self.done.emit(rows, l3, errors)
 
 
@@ -1237,7 +1237,7 @@ class TopologyTab(QWidget):
         self.asked = [d.get("key") or d["name"] for d in devs]
         self.with_macs, self.again = bool(db.get_setting("topology_macs")), False
         self.status.setText(f"Asking {len(devs)} device(s)...")
-        self.worker = TopologyWorker(devs)
+        self.worker = TopologyWorker(devs, self.with_macs)
         self.worker.step.connect(self._step)
         self.worker.done.connect(self._done)
         self.worker.start()
