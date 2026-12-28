@@ -1,8 +1,9 @@
 """A report (core/reportdoc.py) drawn as a PDF with Qt: A4, a coloured head on the first page, table headings repeated on every page,
 rows kept whole, page numbers. It lays out every page first and draws afterwards, so the numbers can say "2 of 9"."""
 from PySide6.QtCore import QMarginsF, QPointF, QRectF, Qt
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QPageLayout, QPageSize, QPainter, QPainterPath, QPdfWriter, QPen, QPolygonF,
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QPageLayout, QPageSize, QPainter, QPainterPath, QPdfWriter, QPen, QPolygonF,
                            QTextDocument, QTextLayout, QTextOption)
+import base64
 from html import escape
 
 from core import reportdoc as D
@@ -164,9 +165,14 @@ class _Page:
     # ---------- the parts
     def head(self):
         """The first page's head: title, organization, when and what; then the answer."""
-        r, h, room = self.r, HEAD * S, self.right - self.left - 70 * S
+        r, h = self.r, HEAD * S
+        plate, (wide, high) = 8 * S if r.logo and r.logo["plate"] else 0, D.logo_size(r.logo, 52 * S, 170 * S) if r.logo else (0 if r.maker else 46 * S, 56 * S)
+        room = self.right - self.left - wide - 2 * plate - 24 * S
         title, org, small = self.font(21, SEMI), self.font(12), self.font(BODY)
-        lines = [(t, title, "#ffffff") for t in self.wrap(r.title, title, room)] + ([(t, org, "#ffffff") for t in self.wrap(r.org, org, room)] if r.org else [])
+        names = self.wrap(r.title, title, room)
+        if len(names) > 1 and r.maker and r.title.startswith(r.maker + " "):          # the company's name, then what the report is
+            names = self.wrap(r.maker, title, room) + self.wrap(r.title[len(r.maker) + 1:], title, room)
+        lines = [(t, title, "#ffffff") for t in names] + ([(t, org, "#ffffff") for t in self.wrap(r.org, org, room)] if r.org else [])
         facts = [(t, small, "#c9dcea") for f in r.facts for t in self.wrap(f, small, room)]
         tall = sum(f[1].height() for _t, f, _c in lines + facts) + 5 * S
         h = max(h, tall + 40 * S)
@@ -179,7 +185,14 @@ class _Page:
         for text, font, colour in facts:
             self.words(self.left, y, text, font, colour)
             y += font[1].height()
-        self.add(lambda p: _logo(p, self.right - 46 * S, (h - 56 * S) / 2, 56 * S))
+        x, top = self.right - wide - plate, (h - high) / 2
+        if r.logo:
+            if plate:
+                self.box(x - plate, top - plate, wide + 2 * plate, high + 2 * plate, "#ffffff", 5 * S)
+            img = QImage.fromData(base64.b64decode(r.logo["png"]))
+            self.add(lambda p: p.drawImage(QRectF(x, top, wide, high), img))
+        elif not r.maker:
+            self.add(lambda p: _logo(p, x, top, high))
         self.y = h + 22 * S
         self.paragraph(r.verdict, 16, SEMI)
         if r.detail:
@@ -473,7 +486,7 @@ def save(report, path):
     w = QPdfWriter(path)
     w.setResolution(DPI)
     w.setTitle(report.title)
-    w.setCreator("Toner")
+    w.setCreator(report.maker or "Toner")
     w.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
     w.setPageOrientation(QPageLayout.Orientation.Landscape if report.landscape else QPageLayout.Orientation.Portrait)
     w.setPageMargins(QMarginsF(0, 0, 0, 0))
@@ -486,6 +499,7 @@ def save(report, path):
         raise OSError(f"Could not write {path}")
     try:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         for i, steps in enumerate(page.pages):
             if i:
                 w.newPage()

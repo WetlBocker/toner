@@ -11,7 +11,7 @@ from PySide6.QtCore import QAbstractItemModel, QModelIndex, QPoint, Qt, QTimer, 
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                QSplitter, QTabWidget, QTableWidget, QTreeView, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
-from core import backup, db, display, heatgrid, reports, scope, trends
+from core import backup, brand, db, display, heatgrid, reports, scope, trends
 from core.chartkinds import across_kind, over_time_kind, shown_name, stored_names
 from core.firmware import human_size
 from core.reports import COLORS, fg_for
@@ -1290,7 +1290,7 @@ class HistoryTab(QWidget):
             return
         ext = pattern.split("*")[-1].rstrip(")")
         folder = db.get_setting("report_folder")
-        start = os.path.join(folder, f"Toner-{datetime.now():%Y-%m-%d_%H%M}{ext}") if folder and os.path.isdir(folder) else ""
+        start = os.path.join(folder, f"{brand.file_word()}-{datetime.now():%Y-%m-%d_%H%M}{ext}") if folder and os.path.isdir(folder) else ""
         path, _ = QFileDialog.getSaveFileName(self, title, start, pattern)
         if path:
             fn(rows, path, scope=self.report_scope(), when=None)     # dated when made
@@ -1312,7 +1312,7 @@ class HistoryTab(QWidget):
             toast(self, "There are no runs in that period yet. Run the checks first.")
             return
         folder = db.get_setting("report_folder")
-        start = os.path.join(folder, f"Toner-trend-{datetime.now():%Y-%m-%d}") if folder and os.path.isdir(folder) else ""
+        start = os.path.join(folder, f"{brand.file_word()}-trend-{datetime.now():%Y-%m-%d}") if folder and os.path.isdir(folder) else ""
         path, _chosen = QFileDialog.getSaveFileName(self, "Trend report", start, "PDF (*.pdf);;HTML (*.html);;CSV (*.csv)")
         if not path:
             return

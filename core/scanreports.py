@@ -5,7 +5,7 @@ import shutil
 import tempfile
 from datetime import datetime
 
-from core import advisories, db, hardening, notify, periods, reports, trends
+from core import advisories, brand, db, hardening, notify, periods, reports, trends
 from drivers.base import Result
 
 FMT = periods.FMT
@@ -38,7 +38,7 @@ def make(report, folder, now):
     if not found:
         return ""
     pdf = trends.pdf_ok()
-    path = os.path.join(folder, f"Toner-{KINDS[report][2]}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
+    path = os.path.join(folder, f"{brand.file_word()}-{KINDS[report][2]}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
     (reports.save_pdf if pdf else reports.save_html)(found, path, scope=db.org_name(db.target()), title=KINDS[report][1], kind=reports.SCAN)
     return path
 

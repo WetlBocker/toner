@@ -4,7 +4,7 @@ import csv
 import os
 from datetime import datetime, timedelta
 
-from core import backup, db, display, fleet, periods, reportdoc, reportlarge, reports
+from core import backup, brand, db, display, fleet, periods, reportdoc, reportlarge, reports
 from core.reportdoc import Chip, Heading, Level, Lines, Para, Report, Row, Table, Text
 
 PERIODS = [("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90)]
@@ -160,7 +160,7 @@ def _open_by_problem(data):
 def report(data):
     """The trend report (core/reportdoc.Report) of compute()'s numbers."""
     days, h, d = data["days"], data["healthy"], data["delta"]
-    title = (db.get_setting("report_title").strip() or "Toner Health Report") + f", {days}-day trend"
+    title = brand.titled(db.get_setting("report_title").strip() or "Toner Health Report") + f", {days}-day trend"
     if h is None:
         verdict = "No runs in this period"
     else:
@@ -210,8 +210,8 @@ def report(data):
                   Table([("Computer", 24), ("Used now", 44), ("At the start", 13), ("Growth", 14)],
                         [Row([Text(a, bold=True), Level(c, f"{c:.0f}%", mark=b), f"{b:.0f}%", f"+{g:.1f} points"]) for a, b, c, g in data["disk_growth"]])]
     org, by = reports.whose()
-    return Report(title, org, ([f"Prepared by {by}"] if by else []) + [f"Generated {datetime.now():%Y-%m-%d %H:%M}", f"Covers {display.read_on(data['start'])} to {display.read_on(data['end'])}"],
-                  verdict, detail, parts)
+    return reports.branded(Report(title, org, ([f"Prepared by {by}"] if by else []) + [f"Generated {datetime.now():%Y-%m-%d %H:%M}", f"Covers {display.read_on(data['start'])} to {display.read_on(data['end'])}"],
+                                  verdict, detail, parts))
 
 
 def to_html(data):
@@ -259,19 +259,19 @@ def pdf_ok():
 def make(folder, kind, now):
     """Save the trend report for this schedule's period into `folder`, and in Global one per organization when asked. Returns the paths."""
     pdf = pdf_ok()
-    path = os.path.join(folder, f"Toner-trend-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
+    path = os.path.join(folder, f"{brand.file_word()}-trend-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
     (save_pdf if pdf else save_html)(compute(window(kind), now), path)
     made = [path]
     if db.get_setting("trend_per_org") and db.everything():            # Global: and one report per organization, from its own file
         for o in db.org_rows():
             if o["archived"]:
                 continue
-            with db.within(o["id"]):
+            with db.within(o["id"]):                                  # (all of it: the report carries this organization's name and logo)
                 part = compute(window(kind), now)
-            if part["runs"]:
-                name = o["code"] or str(o["id"])                      # (codes are letters, digits, - and _: safe in a file name)
-                made.append(os.path.join(folder, f"Toner-trend-{name}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html"))
-                (save_pdf if pdf else save_html)(part, made[-1])
+                if part["runs"]:
+                    name = o["code"] or str(o["id"])                  # (codes are letters, digits, - and _: safe in a file name)
+                    made.append(os.path.join(folder, f"{brand.file_word()}-trend-{name}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html"))
+                    (save_pdf if pdf else save_html)(part, made[-1])
     return made
 
 
@@ -281,9 +281,9 @@ def mail(label, kind, to, files, now):
     from core import audit, notify
     name = label.lower()
     if kind:
-        subject, body = f"{label}, {now - timedelta(days=window(kind)):%Y-%m-%d} to {now:%Y-%m-%d}", f"The {periods.LABELS.get(kind, kind).lower()} {name} from Toner is attached."
+        subject, body = f"{label}, {now - timedelta(days=window(kind)):%Y-%m-%d} to {now:%Y-%m-%d}", f"The {periods.LABELS.get(kind, kind).lower()} {name} from {brand.name() or 'Toner'} is attached."
     else:                                                        # Send now with the schedule Off
-        subject, body = f"{label}, {now:%Y-%m-%d}", f"The {name} from Toner is attached."
+        subject, body = f"{label}, {now:%Y-%m-%d}", f"The {name} from {brand.name() or 'Toner'} is attached."
     sent, detail = notify.mail_files(to, subject, body, files)
     audit.log(f"{name} emailed" if sent else f"{name} not emailed", detail)
     return sent, detail

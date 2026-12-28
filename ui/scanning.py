@@ -8,7 +8,7 @@ from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenu, QPushButton, QTreeWidgetItem, QWidget
 
-from core import advisories, db, reports, scope
+from core import advisories, brand, db, reports, scope
 from core.threads import Thread
 from ui import chartspec, cvecheck
 from ui.theme import SPACE
@@ -240,7 +240,7 @@ class ScanningTab(ResultsTab):
             return
         ext = pattern.split("*")[-1].rstrip(")")
         folder = db.get_setting("report_folder")
-        start = os.path.join(folder, f"Toner-scan-{datetime.now():%Y-%m-%d_%H%M}{ext}") if folder and os.path.isdir(folder) else ""
+        start = os.path.join(folder, f"{brand.file_word()}-scan-{datetime.now():%Y-%m-%d_%H%M}{ext}") if folder and os.path.isdir(folder) else ""
         path, _ = QFileDialog.getSaveFileName(self, title, start, pattern)
         if path:
             fn(rows, path, scope=db.org_name(db.home()), title=REPORT_TITLE, kind=reports.SCAN)

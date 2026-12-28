@@ -1,11 +1,12 @@
 """The reports of check results and of scans, as CSV, HTML and PDF. What a report says is put together here (report()); how it looks is
 core/reportdoc.py (the parts, and HTML) and core/reportpdf.py (PDF). A network of many devices gets the layout of core/reportlarge.py.
 The trend report is core/trends.py."""
+import copy
 import csv
 import re
 from datetime import datetime
 
-from core import db, display, reportdoc, reportlarge
+from core import brand, db, display, reportdoc, reportlarge
 from core.reportdoc import Chip, Grid, Heading, Item, Meter, Para, Report, Row, Section, Share, Table, Text
 from core.reportlarge import LARGE, WORDS
 from core.statuscolors import COLOR_PRESETS, COLORS, DEFAULT_COLORS, NA_COLOR, apply_colors, fg_for      # noqa: F401  (asked for here by the rest of Toner)
@@ -85,7 +86,7 @@ def whose():
     name = db.get_setting("report_org").strip()
     if not db.target() or db.overridden("report_org"):
         return name, ""
-    return db.org_name(db.target()), name
+    return db.org_name(db.target()), "" if name == brand.name() else name         # (the title says it already)
 
 
 def facts(when, scope):
@@ -417,8 +418,22 @@ def _device_scan(vuln, advs, hard):
 def report(results, when=None, scope="", title=None, kind=None):
     """The report of these rows (core/reportdoc.Report)."""
     when = when or datetime.now().strftime("%Y-%m-%d %H:%M")
-    title = title or db.get_setting("report_title").strip() or "Toner Health Report"
-    return (_scan if kind == SCAN else _health)(results, title, whose()[0], when, scope)
+    title = brand.titled(title or db.get_setting("report_title").strip() or "Toner Health Report")
+    if brand.name():
+        results = [r if brand.said(r.message) == r.message else _reworded(r) for r in results]
+    return branded((_scan if kind == SCAN else _health)(results, title, whose()[0], when, scope))
+
+
+def _reworded(r):
+    r = copy.copy(r)
+    r.message = brand.said(r.message)
+    return r
+
+
+def branded(rep):
+    """The report with the company's name and logo of Settings > Reports, when there are any."""
+    rep.maker, rep.logo = brand.name(), brand.logo()
+    return rep
 
 
 def to_html(results, when=None, scope="", title=None, kind=None):

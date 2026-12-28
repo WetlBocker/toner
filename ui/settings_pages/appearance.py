@@ -1,15 +1,16 @@
 """Settings pages: Appearance, Terminal and Reports."""
 
+import base64
 import os
 import threading
 
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QColorDialog, QComboBox, QFileDialog, QFontComboBox, QLineEdit, QPushButton
-from core import db, reports, scanreports, trends
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPixmap
+from PySide6.QtWidgets import QColorDialog, QComboBox, QFileDialog, QFontComboBox, QLabel, QLineEdit, QPushButton
+from core import brand, db, reportdoc, reports, scanreports, trends
 from ui import terminal, theme
 from ui.kit import Switch
-from ui.settings_base import Page, result_line, row_of, spin
+from ui.settings_base import Page, compact_row, result_line, row_of, spin
 
 
 # ------------------------------------------------------------------ Appearance
@@ -201,14 +202,23 @@ class ReportsPage(Page):
     def __init__(self):
         super().__init__()
         self.report_title, self.org, self.folder = QLineEdit(), QLineEdit(), QLineEdit()
-        self.org.setPlaceholderText("shown under the title, e.g. your company or site name")
+        self.org.setPlaceholderText("shown under the title, e.g. a client or site name")
         self.folder.setPlaceholderText("where the Save dialog opens (blank = wherever it opened last)")
         browse = QPushButton("Browse...")
         browse.clicked.connect(self.browse)
         self.include_all = Switch("Include the full per-device listing (HTML only for more than 40 devices)")
         form = self.form
+        self.brand, self.logo = QLineEdit(), None
+        self.brand.setPlaceholderText("Toner")
+        self.logo_view, self.logo_pick, self.logo_clear = QLabel(), QPushButton("Choose..."), QPushButton("Remove")
+        self.logo_said = result_line()
+        self.logo_pick.clicked.connect(self.choose_logo)
+        self.logo_clear.clicked.connect(lambda: self.set_logo(None))
         form.section("Every report")
-        form.add("Report title", self.report_title)
+        form.add("Company name", self.brand, "Takes Toner's place in every report's title, file name and email.")
+        form.add("Logo", compact_row(self.logo_view, self.logo_pick, self.logo_clear), "PNG, JPEG or SVG, shown as here: a dark one gets white behind it.")
+        form.addRow(self.logo_said)
+        form.add("Report title", self.report_title, "The title of the health and trend reports. The company name replaces \"Toner\" at its start.")
         form.add("Organisation", self.org)
         form.add("Default folder", row_of(self.folder, browse))
         form.add("", self.include_all)
@@ -266,6 +276,36 @@ class ReportsPage(Page):
         self._enable(report)
         self.result[report].setText(text)
 
+    def choose_logo(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Logo", "", "Pictures (*.png *.jpg *.jpeg *.svg *.webp *.bmp *.gif)")
+        if path:
+            try:
+                self.set_logo(brand.read_logo(path))
+            except ValueError as e:
+                self.logo_said.setText(f"{str(e)[:1].upper()}{str(e)[1:]}")
+
+    def set_logo(self, logo):
+        """Show this logo as a report's head will; Save keeps it."""
+        self.logo = logo or None
+        self.logo_said.setText("")
+        self.logo_clear.setVisible(bool(logo))
+        self.logo_view.setVisible(bool(logo))
+        if logo:
+            plate = bool(logo["plate"])
+            pic = QPixmap()
+            pic.loadFromData(base64.b64decode(logo["png"]))
+            dpr = self.devicePixelRatioF()
+            pic = pic.scaled(round(180 * dpr), round(40 * dpr), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            pic.setDevicePixelRatio(dpr)
+            self.logo_view.setPixmap(pic)
+            self.logo_view.setFixedSize(round(pic.width() / dpr) + 24, round(pic.height() / dpr) + 16)
+            self.logo_view.setStyleSheet(f"background: {'#ffffff' if plate else reportdoc.NAVY}; border-radius: 6px; padding: 8px 12px;")
+            self.logo_view.setAccessibleName(f"Logo: {logo['file']}")
+
+    def describe_extra(self):
+        """The logo is not a box, so Settings is told about it here (the unsaved dot, the Save list)."""
+        return [("Logo", f"{self.logo['file']} ({self.logo['w']} x {self.logo['h']})" if self.logo else "Toner's, or none with a company name")]
+
     def browse(self):
         d = QFileDialog.getExistingDirectory(self, "Default report folder", self.folder.text())
         if d:
@@ -273,6 +313,8 @@ class ReportsPage(Page):
 
     def load(self):
         self.report_title.setText(db.get_setting("report_title"))
+        self.brand.setText(db.get_setting("report_brand"))
+        self.set_logo(brand.logo())
         self.org.setText(db.get_setting("report_org"))
         self.folder.setText(db.get_setting("report_folder"))
         self.include_all.setChecked(bool(db.get_setting("report_include_all")))
@@ -312,6 +354,8 @@ class ReportsPage(Page):
 
     def save(self):
         db.set_setting("report_title", self.report_title.text().strip() or "Toner Health Report")
+        db.set_setting("report_brand", self.brand.text().strip())
+        db.set_setting("report_logo", self.logo or {})
         db.set_setting("report_org", self.org.text().strip())
         db.set_setting("report_folder", self.folder.text().strip())
         db.set_setting("report_include_all", self.include_all.isChecked())

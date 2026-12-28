@@ -125,6 +125,14 @@ class Report:
     detail: str
     parts: list
     landscape: bool = False
+    maker: str = ""                  # the company that makes it, instead of Toner (core/brand.py)
+    logo: dict = None                # its logo, instead of Toner's
+
+
+def logo_size(logo, high, wide):
+    """(width, height) of a logo inside high x wide, in the units of those."""
+    k = min(high / logo["h"], wide / logo["w"])
+    return logo["w"] * k, logo["h"] * k
 
 
 def span(values):
@@ -147,7 +155,7 @@ body{{margin:0;background:#fff;color:{TEXT};font:14px/1.45 "Segoe UI Variable Te
 .in{{max-width:1120px;margin:0 auto;padding:0 32px}}
 header{{background:{NAVY};color:#fff;padding:30px 0 26px;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 header .in{{display:flex;justify-content:space-between;align-items:center;gap:24px}}
-header svg{{flex:none;width:64px;height:64px}}
+header svg{{flex:none;width:64px;height:64px}}header img{{flex:none;display:block;height:auto;max-width:40%}}header img.plate{{background:#fff;padding:10px 14px;border-radius:8px}}
 h1{{font-size:30px;line-height:1.2;font-weight:600;margin:0}}
 header p{{margin:4px 0 0;color:#c9dcea}}
 header .org{{font-size:17px;color:#fff}}
@@ -333,10 +341,20 @@ def _part(p):
     raise TypeError(p)
 
 
+def _logo(r):
+    """The company's logo; nothing when it has a name and no logo; Toner's otherwise."""
+    if not r.logo:
+        return "" if r.maker else LOGO
+    w, _h = logo_size(r.logo, 64, 240)
+    pad = 28 if r.logo["plate"] else 0
+    return (f'<img{" class=plate" if pad else ""} src="data:image/png;base64,{escape(r.logo["png"])}" width="{r.logo["w"]}" height="{r.logo["h"]}" style="width:{w + pad:.0f}px"'
+            f' alt="{escape(r.maker or "Logo")}">')
+
+
 def html(r):
     """The report as one page of HTML."""
     org = f'<p class="org">{escape(r.org)}</p>' if r.org else ""
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(r.title)}</title>'
-            f'<style>{CSS}</style></head><body><header><div class="in"><div><h1>{escape(r.title)}</h1>{org}<p>{"<br>".join(map(escape, r.facts))}</p></div>{LOGO}</div></header>'
+            f'<style>{CSS}</style></head><body><header><div class="in"><div><h1>{escape(r.title)}</h1>{org}<p>{"<br>".join(map(escape, r.facts))}</p></div>{_logo(r)}</div></header>'
             f'<main class="in"><p class="verdict">{escape(r.verdict)}</p>' + (f'<p class="detail">{escape(r.detail)}</p>' if r.detail else "")
-            + "".join(map(_part, r.parts)) + '<footer>Made by Toner</footer></main></body></html>')
+            + "".join(map(_part, r.parts)) + f'<footer>{"Prepared by " + escape(r.maker) if r.maker else "Made by Toner"}</footer></main></body></html>')
