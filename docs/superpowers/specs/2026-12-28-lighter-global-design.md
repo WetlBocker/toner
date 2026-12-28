@@ -182,6 +182,16 @@ In Global it can read the organization list, Global's own devices and the device
 
 The Assistant's web search must keep blocking searches that contain a device name or address from **any** organization. That check reads names one organization at a time.
 
+Settled while planning part 5:
+
+- The person picks the organization the Assistant looks into. It can't pick one itself: a conversation belongs to one organization's file, so nothing read in one ends up in another's.
+- An organization with nothing to report on gets no report in Global's round: no run in the period, or never scanned.
+- A round that Toner's closing cut short is finished after the next start, and no organization gets its report twice. A report that fails is tried again after half an hour.
+- The reports are made on a thread of their own, one at a time. They used to be made in the window, which a report per organization would have held up for minutes.
+- A trend report names its organization in the file, the subject and the text of the email. Two organizations' reports could not be told apart before.
+- `run` and `backup` on the command line name each device's organization, as `status` did. An organization that can't be done makes the exit code 1.
+- The metrics page keeps each organization's part compressed.
+
 ### Windows agents
 
 This replaces the shared index of tokens. Each agent's token starts with its organization's number, so Toner opens that one file and looks for the token there. A token that isn't in that organization's file is refused.
