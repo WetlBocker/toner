@@ -120,13 +120,13 @@ check("exit 3, no traceback", rc == 3 and "damaged" in err and "Traceback" not i
 session.sign_in = real_sign_in
 
 print("== sign out when the command fails")
-real_health = db.device_health
-db.device_health = lambda: 1 / 0
+real_each = db.each_org
+db.each_org = lambda *a, **k: 1 / 0
 try:
     call("status", "--user", "admin"); raised = False
 except ZeroDivisionError:
     raised = True
-db.device_health = real_health
+db.each_org = real_each
 check("the error passes through and the key is closed", raised and session.state() == "signed_out" and not datakey.is_open())
 
 print("== run and backup sign in first")

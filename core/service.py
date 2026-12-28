@@ -3,6 +3,7 @@ Used by cli.py (for Task Scheduler or a Windows service wrapper); the desktop ap
 import http.server
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from core import audit, backup, db, jobs, metrics, notify, orgsummary, platforms, schedreports
@@ -89,14 +90,26 @@ def run_backups(groups=None, do_notify=True, scheduled=True, own=False, on_resul
     return results
 
 
-def everywhere(run, groups=None, do_notify=True):
-    """`run` (run_checks or run_backups) on every organization's own devices in the groups, one organization after another. The
-    command line's."""
-    out = []
-    for org in db.each_org():
+def everywhere(run, groups=None, do_notify=True, orgs=None):
+    """`run` (run_checks or run_backups) on each organization's own devices in the groups, as many organizations at once as Settings >
+    Checks > Schedule says. Returns (the results in the order of the organizations, [(organization, error)] of those that failed: one
+    stops no other). The command line's; orgs: these only."""
+    orgs = db.each_org() if orgs is None else list(orgs)
+
+    def one(org):
         with db.within(org):
-            out += run(groups, do_notify=do_notify, scheduled=False, own=True)
-    return out
+            return run(groups, do_notify=do_notify, scheduled=False, own=True)
+    out, failed = [], []
+    pool = ThreadPoolExecutor(max_workers=max(1, min(jobs.MOST, int(db.get_setting("checks_at_once")))))
+    try:
+        for org, job in [(org, pool.submit(one, org)) for org in orgs]:
+            try:
+                out += job.result()
+            except Exception as e:
+                failed.append((org, e))
+    finally:
+        pool.shutdown(cancel_futures=True)     # (Ctrl+C: those that have not begun do not)
+    return out, failed
 
 
 metrics_text = metrics.text

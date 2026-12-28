@@ -111,7 +111,7 @@ def run_all(devices, limits, on_results=None, workers=1, opts=None):
     asked.append((db.target(), sorted(d["name"] for d in devices))); return [Result(d["name"], "cpu", "OK", "5%", "", 5.0, org=d["org"]) for d in devices]
 keep, service.run_all = service.run_all, run_all
 code, out, err = says(dict(cmd="run"))
-check("run checks each organization's own devices, one after another", asked == [(0, ["edge", "hq-fw"]), (acme, ["acme-sw", "edge"]), (bolt, ["bolt-core"])] and len(json.loads(out)) == 5, asked)
+check("run checks each organization's own devices, each in a run of its own", sorted(asked) == [(0, ["edge", "hq-fw"]), (acme, ["acme-sw", "edge"]), (bolt, ["bolt-core"])] and len(json.loads(out)) == 5, asked)
 del asked[:]
 code, out, err = says(dict(cmd="run", group=[f"Tag: tag{bolt}"]))
 check("...a group only one organization has", asked == [(bolt, ["bolt-core"])] and code == 0, (asked, code, err))
