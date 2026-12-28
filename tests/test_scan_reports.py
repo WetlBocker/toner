@@ -167,17 +167,17 @@ import app as A, logging
 class Catch(logging.Handler):
     def __init__(self): super().__init__(); self.lines = []
     def emit(self, r): self.lines.append(r.getMessage())
-stand_in = lambda scanning: types.SimpleNamespace(scanning=scanning, tools=types.SimpleNamespace(topology=types.SimpleNamespace(running=lambda: False, reload=lambda: None)), notifier=types.SimpleNamespace(tray_available=False))
+stand_in = lambda scanning, busy=lambda: False: types.SimpleNamespace(scanning=scanning, scheduler=types.SimpleNamespace(scanning_now=busy), tools=types.SimpleNamespace(topology=types.SimpleNamespace(running=lambda: False, reload=lambda: None)), notifier=types.SimpleNamespace(tray_available=False))
 def housekeeping():
-    """Main.do_housekeeping on a stand-in window (it only needs .scanning, .tools.topology and .notifier); returns what it did and what it logged."""
+    """Main.do_housekeeping on a stand-in window (it only needs .scheduler, .tools.topology and .notifier); returns what it did and what it logged."""
     did, catch = [], Catch()
-    real = (A.scheduler.start_scan, A.agents.running, A.agents.check_cert, A.scheduler.start_topology)
-    A.scheduler.start_scan = lambda tab: did.append("scan"); A.agents.running = lambda: True; A.agents.check_cert = lambda: did.append("cert"); A.scheduler.start_topology = lambda tab, desktop=None: did.append("topology")
+    real = (A.agents.running, A.agents.check_cert, A.scheduler.start_topology)
+    A.agents.running = lambda: True; A.agents.check_cert = lambda: did.append("cert"); A.scheduler.start_topology = lambda tab, desktop=None: did.append("topology")
     A.log.addHandler(catch)
     try:
         attempt(A.Main.do_housekeeping, stand_in(None))
     finally:
-        A.log.removeHandler(catch); A.scheduler.start_scan, A.agents.running, A.agents.check_cert, A.scheduler.start_topology = real
+        A.log.removeHandler(catch); A.agents.running, A.agents.check_cert, A.scheduler.start_topology = real
     return did, catch.lines
 for k in ("trend", "vuln_report", "hardening_report"): db.set_setting(f"{k}_schedule", "weekly"); db.set_setting(f"{k}_last", "")
 made = []
@@ -193,12 +193,12 @@ did, lines = housekeeping()
 scanreports.make, trends.make = real_make, real_tmake
 check("the window's hook: a trend report and a vulnerability report that fail do not stop the hardening report", made == ["trend", "vuln_report", "hardening_report"]
       and gs("hardening_report_last") != "" and gs("vuln_report_last") == "", made)
-check("...nor the scheduled scan, the certificate check and the topology discovery", did == ["scan", "cert", "topology"], did)
+check("...nor the certificate check and the topology discovery", did == ["cert", "topology"], did)
 check("...and each failure is logged once, by name", lines == ["trend report failed", "vulnerability report failed"], lines)
 hard_last = gs("hardening_report_last")
 did, lines = housekeeping()
 check("next time the failed ones are tried again and made (the window's housekeeping runs every 30 minutes); the one made is not due", not lines
-      and gs("trend_last") != "" and gs("vuln_report_last") != "" and gs("hardening_report_last") == hard_last and did == ["scan", "cert", "topology"], (lines, gs("trend_last"), gs("vuln_report_last")))
+      and gs("trend_last") != "" and gs("vuln_report_last") != "" and gs("hardening_report_last") == hard_last and did == ["cert", "topology"], (lines, gs("trend_last"), gs("vuln_report_last")))
 for rep in ("trend", "vuln_report", "hardening_report"): db.set_setting(f"{rep}_schedule", ""); db.set_setting(f"{rep}_last", "")
 
 print("== Send now (the core)")
@@ -378,19 +378,20 @@ check("...nor once the window's scan has started: the process that owns the sche
 due_both(); db.set_setting("trend_schedule", "weekly"); db.set_setting("trend_last", "")
 for o in (db.GLOBAL, acme): no_scans(o)
 db.save_scan(scan_rows("gw"))                       # the previous scan
-held = threading.Event(); orig_run = scheduler.ScanJob.run
-scheduler.ScanJob.run = lambda self: (held.wait(10), orig_run(self))[1]          # hold the scan's thread so the test can look while it runs
-tab = types.SimpleNamespace(running=lambda: False, reload=lambda: None)
+held = threading.Event(); orig_all = advisories.scan_all
+advisories.scan_all = lambda devs, **k: (held.wait(10), orig_all(devs, **k))[1]          # hold the scan so the test can look while it runs
+from core import jobs
+engine = jobs.Engine(alerts=False)
 real_agents = A.agents.running; A.agents.running = lambda: False
-win = stand_in(tab)
-A.Main.do_housekeeping(win)
-job = scheduler.ScanJob.current
-check("window: a housekeeping pass with the scan due starts the scan and makes neither scan report, nor stamps it",
-      job is not None and job.isRunning() and gs("vuln_report_last") == "" and gs("hardening_report_last") == "" and not report_text("vulnerability"), (job, gs("vuln_report_last")))
+win = stand_in(None, engine.scanning)
+A.Main.do_housekeeping(win); early = gs("vuln_report_last")
+engine.step(); A.Main.do_housekeeping(win)
+check("window: a housekeeping pass with the scan due or running makes neither scan report, nor stamps it",
+      early == "" and engine.active("scan") and gs("vuln_report_last") == "" and gs("hardening_report_last") == "" and not report_text("vulnerability"), (engine.active(), gs("vuln_report_last")))
 check("...the trend report is made as before", gs("trend_last") != "")
 A.Main.do_housekeeping(win)
-check("...nor on a pass while that scan is still running", job.isRunning() and gs("vuln_report_last") == "" and gs("hardening_report_last") == "" and not report_text("hardening"))
-held.set(); job.wait(15000); app.processEvents()
+check("...nor on a later pass while that scan is still running", engine.active("scan") and gs("vuln_report_last") == "" and gs("hardening_report_last") == "" and not report_text("hardening"))
+held.set(); engine.drain(15); app.processEvents()
 A.Main.do_housekeeping(win)
 check("the next housekeeping after the scan has finished makes both, with the new scan's rows",
       gs("vuln_report_last") != "" and gs("hardening_report_last") != "" and NEW[0] in report_text("vulnerability") and NEW[1] in report_text("hardening"),
@@ -405,6 +406,6 @@ check("window that does not own the schedule: both scan reports are due and no s
 scheduler._ours = real_ours
 A.Main.do_housekeeping(win)
 check("...and makes them again once the schedule is its own", gs("vuln_report_last") != "" and gs("hardening_report_last") != "", gs("vuln_report_last"))
-scheduler.ScanJob.run = orig_run; A.agents.running = real_agents; advisories.scan = real_scan; scanreports.rows = real_rows
+advisories.scan_all = orig_all; A.agents.running = real_agents; advisories.scan = real_scan; scanreports.rows = real_rows
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)

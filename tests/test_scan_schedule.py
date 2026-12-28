@@ -19,7 +19,7 @@ def check(name, cond, extra=""):
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
 from drivers.base import Result
-from core import advisories, scansched
+from core import advisories, jobs, scansched
 
 NOW = datetime(2026, 6, 15, 12, 0, 0)
 F = periods.FMT
@@ -42,6 +42,12 @@ def dev(name, vendor, enabled=1, location=""):
     db.save_device(dict(name=name, vendor=vendor, host=name, port=0, platform="cisco_ios", username="", site="default", verify_ssl=0, ha_expected=0, enabled=enabled, location=location, details="", folder_id=None))
 dev("c1", "cisco"); dev("c2", "cisco", enabled=0); dev("f1", "fortinet"); dev("c3", "cisco")
 seen = []
+def round_(now=NOW):
+    """A whole round, as the service runs it: every organization asked, each scanned in its own file. Returns the rows."""
+    rows = []
+    for o in scansched.begin(now, "service"):
+        with db.within(o): rows += scansched.scan(scansched.devices()); jobs.put("scan", asked=0)
+    return rows
 def fake_scan(d):
     seen.append(d["name"])
     if d["name"] == "c3":
@@ -53,7 +59,7 @@ check("the Cisco group exists", len(cisco) == 1, db.group_labels())
 check("off: not due", not scansched.scan_due(NOW))
 db.set_setting("scan_schedule", "daily"); db.set_setting("scan_groups", cisco)
 check("on and never run: due", scansched.scan_due(NOW))
-rows = scansched.run_scheduled_scan(NOW)
+rows = round_()
 check("it scans only the enabled devices of the chosen groups", sorted(seen) == ["c1", "c3"], seen)
 check("a device whose scan raises gives an ERROR row and the others still count", sorted(r.device for r in rows) == ["c1", "c3"] and {r.device: r.status for r in rows}["c3"] == "ERROR", [(r.device, r.status) for r in rows])
 saved = db.latest_scan_results()[0]
@@ -63,9 +69,9 @@ check("scan_last is stored and a second tick a minute later does not scan again"
 a = db.connect().execute("SELECT actor, action, detail FROM audit ORDER BY id DESC LIMIT 1").fetchone()
 check("one audit line, in the config backup style", (a["action"], a["detail"]) == ("scan", "2 device(s) (service)"), tuple(a))
 seen.clear(); db.set_setting("scan_last", ""); db.set_setting("scan_groups", ["Vendor: Gone"])
-check("groups that have all gone scan nothing, and it still does not repeat", scansched.run_scheduled_scan(NOW) == [] and not seen and not scansched.scan_due(NOW + timedelta(minutes=1)))
+check("groups that have all gone scan nothing, and it still does not repeat", round_() == [] and not seen and not scansched.scan_due(NOW + timedelta(minutes=1)))
 db.set_setting("scan_groups", [])
-seen.clear(); db.set_setting("scan_last", ""); scansched.run_scheduled_scan(NOW)
+seen.clear(); db.set_setting("scan_last", ""); round_()
 check("no group chosen means every enabled device", sorted(seen) == ["c1", "c3", "f1"], seen)
 
 print("== every organization, one clock")
@@ -77,7 +83,7 @@ for o, names in ((acme, ("a1", "a2")), (beta, ("b1", "b2")), (gone, ("g1", "g2")
 orgs.set_archived(gone, True)
 db.set_setting("scan_groups", cisco); db.set_setting("scan_schedule", "daily"); db.set_setting("scan_last", ""); seen.clear()
 db.set_home(acme)                                   # the window shows one organization
-rows = scansched.run_scheduled_scan(NOW)
+rows = round_()
 check("it covers Global's and every active organization's devices in the chosen group, and skips an archived one", sorted(seen) == ["a1", "b1", "c1", "c3"], seen)
 db.set_home(db.GLOBAL)
 here = {}
@@ -98,13 +104,13 @@ db.set_setting("scan_schedule", "daily")
 n = db.connect().execute("SELECT COUNT(*) FROM audit WHERE action='scan'").fetchone()[0]
 check("one audit line for the whole scan, in Global", n >= 1 and db.connect().execute("SELECT detail FROM audit WHERE action='scan' ORDER BY id DESC LIMIT 1").fetchone()[0] == "4 device(s) (service)")
 seen.clear(); db.set_setting("scan_last", ""); db.set_setting("scan_groups", ["Vendor: Gone"])
-check("groups that exist nowhere scan nothing", scansched.run_scheduled_scan(NOW) == [] and not seen)
+check("groups that exist nowhere scan nothing", round_() == [] and not seen)
 db.set_setting("scan_groups", cisco)
 
 real_all = advisories.scan_all
 def boom(devs, **k): raise RuntimeError("everything down")
 advisories.scan_all = boom; db.set_setting("scan_last", "")
-try: scansched.run_scheduled_scan(NOW); raised = False
+try: round_(); raised = False
 except RuntimeError: raised = True
 advisories.scan_all = real_all
 check("a scan that fails outright has stored scan_last and does not start again a minute later", raised and db.get_setting("scan_last") == NOW.strftime(F) and not scansched.scan_due(NOW + timedelta(minutes=1)))
@@ -113,7 +119,7 @@ print("== the service's tick")
 db.set_setting("scan_groups", cisco); db.set_setting("scan_last", ""); seen.clear()
 d = service.Daemon(log=lambda m: None)
 did = d.tick(NOW)
-check("the owning process runs it in its loop, every organization at once", ("scan", 4) in did and sorted(seen) == ["a1", "b1", "c1", "c3"], (did, seen))
+check("the owning process runs it in its loop, every organization as a job of its own", sum(n for k, n in did if k == "scan") == 4 and sorted(seen) == ["a1", "b1", "c1", "c3"], (did, seen))
 d.tick(NOW + timedelta(minutes=1))
 check("and not again a minute later", len(seen) == 4, seen)
 orig = service.owns_schedule; service.owns_schedule = lambda: False
@@ -131,31 +137,35 @@ def gset(k, v):
     with db.within(db.GLOBAL): db.set_setting(k, v)
 def gget(k):
     with db.within(db.GLOBAL): return db.get_setting(k)
-reloaded = []
-tab = types.SimpleNamespace(busy=False, running=lambda: tab.busy, reload=lambda: reloaded.append(1))
-gset("scan_last", ""); seen.clear(); db.set_home(acme)
-held = threading.Event(); orig_run = scheduler.ScanJob.run
-scheduler.ScanJob.run = lambda self: (held.wait(10), orig_run(self))[1]            # hold the thread's work so the test can look while it runs
-main = threading.get_ident()
-scheduler.start_scan(tab)
-job = scheduler.ScanJob.current
-check("the window shows Acme and starts a scan on its own thread, which is held here, so the UI thread was not used", job is not None and job.isRunning() and not seen, (job, seen))
+db.set_home(acme)
+def until(cond, seconds=10):
+    end = time.time() + seconds
+    while not cond() and time.time() < end: app.processEvents(); time.sleep(0.01)
+    return bool(cond())
+from PySide6.QtCore import QObject, Signal
+class Section(QLabel):                               # stands in for Results, Configs and Scanning
+    progress = Signal(int, int)
+    def __init__(self): super().__init__(); self.busy = False; self.schedule_note = QLabel()
+    def running(self): return self.busy
+def schedules(busy=False):
+    parts = [Section(), Section(), Section()]; parts[2].busy = busy
+    sch = scheduler.Schedules(*parts); sch.parts = parts; sch.ended = []; sch.scanned.connect(lambda: sch.ended.append(1)); sch.DELAY = 0.01
+    return sch
+gset("scan_last", ""); seen.clear(); hold = threading.Event(); quick = advisories.scan_all
+advisories.scan_all = lambda devs, **k: (hold.wait(10), quick(devs, **k))[1]
+sch = schedules(); sch.apply()
+check("the window shows Acme and starts the scan on threads of its own", until(lambda: len(sch.engine.active("scan")) == 3) and not seen, seen)
 check("scan_last is stored before the network work", gget("scan_last") != "" and not seen)
-gset("scan_last", ""); scheduler.start_scan(tab)
-check("not while the previous scheduled scan is still running", scheduler.ScanJob.current is job and gget("scan_last") == "")
-held.set(); job.wait(15000); app.processEvents()
-check("it scans every organization, from the thread", sorted(seen) == ["a1", "b1", "c1", "c3"], seen)
-check("the Scanning page reloads its latest scan when it ends", reloaded == [1], reloaded)
-scheduler.ScanJob.run = orig_run
-gset("scan_last", ""); tab.busy = True; n0 = len(seen); scheduler.start_scan(tab)
-check("not while a manual scan is running (nothing stored)", len(seen) == n0 and gget("scan_last") == "")
-tab.busy = False; service.owns_schedule = lambda: False; scheduler.start_scan(tab); service.owns_schedule = orig
+gset("scan_last", ""); sch.apply(); until(lambda: False, 0.3)
+check("not while the previous round is still running", gget("scan_last") == "")
+gset("scan_last", NOW.strftime(F).replace("2026", "2099")); hold.set()
+check("it scans every organization", until(lambda: len(sch.ended) == 3) and sorted(seen) == ["a1", "b1", "c1", "c3"], (seen, sch.ended))
+sch.shutdown(); advisories.scan_all = quick; n0 = len(seen)
+gset("scan_last", ""); sch = schedules(busy=True); sch.apply(); until(lambda: False, 0.4)
+check("not while a manual scan is running (nothing stored)", len(seen) == n0 and gget("scan_last") == ""); sch.shutdown()
+service.owns_schedule = lambda: False; sch = schedules(); sch.apply(); until(lambda: False, 0.4); sch.shutdown(); service.owns_schedule = orig
 check("not when the service owns the schedule", len(seen) == n0 and gget("scan_last") == "")
-scheduler.start_scan(tab); scheduler.ScanJob.current.wait(15000); app.processEvents(); n1 = len(seen)
-scheduler.start_scan(tab)
-check("a minute later nothing starts again", len(seen) == n1 and not scheduler.ScanJob.current.isRunning())
 db.set_home(db.GLOBAL)
-check("the housekeeping hook calls it", "scheduler.start_scan(self.scanning)" in open(A.__file__).read())
 
 print("== Settings > Scanning")
 from ui.settings_pages.scanning import ScanningPage
@@ -193,7 +203,7 @@ advisories.scan = lambda dv: advisories.versions(dv) + hardening.scan(dv)       
 db.set_setting("scan_enabled", False); db.set_setting("scan_groups", cisco)
 for shown in (acme, beta, db.GLOBAL):
     db.set_home(shown)
-    got = scansched.scan(scansched.begin(NOW))
+    got = round_()
     db.set_home(db.GLOBAL)
     def hard(name, org):
         return [r for r in got if r.device == name and r.org == org and r.check.startswith("Hardening")]
@@ -206,41 +216,40 @@ for shown in (acme, beta, db.GLOBAL):
     check(f"a device with no backup says so {where}", [r.message for r in hard("bx", beta)] == [hardening.NO_BACKUP], [r.message for r in hard("bx", beta)])
 
 
-print("== the window's job: a failure, shutdown, and the real Scanning page")
+print("== the window's jobs: a failure, shutdown, and the real Scanning page")
 import logging
 from ui.scanning import ScanningTab
 class Catch(logging.Handler):
     def __init__(self): super().__init__(); self.lines = []
     def emit(self, r): self.lines.append(r.getMessage())
-catch = Catch(); logging.getLogger("ui.scheduler").addHandler(catch)
+catch = Catch(); logging.getLogger("ui.scheduler").addHandler(catch); logging.getLogger("ui.scheduler").setLevel(logging.INFO)
 real_scan = scansched.scan
 def gset(k, v):
     with db.within(db.GLOBAL): db.set_setting(k, v)
-def locked(devs): raise RuntimeError("database is locked")
+def locked(devs, on_rows=None): raise RuntimeError("database is locked")
 scansched.scan = locked
 db.set_home(acme); gset("scan_last", ""); gset("scan_schedule", "daily")
-tab2 = types.SimpleNamespace(running=lambda: False, reload=lambda: None)
-scheduler.start_scan(tab2); job = scheduler.ScanJob.current; job.wait(15000)
-check("a scan that raises in the job is logged, and the job ends", catch.lines == ["scheduled scan failed"] and job.isFinished(), catch.lines)
+sch = schedules(); sch.apply()
+check("a scan that raises in its job is logged, and the job ends", until(lambda: sum("scan failed" in l for l in catch.lines) == 3 and not sch.engine.active()), catch.lines)
+scansched.scan = real_scan; n0 = len(sch.ended); gset("scan_last", ""); sch.apply()
+check("...and the next scheduled scan can run", until(lambda: len(sch.ended) == n0 + 3))
+slow = threading.Event(); scansched.scan = lambda devs, on_rows=None: (slow.wait(10), [])[1]
+gset("scan_last", ""); sch.apply(); until(lambda: sch.engine.active("scan")); threading.Timer(0.5, slow.set).start(); t0 = time.time(); sch.shutdown()
+check("shutting down waits for a running scheduled scan", 0.3 < time.time() - t0 < 5, time.time() - t0)
 scansched.scan = real_scan
-gset("scan_last", ""); scheduler.start_scan(tab2)
-check("...and the next scheduled scan can run", scheduler.ScanJob.current is not job); scheduler.ScanJob.current.wait(15000)
-waited = []
-scheduler.ScanJob.current = types.SimpleNamespace(wait=lambda ms: waited.append(ms), isRunning=lambda: True)
-section = QLabel()                                   # a schedule is the child of the section it runs through
-scheduler.Scheduler(section).shutdown()
-check("shutting down waits for a running scheduled scan", waited == [30000], waited)
-scheduler.ScanJob.current = None
+for o in (0, acme, beta):
+    with db.within(o): jobs.put("scan", asked=0, state="")
 real = ScanningTab(); real.resize(900, 500); real.show(); app.processEvents()
 db.set_home(acme); real.reset_view(); before = len(real.results)
 gset("scan_last", "")
 with db.within(acme):
     with db.connect() as c: c.execute("DELETE FROM scan_results"); c.execute("DELETE FROM scans")
 real.reset_view(); empty = len(real.results)
-scheduler.start_scan(real); scheduler.ScanJob.current.wait(15000)
+sch = scheduler.Schedules(Section(), Section(), real); sch.DELAY = 0.01; sch.scanned.connect(real.reload); sch.apply()
 t0 = time.time()
 while not real.results and time.time() - t0 < 10: app.processEvents(); time.sleep(0.02)
 check("the real Scanning page shows the new latest scan when the job ends", empty == 0 and real.stored and any(r.device.split("@@")[0] == "sw" for r in real.results), (empty, real.stored, [r.device for r in real.results][:4]))
+sch.shutdown()
 db.set_home(db.GLOBAL)
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)

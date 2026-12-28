@@ -132,12 +132,12 @@ db.set_setting("schedule_enabled", True); db.set_setting("schedule_minutes", 60)
 with db.within(globex):
     db.set_setting("schedule_minutes", 15)
 d = service.Daemon(log=lambda *a: None)
-d._arm()
-check("Global and every organization get their own next run", set(d.due) == {0, acme, globex} and
-      (d.due[globex]["checks"] - d.due[0]["checks"]).total_seconds() < -2000)
-d.tick(datetime.now() + timedelta(minutes=20))
+t0 = datetime.now(); d.tick(t0); due = {o: d.jobs.next_at(o, "checks") for o in (0, acme, globex)}
+check("Global and every organization get their own next run", all(due.values()) and
+      (due[globex] - due[0]).total_seconds() < -2000, due)
+d.tick(t0 + timedelta(minutes=20))
 check("an organization with its own interval runs on it, with only its own devices", ran == [(globex, True, ["globex-sw", "pc1"])], ran)
-d.tick(datetime.now() + timedelta(minutes=61))
+d.tick(t0 + timedelta(minutes=61))
 check("the others follow Global's interval as runs of their own", sorted(r[0] for r in ran[1:]) == sorted([0, acme, globex]), ran)
 check("Global's covers its own and Shared devices", next(r for r in ran[1:] if r[0] == 0)[2] == ["NEWPC", "sw1"], ran)
 service.run_checks = real_checks
