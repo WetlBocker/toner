@@ -883,7 +883,11 @@ def _migrate(c):
     for number, step in MIGRATIONS:
         if have < number:
             step(c)
-            c.execute(f"PRAGMA user_version = {number}")
+            if not c.in_transaction:
+                c.execute("BEGIN IMMEDIATE")
+            if c.execute("PRAGMA user_version").fetchone()[0] < number:      # (another program updating it too may be further: never back)
+                c.execute(f"PRAGMA user_version = {number}")
+            c.commit()
 
 
 def schema_version():
