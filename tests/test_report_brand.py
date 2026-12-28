@@ -3,7 +3,7 @@ import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import base64, os, re, sys, time
+import os, re, sys, time
 from datetime import datetime, timedelta
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "brand%d.db" % int(time.time())); os.environ["APPDATA"] = SP
 from PySide6.QtCore import QRectF, Qt
