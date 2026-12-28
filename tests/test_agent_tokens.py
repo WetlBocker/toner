@@ -300,6 +300,8 @@ moved("gone", acme, beta); db.delete_device(device("gone", beta)["key"])
 agents.forget(f"gone@@{beta}")
 check("deleted after the move: refused", post(t)[0] == 401)
 agents._last_sweep.clear(); post(ta)
+end = time.monotonic() + 20                              # (it comes after the answer, so as not to hold the agent up)
+while agents._hash(t) in notes(acme) and time.monotonic() < end: time.sleep(0.02)
 check("...and the hourly clean-up takes the note away", agents._hash(t) not in notes(acme))
 
 real_drop = agents.drop_notes
