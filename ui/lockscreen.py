@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QLineE
 from shiboken6 import Shiboken
 
 from core import datakey, db, dirpin, dirsignin, fidokey, pinslot, session
-from ui import modals, theme
+from ui import modals, theme, watch
 from ui.keyask import KeyAsk
 from ui.widgets import while_alive
 from ui.signinwindow import (DAMAGED, DAMAGED_ERRORS, KEY_TEXT, KEY_TITLE, Job, Wait, card, centred, error_label, heading, link, primary,
@@ -24,6 +24,7 @@ from ui.signinwindow import (DAMAGED, DAMAGED_ERRORS, KEY_TEXT, KEY_TITLE, Job, 
 
 _now = time.time                                         # wall-clock: it keeps counting while the computer sleeps (the tests move it)
 _INPUT = {QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.Wheel, QEvent.Type.TouchBegin}
+_HANDLE = (QEvent.Type.Show, QEvent.Type.WinIdChange)     # when a widget has its QWindow, or a new one
 _NOT_WINDOWS = (Qt.WindowType.Popup, Qt.WindowType.ToolTip, Qt.WindowType.Desktop)    # menus, drop-downs and tips
 LOCKED = "Toner is locked"
 NOT_TOUCHED = "The key wasn't touched. Try again."
@@ -96,13 +97,17 @@ class LockScreen(QWidget):
         self._had_focus = None                           # the box the person was in, which gets the focus back
         self.locked = False                              # the lock is up (Toner's window itself may be in the tray)
         self._passing = False                            # Sign in as someone else: Main's closing questions must show
-        QApplication.instance().installEventFilter(self)
+        watch.add(self)
+        for w in QApplication.topLevelWidgets():
+            self._hear(w)
         self.changed.connect(self.follow)
         while_alive(self, session.on_change, session.off_change, lambda _state: self.changed.emit())
         self.follow()
 
     def eventFilter(self, obj, event):
         kind = event.type()
+        if kind in _HANDLE and isinstance(obj, QWidget):
+            self._hear(obj)
         if kind in _INPUT:
             now = _now()
             if now - self.last > 60 and session.state() == "open":
@@ -113,8 +118,9 @@ class LockScreen(QWidget):
             self.last = now
         if not self.locked or self._passing:
             return False
-        if kind == QEvent.Type.Shortcut:
-            return True                                  # the window's own (Ctrl+K, Ctrl+1...); the lock has none
+        if kind == QEvent.Type.ShortcutOverride:
+            event.accept()                               # the key is no shortcut now (the window's own, Ctrl+K, Ctrl+1...): the lock has none
+            return True
         if kind == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow() and obj is not self.main \
                 and obj.windowType() not in _NOT_WINDOWS:
             obj.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)     # never drawn: this comes before it is on the screen
@@ -124,6 +130,13 @@ class LockScreen(QWidget):
         elif kind == QEvent.Type.Close:
             modals.forget(obj)                           # closed by its own code while hidden: it doesn't come back
         return False
+
+    def _hear(self, w):
+        """The system hands a window's input to its QWindow first: the mouse moving over a part of the page that does not ask for it,
+        which is use too, reaches nothing else."""
+        handle = w.windowHandle()
+        if handle is not None:
+            handle.installEventFilter(self)              # (again does nothing more)
 
     def _focus(self):
         if self.locked and not self._passing:

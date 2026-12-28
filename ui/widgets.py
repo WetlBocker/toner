@@ -887,7 +887,7 @@ class KeyboardAccess(QObject):
                     self._ring(obj, kind == QEvent.Type.FocusIn and event.reason() in self.BY_KEYS)
             else:
                 self._name(obj, kind)
-        except RuntimeError:                       # a widget already deleted (it happens mid-teardown): an app-wide filter that
+        except RuntimeError:                       # a widget already deleted (it happens mid-teardown): a filter on everything that
             quiet.ignored()                        # raises makes Qt report it at every later event, as a growing pop-up
         return False
 

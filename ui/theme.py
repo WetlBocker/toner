@@ -6,8 +6,8 @@ paint themselves."""
 import gc, json, math, os
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainterPath, QPalette, QRegion
-from PySide6.QtWidgets import QApplication, QMenu, QProxyStyle
-from ui import icons, themes, winlook
+from PySide6.QtWidgets import QApplication, QMenu, QProxyStyle, QWidget
+from ui import icons, themes, watch, winlook
 from core import quiet
 
 BASE_POINT_SIZE = 10.5           # the text size when Settings says "default": 14 px, Windows 11's body text
@@ -30,7 +30,8 @@ class MenuShaper(QObject):
 
 class RoundedMenus(QProxyStyle):
     """Fusion, with every menu given a see-through window and clipped to its rounded shape: the stylesheet rounds a menu's corners,
-    and without this the window behind it shows as a square patch at each corner."""
+    and without this the window behind it shows as a square patch at each corner. Every widget gets Toner's event filters here too
+    (ui.watch)."""
 
     def __init__(self, base):
         super().__init__(base)
@@ -42,6 +43,8 @@ class RoundedMenus(QProxyStyle):
             what.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint, True)
             what.removeEventFilter(self.shaper)
             what.installEventFilter(self.shaper)
+        if isinstance(what, QWidget):
+            watch.polished(what)
         return super().polish(what)
 
 # ---- shape and spacing, on a 4 px grid: controls have 4 px corners and are 32 px high; cards, lists, menus have 8 px corners

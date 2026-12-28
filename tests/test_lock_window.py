@@ -1,6 +1,7 @@
 # Run directly (python tests/test_lock_window.py). A locked Toner's window is an ordinary window: with a dialog open when it locked (and
 # its exec() waiting) it still minimises, moves and closes, the dialog is off the screen and comes back with what was typed, and closing
-# from the lock ends every wait. On Windows it runs again with real windows, asking Windows itself, and with a file picker open.
+# from the lock ends every wait. Input: any mouse movement counts as use, shortcuts do nothing while locked, and the click that finds Toner
+# idle for too long goes no further than the lock. On Windows it runs again with real windows, asking Windows itself, and with a file picker open.
 import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
@@ -8,7 +9,7 @@ _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _os.environ.setdefault("TONER_NO_WEBCHARTS", "1")
 import os, subprocess, sys, time
 from _leave import leave
-CASES = [("offscreen", c) for c in ("dialog", "discard")]
+CASES = [("offscreen", c) for c in ("dialog", "discard", "input")]
 if sys.platform == "win32":
     CASES += [("windows", c) for c in ("dialog", "discard", "picker")]
 if len(sys.argv) < 2:
@@ -34,8 +35,9 @@ from core import datakey, db, session
 PW = "correct horse battery 42"
 datakey.create("Admin", PW); db.init()
 session.sign_out(); session.sign_in("admin", PW)
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit
+from PySide6.QtCore import QPoint, QTimer, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QLineEdit, QPushButton
 app = QApplication([])
 import app as A
 A.apply_look(app)
@@ -58,9 +60,54 @@ form, ended = QDialog(w), []
 form.setWindowTitle("Edit device"); form.resize(420, 220)
 typed = QLineEdit(form)
 
+def input_steps():
+    """Keys and the mouse as the system sends them: to the window, not to a widget."""
+    ctrl, win, pages = Qt.KeyboardModifier.ControlModifier, w.windowHandle(), w.tabs
+    clicked, button = [], QPushButton("here", w.desk)
+    button.setGeometry(500, 300, 90, 32); button.raise_(); button.show(); button.clicked.connect(lambda: clicked.append(1))
+    at = button.mapTo(w, QPoint(20, 10))
+    plain = QLabel("", w.desk); plain.setGeometry(620, 300, 200, 80); plain.raise_(); plain.show()      # asks for no mouse movement: only the window hears it
+    over = plain.mapTo(w, QPoint(40, 40))
+    w.activateWindow()
+    yield 200
+    QTest.mouseMove(win, over)
+    yield 200
+    lock.last = before = time.time() - 30
+    QTest.mouseMove(win, over + QPoint(9, 5))
+    yield 200
+    check("the mouse moving anywhere over Toner counts as use", lock.last > before)
+    QTest.keyClick(win, Qt.Key.Key_3, ctrl)
+    yield 300
+    check("set-up: a shortcut works while unlocked", pages.currentIndex() == 2, pages.currentIndex())
+    QTest.mouseClick(win, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
+    yield 200
+    check("set-up: so does the button", clicked == [1], clicked)
+    session.lock()
+    yield 300
+    QTest.keyClick(win, Qt.Key.Key_1, ctrl); QTest.keyClick(win, Qt.Key.Key_K, ctrl)
+    yield 300
+    check("locked: the window's shortcuts do nothing", lock.locked and pages.currentIndex() == 2 and QApplication.activePopupWidget() is None,
+          (pages.currentIndex(), QApplication.activePopupWidget()))
+    QTest.keyClicks(lock.pw, "abc")
+    check("...and the password can be typed", lock.pw.text() == "abc", lock.pw.text())
+    session.unlock(PW)
+    yield 300
+    QTest.keyClick(win, Qt.Key.Key_1, ctrl)
+    yield 300
+    check("unlocked: they work again", pages.currentIndex() == 0, pages.currentIndex())
+    db.set_setting("signin_idle_minutes", 5)
+    lock.last = time.time() - 3600                               # the computer slept
+    QTest.mouseClick(win, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
+    yield 300
+    check("the click that finds it idle too long locks it, and goes no further", lock.locked and clicked == [1], (lock.locked, clicked))
+
 def steps():
     """Each yield lets the event loop run that many milliseconds."""
     yield 500
+    if case == "input":
+        yield from input_steps()
+        app.exit(0)
+        return
     if case == "picker":
         QTimer.singleShot(0, lambda: ended.append(QFileDialog.getOpenFileName(w, "Open", SP)[0]))
         yield 3000

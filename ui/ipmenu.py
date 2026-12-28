@@ -6,6 +6,8 @@ import re
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QLabel, QLineEdit, QMenu, QPlainTextEdit, QTextEdit
 
+from ui import watch
+
 _IPV4 = r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])"
 _IPV6 = r"(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])"
 _RX = re.compile(f"{_IPV4}|{_IPV6}")
@@ -66,7 +68,7 @@ def _whois(parent, ip):
 
 
 class IpMenuFilter(QObject):
-    """Installed on the application: a right-click in a text box, output box or label with an address selected shows the widget's own
+    """On every widget (ui.watch): a right-click in a text box, output box or label with an address selected shows the widget's own
     menu with Ping and WHOIS Lookup added."""
 
     def eventFilter(self, obj, event):
@@ -90,9 +92,9 @@ _filter = None
 
 
 def install(app):
-    """Once, on the application."""
+    """Once, for the whole program."""
     global _filter
     if _filter is None:
         _filter = IpMenuFilter(app)
-        app.installEventFilter(_filter)
+        watch.add(_filter)
     return _filter
