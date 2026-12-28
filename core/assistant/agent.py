@@ -52,7 +52,7 @@ def system_prompt(org):
     """The same text for the whole conversation: Claude binds its thinking blocks to the system prompt, the tools and the earlier
     messages, so nothing that changes (the clock) may be in here. The time goes with each question instead."""
     name = db.org_name(org)
-    scope = " (Global: every organization's devices are listed, each marked with its organization)" if not org else ""
+    scope = " (Global: its own and Shared devices only. An organization's devices are seen by picking it in Toner's sidebar)" if not org else ""
     return SYSTEM.format(org=name, scope=scope, ability=CAN_RUN if AI.commands_allowed() else READ_ONLY,
                          internet=CAN_SEARCH if AI.search_allowed() else NO_INTERNET)
 

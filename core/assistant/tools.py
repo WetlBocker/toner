@@ -113,7 +113,7 @@ def _find(name):
 
 
 def _whose(dev):
-    return dev["name"] + (f" ({db.org_name(dev['org'])})" if dev.get("org") and db.several() else "")
+    return dev["name"]
 
 
 def _device_row(d, health=None):
@@ -127,8 +127,6 @@ def _device_row(d, health=None):
            "location": d.get("location") or "", "tags": db.split_tags(d.get("tags")), "folder": folder, "details": d.get("details") or "",
            "enabled": bool(d.get("enabled", 1)), "status": (h or {}).get("status") or ("Not checked" if d.get("enabled", 1) else "Disabled"),
            "last_checked": (h or {}).get("at") or "", "software": _software(d)}
-    if db.several():
-        row["organization"] = db.org_name(d.get("org"))
     if d.get("shared"):
         row["shared"] = True
     return row
@@ -160,7 +158,7 @@ def list_devices(args):
     devs = db.list_devices()
     health = db.device_health()
     rows = [_device_row(d, health) for d in devs]
-    return {"organization": db.org_name(db.target()) if not db.everything() else "Global (every organization)",
+    return {"organization": db.org_name(db.target()),
             "count": len(rows), "devices": rows[:ROW_LIMIT], "cut": len(rows) > ROW_LIMIT}
 
 
@@ -216,7 +214,7 @@ def device_history(args):
     limit = max(1, min(int(args.get("runs") or 30), 200))
     check = (args.get("check") or "").strip().lower()
     name, org = db.split_key(d["key"])
-    with db.within(org if org is not None else (None if not db.everything() else db.GLOBAL)):
+    with db.within(org if org is not None else None):
         with db.connect() as c:
             q = ("SELECT results.run_id AS rid, runs.started_at AS at, results.check_name, results.status, results.value, results.message FROM results "
                  "JOIN runs ON runs.id = results.run_id WHERE (results.device = ? OR results.device LIKE ?) ")
@@ -306,8 +304,7 @@ def firmware_snapshot(results, server_text=""):
 def audit_log(args):
     limit = max(1, min(int(args.get("limit") or 100), 500))
     rows = audit.recent(limit, (args.get("text") or "").strip())
-    return {"count": len(rows), "entries": [{"at": r["at"], "who": r["actor"], "action": r["action"], "detail": r["detail"],
-                                             **({"organization": db.org_name(r["org"])} if db.several() else {})} for r in rows]}
+    return {"count": len(rows), "entries": [{"at": r["at"], "who": r["actor"], "action": r["action"], "detail": r["detail"]} for r in rows]}
 
 
 def list_session_logs(args):
@@ -315,8 +312,7 @@ def list_session_logs(args):
     rows = db.gather(lambda: sessionlog.list_sessions(limit))
     rows.sort(key=lambda r: (r["started_at"], r["id"]), reverse=True)
     return {"count": len(rows), "sessions": [{"id": r["id"], "started": r["started_at"], "ended": r["ended_at"] or "", "type": (r.get("kind") or "ssh").upper(),
-                                              "device": r["device"], "host": f"{r['host']}:{r['port']}", "user": r["username"], "result": r["reason"] or "",
-                                              **({"organization": db.org_name(r["org"])} if db.several() else {})} for r in rows[:limit]],
+                                              "device": r["device"], "host": f"{r['host']}:{r['port']}", "user": r["username"], "result": r["reason"] or ""} for r in rows[:limit]],
             "note": "Read one with read_session_log and its id." if rows else "No session logs in this organization."}
 
 
@@ -475,14 +471,18 @@ def _which(a):
 
 
 def names_network(text):
-    """True when a search query holds something from this network: a device name or address, or the organization's name."""
+    """True when a search query holds something from any organization's network: a device's name or address, or an organization's name."""
     low = (text or "").lower()
     if not low:
         return False
-    words = [db.org_name(db.target())] if db.target() else []
-    for d in db.gather(db.list_devices) if db.everything() else db.list_devices():
-        words += [d.get("name") or "", d.get("host") or ""]
-    return any(len(w) >= 3 and w.lower() in low for w in words)
+    named = lambda words: any(len(w or "") >= 3 and w.lower() in low for w in words)
+    if named(r["name"] for r in db.org_rows()):
+        return True
+    for org in db.each_org(archived=True):                                # one file at a time: every organization's are private
+        with db.within(org), db.connect() as c:
+            if named(w for r in c.execute("SELECT name, host FROM devices") for w in r):
+                return True
+    return False
 
 
 SEARCH_SEES = "the internet, through the provider's own search (allowed under Settings > AI)"

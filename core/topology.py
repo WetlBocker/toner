@@ -711,10 +711,6 @@ def keep_unanswered(rows, l3, answered):
     k = last()
     answered, askable = set(answered), {d["key"] for d in devices()}
     source = lambda r: r.get("from") or r["device"]              # rows kept by an older Toner name no source: a console's own are let go
-    if not db.everything() and db.target() == db.GLOBAL:         # Global's own schedule asks Global's devices: the organizations' on its map were not asked
-        for o in db.org_rows():
-            with db.within(o["id"]):
-                askable |= {db.qualified(d["name"], o["id"]) for d in devices()}
     silent = lambda r: source(r) in askable and source(r) not in answered
     old = [r for r in k["rows"] if silent(r)]
     if old:
@@ -775,8 +771,11 @@ def last():
     last_, prev = db.get_setting("topology_last"), db.get_setting("topology_prev")
     last_ = last_ if isinstance(last_, dict) else {}
     prev = prev if isinstance(prev, dict) else {}
-    return {"rows": last_.get("rows") or [], "l3": last_.get("l3") or [], "at": last_.get("at") or "", "errors": last_.get("errors") or {},
-            "prev_rows": prev.get("rows") or [], "prev_l3": prev.get("l3") or []}
+    # Global's map once had every organization's devices on it ('edge-fw@@3'): it is Global's own now, whatever was kept
+    own = lambda rows: [r for r in rows or [] if not any("@@" in str(r.get(k) or "") for k in ("device", "from"))]
+    return {"rows": own(last_.get("rows")), "l3": own(last_.get("l3")), "at": last_.get("at") or "",
+            "errors": {k: v for k, v in (last_.get("errors") or {}).items() if "@@" not in k},
+            "prev_rows": own(prev.get("rows")), "prev_l3": own(prev.get("l3"))}
 
 
 def _layer_setting(key, layer):

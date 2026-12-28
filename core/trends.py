@@ -257,6 +257,11 @@ def pdf_ok():
 
 
 def make(folder, kind, now):
+    with db.whole():
+        return _make(folder, kind, now)
+
+
+def _make(folder, kind, now):
     """Save the trend report for this schedule's period into `folder`, and in Global one per organization when asked. Returns the paths."""
     pdf = pdf_ok()
     path = os.path.join(folder, f"{brand.file_word()}-trend-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")

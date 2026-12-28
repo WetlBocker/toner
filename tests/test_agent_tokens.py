@@ -46,7 +46,7 @@ def notes(org):
     with db.within(org), db.connect() as c:
         return {r["token_hash"]: r["org"] for r in c.execute("SELECT token_hash, org FROM agent_moved")}
 def device(name, org):
-    return next(d for d in db.list_devices() if d["name"] == name and d["org"] == org)
+    with db.within(org): return next(d for d in db.list_devices() if d["name"] == name and d["org"] == org)
 def ago(**kw):
     return (datetime.now(timezone.utc) - timedelta(**kw)).isoformat(timespec="seconds")
 class opened:
@@ -375,7 +375,10 @@ with db.within(beta): kn = agents.enroll_key(rotate=True)
 check("New key... makes a numbered one", agents.org_in(kn) == beta and agents.key_owner("aKeyFromBefore") is None)
 
 print("== scripts from before")
-def olds(): return {db.split_key(r["device"]) for r in agents.overview() if r["old_script"]}
+def wide(fn, *a, **k):
+    """fn with every organization listed, as Settings lists, reports and the command line ask for."""
+    with db.everywhere(): return fn(*a, **k)
+def olds(): return {db.split_key(r["device"]) for r in wide(agents.overview) if r["old_script"]}
 check("they are pointed out, and nothing else is", olds() == {("script-1", acme), ("script-m", beta)}, olds())
 with db.within(acme): text = agents.script_for("script-1", host="toner.example.com")
 fresh = STORE[("netcheck", f"org{acme}/script-1:agent")]
@@ -392,7 +395,7 @@ with db.within(corp): agents.script_for("script-m", host="toner.example.com")
 check("two new scripts made and never installed: the one that is installed still works", agents.token_owner(sm) == ("script-m", corp))
 with db.within(corp): agents.script_for("script-m", host="toner.example.com", rotate=True)
 check("New token turns it away at once, as it says", agents.token_owner(sm) == ("", None))
-check("an agent that takes tokens by itself is never pointed out", not any(r["old_script"] for r in agents.overview() if r["version"]))
+check("an agent that takes tokens by itself is never pointed out", not any(r["old_script"] for r in wide(agents.overview) if r["version"]))
 
 agents.stop()
 print(f"\n{ok} passed, {bad} failed")

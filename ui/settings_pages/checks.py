@@ -240,10 +240,10 @@ class CustomChecksPage(Page):
         self.hint.setVisible(not self.rows)
         kinds = dict(custom.KINDS)
         self.table.setRowCount(len(self.rows))
-        self.table.setColumnHidden(5, not db.several())
+        self.table.setColumnHidden(5, not db.above_orgs())
         for i, c in enumerate(self.rows):
             what = c["target"] if c["kind"] in ("ssh", "snmp", "http") else (f"port {c['port'] or 443}" if c["kind"] in ("tcp", "tls") else (f"iperf3 port {c['port'] or 5201}" if c["kind"] == "iperf" else ""))
-            shared = "" if c["org"] == db.target() or db.everything() else "  (Shared)"
+            shared = "" if c["org"] == db.target() or db.in_global() else "  (Shared)"
             for j, v in enumerate([c["name"] + shared, kinds.get(c["kind"], c["kind"]), what,
                                    ", ".join(c["scope"]) or "all devices", "yes" if c["enabled"] else "no",
                                    db.org_name(c["org"]) + ("  (Shared)" if c.get("shared") else "")]):
@@ -273,7 +273,7 @@ class CustomChecksPage(Page):
             self._save(dlg)
 
     def _mine(self, c):
-        if c and not db.everything() and c.get("org") != db.target():
+        if c and not db.in_global() and c.get("org") != db.target():
             QMessageBox.information(self, "Custom check", "Shared items are changed from Global.")
             return False
         return bool(c)
@@ -377,10 +377,14 @@ class AuditPage(Page):
         self.search.textChanged.connect(self.refresh)
         self.rows = []
 
+    def _read(self):
+        with db.whole():
+            return audit.recent(1000, self.search.text().strip())
+
     def refresh(self, *_):
-        self.rows = audit.recent(1000, self.search.text().strip())
+        self.rows = self._read()
         self.table.setRowCount(len(self.rows))
-        self.table.setColumnHidden(3, not db.several())          # Global lists every organization's entries
+        self.table.setColumnHidden(3, not db.above_orgs())          # Global lists every organization's entries
         for i, r in enumerate(self.rows):
             for j, v in enumerate([r["at"], r["actor"], r["action"], db.org_name(r["org"]), r["detail"]]):
                 self.table.setItem(i, j, QTableWidgetItem(v or ""))
@@ -396,7 +400,7 @@ class AuditPage(Page):
         if path:
             with open(path, "w", newline="", encoding="utf-8") as fh:
                 w = csv.writer(fh)
-                several = db.several()                     # the organization column only where there are organizations
+                several = db.above_orgs()                     # the organization column only where there are organizations
                 w.writerow(["when", "who", "action"] + (["organization"] if several else []) + ["detail"])
                 for r in self.rows:
                     w.writerow([r["at"], r["actor"], r["action"]] + ([db.org_name(r["org"])] if several else []) + [r["detail"]])

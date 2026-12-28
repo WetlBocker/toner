@@ -94,14 +94,30 @@ def _esc(v):
     return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
+def everywhere(run, groups=None, do_notify=True):
+    """`run` (run_checks or run_backups) on every organization's own devices in the groups, one organization after another. The
+    command line's."""
+    out = []
+    for org in db.each_org():
+        with db.within(org):
+            out += run(groups, do_notify=do_notify, scheduled=False, own=True)
+    return out
+
+
 def latest_rows():
     """Per device, the rows of the newest run that included it (config-backup rows excluded), in every organization; another
     organization's device is named 'edge-fw (Acme)'."""
-    rows, _at = db.latest_results()
+    with db.everywhere():
+        rows, _at = db.latest_results()
     return [{"device": db.label_org(r["device"]), "check_name": r["check_name"], "status": r["status"], "numeric": r["numeric"]} for r in rows]
 
 
 def metrics_text():
+    with db.everywhere():
+        return _metrics_text()
+
+
+def _metrics_text():
     rows = latest_rows()
     health = db.device_health()
     lines = ["# HELP toner_check_status Latest status of each check: 0 OK, 1 WARN, 2 FAIL, 3 ERROR.",

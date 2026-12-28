@@ -38,6 +38,9 @@ for args, said in ((("acme charter", "X"), "already exists"), (("Initech", "ACME
     except ValueError as e:
         check(f"refused: {args} ({said})", said in str(e), str(e))
 
+def wide(fn, *a, **k):
+    """fn with every organization listed, as Settings lists, reports and the command line ask for."""
+    with db.everywhere(): return fn(*a, **k)
 print("== devices live in their own organization's file")
 db.save_device(dev("core-sw1"))                                    # Global (nothing picked)
 db.save_device(dev("jump", shared=1))                              # Shared
@@ -64,7 +67,7 @@ try:
 except db.NameTaken as e:
     check("a Shared device cannot take a name an organization uses", "Acme Charter" in str(e), str(e))
 
-every = db.list_devices()
+every = wide(db.list_devices)
 check("Global lists every organization's devices", sorted((d["name"], d["org"]) for d in every) ==
       sorted([("core-sw1", 0), ("jump", 0), ("edge-fw", acme), ("core-sw1", acme), ("edge-fw", globex)]), [(d["name"], d["org"]) for d in every])
 check("same-named devices get different keys in Global", len({d["key"] for d in every}) == 5 and
@@ -120,20 +123,20 @@ check("Global's thresholds are untouched", db.get_thresholds()["cpu"] == {"warn"
 print("== results go to the device's own file; Global reads them all")
 rid = db.save_run([Result("core-sw1", "cpu", "OK", "1%"), Result("edge-fw", "cpu", "FAIL", "99%", org=acme),
                    Result("core-sw1", "cpu", "WARN", "80%", org=acme), Result("edge-fw", "cpu", "OK", "2%", org=globex)])
-runs = db.list_runs()
+runs = wide(db.list_runs)
 check("one run per file", sorted(r["org"] for r in runs) == sorted([0, acme, globex]), runs)
-health = db.device_health()
+health = wide(db.device_health)
 check("health keys tell the same names apart", health["core-sw1"]["status"] == "OK" and health[f"core-sw1@@{acme}"]["status"] == "WARN"
       and health[f"edge-fw@@{acme}"]["status"] == "FAIL" and health[f"edge-fw@@{globex}"]["status"] == "OK", sorted(health))
 db.set_home(acme)
 check("an organization sees only its own health", sorted(db.device_health()) == ["core-sw1", "edge-fw"])
 check("...and its own runs", [r["org"] for r in db.list_runs()] == [acme])
 db.set_home(0)
-rows, at = db.latest_results()
+rows, at = wide(db.latest_results)
 check("Global's latest results carry keys and the organization", {(r["device"], r["org"]) for r in rows} ==
       {("core-sw1", 0), (f"edge-fw@@{acme}", acme), (f"core-sw1@@{acme}", acme), (f"edge-fw@@{globex}", globex)})
 gr = next(r for r in runs if r["org"] == globex)
-check("a run's rows read from its own file", [x["device"] for x in db.run_results(gr["id"], globex)] == [f"edge-fw@@{globex}"])
+check("a run's rows read from its own file", [x["device"] for x in wide(db.run_results, gr["id"], globex)] == [f"edge-fw@@{globex}"])
 
 print("== Shared devices' results show in every organization")
 db.save_run([Result("jump", "cpu", "WARN", "75%", org=0)])
@@ -164,7 +167,7 @@ with db.within(globex):
     sid = S.save({"name": "sw-move ssh", "kind": "ssh", "host": "10.9.9.9", "device": "sw-move"})
     S.set_password(sid, "sess-pw")
     db.save_run([Result("sw-move", "cpu", "WARN", "80%"), Result("edge-fw", "cpu", "OK", "1%")])
-mv = next(d for d in db.list_devices() if d["name"] == "sw-move")
+mv = next(d for d in wide(db.list_devices) if d["name"] == "sw-move")
 n = orgs.move_devices([mv], acme, with_data=True)
 with db.within(acme):
     got = next((d for d in db.list_devices() if d["name"] == "sw-move" and d["org"] == acme), None)
@@ -184,28 +187,28 @@ with db.within(globex):
 with db.within(globex):
     db.save_device(dev("sw-only"))
     db.save_run([Result("sw-only", "cpu", "OK", "1%")])
-orgs.move_devices([next(d for d in db.list_devices() if d["name"] == "sw-only")], acme, with_data=False)
+orgs.move_devices([next(d for d in wide(db.list_devices) if d["name"] == "sw-only")], acme, with_data=False)
 with db.within(globex):
     check("devices only: the history stays where it was", "sw-only" in db.device_health())
 with db.within(acme):
     check("devices only: the device moved without it", any(d["name"] == "sw-only" for d in db.list_devices()) and "sw-only" not in db.device_health())
 try:
-    orgs.move_devices([next(d for d in db.list_devices() if d["key"] == f"edge-fw@@{globex}")], acme)
+    orgs.move_devices([next(d for d in wide(db.list_devices) if d["key"] == f"edge-fw@@{globex}")], acme)
     check("moving onto a name already used is refused", False)
 except ValueError as e:
     check("moving onto a name already used is refused, before anything changes", str(e) == "A device named edge-fw already exists in Acme Charter."
-          and any(d["key"] == f"edge-fw@@{globex}" for d in db.list_devices()), str(e))
+          and any(d["key"] == f"edge-fw@@{globex}" for d in wide(db.list_devices)), str(e))
 
 print("== archive, restore, remove")
 db.set_home(globex)
 orgs.set_archived(globex, True)
 check("archiving the open organization goes back to Global", db.home() == 0 and orgs.current() == 0)
-check("an archived organization is hidden from Global", not any(d["org"] == globex for d in db.list_devices()))
-db.show_archived = True
-check("...unless archived ones are asked for", any(d["org"] == globex for d in db.list_devices()))
-db.show_archived = False
+check("an archived organization is hidden from Global", not any(d["org"] == globex for d in wide(db.list_devices)))
+db._local.archived = True
+check("...unless archived ones are asked for", any(d["org"] == globex for d in wide(db.list_devices)))
+db._local.archived = False
 orgs.set_archived(globex, False)
-check("restored", any(d["org"] == globex for d in db.list_devices()))
+check("restored", any(d["org"] == globex for d in wide(db.list_devices)))
 orgs.set_current(acme)
 check("the pick is remembered", orgs.current() == acme and db.home() == acme)
 orgs.set_current(0)
@@ -217,7 +220,7 @@ with db.within(init):
     db.save_run([Result("printer", "toner", "WARN", "10%")])
 orgs.remove(init, move_to=globex)
 check("removing with a destination moves its devices and history", (not db.org_path(init).exists(), orgs.get(init) is None) == (True, True)
-      and any(d["name"] == "printer" and d["org"] == globex for d in db.list_devices()), (db.org_path(init).exists(), orgs.get(init)))
+      and any(d["name"] == "printer" and d["org"] == globex for d in wide(db.list_devices)), (db.org_path(init).exists(), orgs.get(init)))
 with db.within(globex):
     check("...and their passwords", profiles.secret(next(d for d in db.list_devices() if d["name"] == "printer")) == "p"
           and "printer" in db.device_health())
@@ -226,7 +229,7 @@ with db.within(init2):
     db.save_device(dev("gone"))
     db.set_secret(db.secret_name("gone"), "x")
 orgs.remove(init2)
-check("removing without one deletes them, file and passwords", not db.org_path(init2).exists() and not any(d["name"] == "gone" for d in db.list_devices())
+check("removing without one deletes them, file and passwords", not db.org_path(init2).exists() and not any(d["name"] == "gone" for d in wide(db.list_devices))
       and ("netcheck", f"org{init2}/gone") not in STORE)
 try:
     orgs.remove(0); check("Global cannot be removed", False)

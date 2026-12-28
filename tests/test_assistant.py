@@ -98,7 +98,8 @@ check("every organization's month side by side, Global first", [n for _o, n, _t 
 check("the installation's total adds them up", store.all_totals()["conversations"] == 2 and abs(store.all_totals()["cost"] - 2.042) < 1e-9 and store.all_totals()["tokens"] == 4500 + 1_000_000)
 with db.within(acme):
     check("an organization lists only its own", [r["id"] for r in store.list_conversations()] == [c1])
-check("Global lists every organization's, each with its organization", {r["org"] for r in store.list_conversations()} == {globex, acme} and len(store.list_conversations()) == 2)
+check("Global lists its own", store.list_conversations() == [])
+with db.whole(): check("...and Settings > Assistant every organization's, each with its organization", {r["org"] for r in store.list_conversations()} == {globex, acme} and len(store.list_conversations()) == 2)
 
 print("== the spend stop")
 check("under the limit nothing stops", not AI.spend_reached())

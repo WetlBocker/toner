@@ -338,8 +338,6 @@ def build_inventory(devices):
         fp = db.path_of(dev)
         if fp:
             member(_ident(fp, "folder_"))
-        if db.several() and dev.get("org") is not None:     # Global: a group per organization too
-            member(_ident(db.org_name(dev["org"]), "org_"))
         if dev.get("location"):
             member(_ident(dev["location"], "location_"))
         for tag in db.split_tags(dev.get("tags")):

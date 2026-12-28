@@ -171,8 +171,8 @@ ALL_DEVICES = "All devices"
 # Shared. Each organization has its own file with the same tables. Which file a call reads or writes:
 #   - inside `with within(org):` that organization's file (0 = the Global file);
 #   - otherwise the organization picked in the sidebar (set_home).
-# Lists (devices, results, ...) read more than one file: an organization sees its own rows plus Global's Shared ones, and Global
-# with no organization picked sees every file (see _files).
+# Lists (devices, results, ...) of an organization read two files: its own rows plus Global's Shared ones. Global's lists read the
+# Global file. The few that are about every organization ask for it with `with everywhere():` (see _files).
 GLOBAL = 0
 _home = GLOBAL
 _local = threading.local()
@@ -193,7 +193,9 @@ def org_path(org) -> Path:
 def target():
     """The organization whose file a write goes to (0 = Global)."""
     org = getattr(_local, "org", None)
-    return _home if org is None else org
+    if org is None:
+        return GLOBAL if getattr(_local, "every", False) else _home
+    return org
 
 
 def home():
@@ -207,14 +209,49 @@ def set_home(org):
     _invalidate_folders()
 
 
-def everything():
-    """True while Global is picked and no `within` narrows it: lists cover every organization."""
+def in_global():
+    """Global is picked, and no `within` narrows it."""
     return getattr(_local, "org", None) is None and _home == GLOBAL
 
 
+def everything():
+    """True inside `with everywhere():` (and no `within` in it): lists cover every organization, their devices keyed apart (dkey)."""
+    return getattr(_local, "org", None) is None and getattr(_local, "every", False)
+
+
 def several():
-    """everything(), and there are organizations: lists show an Organization column, filter and branches."""
+    """everything(), and there are organizations."""
     return everything() and bool(org_rows())
+
+
+class everywhere:
+    """`with db.everywhere():` lists on this thread cover Global and every organization that is not archived. With many organizations
+    that is a lot of files and memory, so it is for short lists and for what runs in the background, never for a section of the
+    window. A `within` inside it wins. Work handed to another thread does not have it."""
+
+    def __enter__(self):
+        self.prev = getattr(_local, "org", None), getattr(_local, "every", False)
+        _local.org, _local.every = None, True
+        return self
+
+    def __exit__(self, *exc):
+        _local.org, _local.every = self.prev
+        return False
+
+
+def whole():
+    """everywhere() while Global is picked, else the organization alone: for what covers all of what is being looked at."""
+    return everywhere() if in_global() else within(None)
+
+
+def above_orgs():
+    """Global is picked, and there are organizations: Settings lists say whose each item is."""
+    return in_global() and bool(_org_rows_kept())
+
+
+def each_org(archived=False):
+    """The organizations' numbers, Global's (0) first."""
+    return [GLOBAL] + [r["id"] for r in _org_rows_kept() if archived or not r["archived"]]
 
 
 class within:
@@ -235,7 +272,6 @@ class within:
 
 
 _orgs_cache = {"key": None, "at": 0.0, "rows": [], "names": {}}
-show_archived = False                 # Global's Organization filter can ask for archived organizations too
 
 
 def org_rows():
@@ -272,8 +308,7 @@ def org_name(org):
 
 
 class including_archived:
-    """`with db.including_archived(on):` Global's lists on this thread also cover archived organizations (Global's Organization
-    filter asked for one: an archived organization can still be looked at there)."""
+    """`with db.including_archived(on):` everywhere()'s lists on this thread also cover archived organizations."""
 
     def __init__(self, on=True):
         self.on = bool(on)
@@ -294,12 +329,9 @@ def archived_ids():
 
 def _files():
     """[(org, shared_only)]: the files a list reads right now. shared_only: just the rows marked Shared (Global's, seen from an organization)."""
-    org = getattr(_local, "org", None)
-    if org is None:
-        org = _home
-        if org == GLOBAL:
-            every = show_archived or getattr(_local, "archived", False)
-            return [(GLOBAL, False)] + [(r["id"], False) for r in org_rows() if every or not r["archived"]]
+    if everything():
+        return [(o, False) for o in each_org(archived=getattr(_local, "archived", False))]
+    org = target()
     return [(org, False)] + ([(GLOBAL, True)] if org else [])
 
 
@@ -341,7 +373,8 @@ def gather_own(here, shared=None):
 def listing(here):
     """What a Settings list shows: in Global every organization's items (each with 'org'), in an organization its own plus
     Global's Shared ones."""
-    return gather(here) if everything() else gather_own(here)
+    with whole():
+        return gather(here) if everything() else gather_own(here)
 
 
 def dkey(name, org=None):

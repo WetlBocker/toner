@@ -725,13 +725,13 @@ class MaintenancePage(Page):
         self.rows = maintenance.listing()
         now = datetime.now()
         self.table.setRowCount(len(self.rows))
-        self.table.setColumnHidden(5, not db.several())
+        self.table.setColumnHidden(5, not db.above_orgs())
         active = 0
         for i, w in enumerate(self.rows):
             on = maintenance.is_active(w, now)
             active += on
             state = "ACTIVE" if on else ("off" if not w["enabled"] else "scheduled")
-            shared = "" if w["org"] == db.target() or db.everything() else "  (Shared)"
+            shared = "" if w["org"] == db.target() or db.in_global() else "  (Shared)"
             for j, v in enumerate([w["name"] + shared, maintenance.describe(w), ", ".join(w["scope"]) or "all devices", state,
                                    w.get("note") or "", db.org_name(w["org"]) + ("  (Shared)" if w.get("shared") else "")]):
                 it = QTableWidgetItem(v)
@@ -765,7 +765,7 @@ class MaintenancePage(Page):
             self._save(dlg)
 
     def _mine(self, w):
-        if w and not db.everything() and w.get("org") != db.target():
+        if w and not db.in_global() and w.get("org") != db.target():
             QMessageBox.information(self, "Maintenance window", "Shared items are changed from Global.")
             return False
         return bool(w)
