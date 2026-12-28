@@ -3,9 +3,9 @@ were, what keeps failing, what is still wrong now, what changed, and how the Win
 import csv
 import os
 from datetime import datetime, timedelta
-from html import escape
 
-from core import backup, db, display, fleet, periods, reports
+from core import backup, brand, db, display, fleet, periods, reportdoc, reportlarge, reports
+from core.reportdoc import Chip, Heading, Level, Lines, Para, Report, Row, Table, Text
 
 PERIODS = [("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90)]
 SCHEDULES = [(periods.LABELS[k], k) for k in ("", "weekly", "biweekly", "monthly", "quarterly")]     # Settings > Reports, each report's drop-down
@@ -42,7 +42,14 @@ def compute(days=7, now=None):
                      None if d not in prev else _pct(prev[d]["healthy"], prev[d]["runs"])) for d, s in cur.items() if s["runs"]),
                    key=lambda r: (r[1], r[0].lower()))
     worst = [w for w in worst if w[1] < 100][:10]
-    failing, still, cpu, growth, runs = {}, [], [], [], 0
+    title, place = reportlarge.places([db.label_org(d) for d in cur])
+    sites = {}
+    for d, s in cur.items():                           # each location's share of healthy runs, now and in the period before
+        at = sites.setdefault(place[db.label_org(d)], [0, 0, 0, 0, 0])
+        for i, n in enumerate((1, s["runs"], s["healthy"], prev.get(d, {}).get("runs", 0), prev.get(d, {}).get("healthy", 0))):
+            at[i] += n
+    sites = sorted(((p, n, _pct(h, r), _pct(ph, pr)) for p, (n, r, h, pr, ph) in sites.items() if r), key=lambda x: (x[2], x[0].lower()))
+    failing, still, cpu, growth, runs, daily = {}, [], [], [], 0, {}
     for org, only in db._each_file():                  # every organization's file in Global; one's own (and Shared devices) otherwise
         with db.within(org):
             part = _raw(start, now)
@@ -56,14 +63,19 @@ def compute(days=7, now=None):
         cpu += [(name(d), a, m) for d, a, m in part["cpu"] if keep(d)]
         growth += [(name(d), a, b, g) for d, a, b, g in part["growth"] if keep(d)]
         runs += part["runs"] if only is None else 0
+        for day, d, *n in part["daily"]:
+            if keep(d) and db.dkey(d, org) in names:
+                daily[day] = [a + b for a, b in zip(daily.get(day, (0, 0, 0)), n)]
     failing = sorted(((c, n, d) for c, (n, d) in failing.items()), key=lambda f: (-f[1], f[0]))[:10]
     still.sort(key=lambda x: x[3] or "")
     cpu = sorted(cpu, key=lambda x: -(x[1] or 0))[:5]
     growth.sort(key=lambda g: -g[3])
     s = fleet.summary()
+    dates = [f"{start + timedelta(days=i):%Y-%m-%d}" for i in range((now.date() - start.date()).days + 1)]
+    daily = [(day, _pct(daily[day][1], daily[day][0]), _pct(daily[day][2], daily[day][0])) if day in daily else (day, None, None) for day in dates]
     return {"days": days, "start": start.strftime(FMT), "end": now.strftime(FMT), "runs": runs, "devices": len(cur),
-            "healthy": now_o["healthy"], "reachable": now_o["reachable"], "previous": before_o["healthy"], "delta": delta,
-            "worst": worst, "failing": failing, "still": still, "changes": len(backup.recent_changes(24 * days)),
+            "healthy": now_o["healthy"], "reachable": now_o["reachable"], "daily": daily, "previous": before_o["healthy"], "delta": delta,
+            "worst": worst, "by": title, "places": sites, "failing": failing, "still": still, "changes": len(backup.recent_changes(24 * days)),
             "busiest": cpu, "disk_growth": growth[:5], "certs": s["sections"]["certs"] if s else [],
             "silent": s["sections"]["silent"] if s else [], "computers": s["computers"] if s else 0}
 
@@ -87,58 +99,123 @@ def _raw(start, now):
             last = c.execute("SELECT disk FROM agent_metrics WHERE device=? AND disk IS NOT NULL ORDER BY at DESC LIMIT 1", (r["device"],)).fetchone()
             if first and last and last["disk"] - first["disk"] >= 1:
                 growth.append((r["device"], first["disk"], last["disk"], last["disk"] - first["disk"]))
+        daily = [tuple(r) for r in c.execute(                    # each day's runs of each device, and in how many it was healthy and reachable, as db.availability counts
+            "SELECT day, dev, COUNT(*), SUM(1 - bad), SUM(1 - conn) FROM (SELECT substr(runs.started_at, 1, 10) AS day,"
+            " CASE WHEN instr(r.device, ' / ') > 0 THEN substr(r.device, 1, instr(r.device, ' / ') - 1) ELSE r.device END AS dev,"
+            " MAX(r.check_name = 'connection' AND r.status = 'ERROR') AS conn, MAX(r.status IN ('FAIL', 'ERROR')) AS bad"
+            " FROM results r JOIN runs ON runs.id = r.run_id WHERE runs.started_at >= ? AND runs.started_at < ?"
+            " AND r.check_name != 'config backup' GROUP BY r.run_id, dev) GROUP BY day, dev", (start.strftime(FMT), now.strftime(FMT)))]
         runs = c.execute("SELECT COUNT(*) FROM runs WHERE started_at >= ? AND started_at < ?", (start.strftime(FMT), now.strftime(FMT))).fetchone()[0]
-    return {"failing": failing, "still": still, "cpu": cpu, "growth": growth, "runs": runs}
+    return {"failing": failing, "still": still, "cpu": cpu, "growth": growth, "runs": runs, "daily": daily}
 
 
 def _fmt(p):
     return "-" if p is None else f"{p:.1f}%"
 
 
-def _color(p):
-    return reports.COLORS["OK" if p is None or p >= 99.5 else "WARN" if p >= 95 else "FAIL"]
+def _status(p):
+    return "OK" if p is None or p >= 99.5 else "WARN" if p >= 95 else "FAIL"
 
 
-def _table(head, rows, colors=None):
-    th = "".join(f'<th align="left" bgcolor="#37474f"><font color="white">{escape(h)}</font></th>' for h in head)
-    body = ""
-    for r in rows:
-        body += "<tr>" + "".join(f"<td>{escape(str(v))}</td>" for v in r) + "</tr>"
-    return f'<table width="100%" cellpadding="4" cellspacing="0" border="1"><tr>{th}</tr>{body}</table>'
+def _lasted(since, end):
+    """'12 days', '5 hours': how long something has been wrong when the report ends."""
+    try:
+        hours = (datetime.strptime(end, FMT) - datetime.strptime(since, FMT)).total_seconds() / 3600
+    except (TypeError, ValueError):
+        return ""
+    return reports._n(round(hours / 24), "day") if hours >= 36 else reports._n(max(1, round(hours)), "hour")
+
+
+SHOWN = 10                                # rows of a list in a large network's report
+
+
+def _first(rows, many):
+    """The rows of a list of (device, detail); a large network's stops at SHOWN and names the others."""
+    out = [Row([Text(a, bold=True), b]) for a, b in (rows[:SHOWN] if many else rows)]
+    rest = [a for a, _b in rows[SHOWN:]] if many else []
+    return out + ([Row([f"{len(rest):,} more", Text("", sub=", ".join(rest[:reportlarge.NAMES]))])] if rest else [])
+
+
+def _open(data, rows):
+    words = reports.WORDS["health"]
+    return Table([("Device", 24), ("Status", 12), ("Check", 27), ("Since", 21), ("For", 11)],
+                 [Row([Text(a, bold=True), Chip(st, words.get(st, "")), display.check_name(c), display.read_on(since), _lasted(since, data["end"])]) for a, c, st, since in rows])
+
+
+def _open_by_problem(data):
+    """What is still wrong in a large network: each check once with its devices, then the problems that have been open longest."""
+    by = {}
+    for row in data["still"]:
+        by.setdefault(row[1], []).append(row)
+    order = sorted(by.items(), key=lambda kv: (min(reports.ORDER.get(r[2], 9) for r in kv[1]), -len(kv[1]), kv[0]))
+    words, rows = reports.WORDS["health"], []
+    for check, had in order:
+        worst, oldest = min((r[2] for r in had), key=lambda s: reports.ORDER.get(s, 9)), min(r[3] or data["end"] for r in had)
+        what, why = reportlarge.plain(check)
+        rows.append(Row([Text(what, sub=why, bold=True), Chip(worst, words.get(worst, "")), f"{len({r[0] for r in had}):,}", _lasted(oldest, data["end"])]))
+    return [Heading("Still wrong now"), Table([("Problem", 54), ("Level", 13), ("Devices", 13), ("Oldest", 15)], rows),
+            Heading("Open the longest"), _open(data, sorted(data["still"], key=lambda r: r[3] or "")[:SHOWN])]
+
+
+def report(data):
+    """The trend report (core/reportdoc.Report) of compute()'s numbers."""
+    days, h, d = data["days"], data["healthy"], data["delta"]
+    title = brand.titled(db.get_setting("report_title").strip() or "Toner Health Report") + f", {days}-day trend"
+    if h is None:
+        verdict = "No runs in this period"
+    else:
+        verdict = f"Healthy in {_fmt(h)} of runs" + ("" if d is None else f", {'up' if d > 0 else 'down'} {abs(d):.1f} points on the {days} days before" if abs(d) > 0.05
+                                                      else f", the same as the {days} days before")
+    changed = data["changes"]
+    detail = (f"Reachable in {_fmt(data['reachable'])}. " if h is not None else "") + (
+        f"Counted over {reports._n(data['runs'], 'run')} of {reports._n(data['devices'], 'device')}. "
+        f"{reports._n(changed, 'configuration change') if changed else 'No configuration changes'} in the period.")
+    parts = []
+    daily = data.get("daily") or []
+    if sum(x[1] is not None for x in daily) > 1:
+        parts += [Heading("Day by day", "The share of runs in which a device had nothing failing, and in which it answered."),
+                  Lines([x[0] for x in daily], [("Healthy", [x[1] for x in daily], reportdoc.LINK), ("Reachable", [x[2] for x in daily], reportdoc.MUTED)],
+                        data["previous"], "Healthy before")]
+    many, sites = data["devices"] > reports.LARGE, data.get("places") or []
+    if many and len(sites) > 1:
+        top = reportlarge.PLACES
+        more = f" The {top} lowest of {len(sites)}." if len(sites) > top else ""
+        parts += [Heading(f"By {data['by'].lower()}", ("The mark on a bar is the period before." if any(x[3] is not None for x in sites) else "") + more),
+                  Table([(data["by"], 30), ("Devices", 11), ("Healthy", 43), ("Before", 11)],
+                        [Row([Text(p, bold=True), f"{n:,}", Level(now, _fmt(now), _status(now), was), _fmt(was)]) for p, n, now, was in sites[:top]])]
+    failing = []
+    if data["failing"]:
+        most = max(n for _c, n, _k in data["failing"])
+        failing = [Heading("What keeps failing"), Table([("Check", 24), ("Times failed", 49), ("Devices", 22)],
+                                                       [Row([display.check_name(c), Level(n / most * 100, f"{n:,}"), str(k)]) for c, n, k in data["failing"][:5 if many else None]])]
+    parts += failing if many else []
+    parts.append(Heading("Worst offenders", "The mark on a bar is the period before." if any(w[4] is not None for w in data["worst"]) else "", page=many))
+    parts.append(Table([("Device", 24), ("Healthy", 38), ("Before", 11), ("Reachable", 13), ("Runs", 9)],
+                       [Row([Text(w[0], bold=True), Level(w[1], _fmt(w[1]), _status(w[1]), w[4]), _fmt(w[4]), _fmt(w[2]), str(w[3])]) for w in data["worst"]])
+                 if data["worst"] else Para("Every device was healthy in every run."))
+    parts += [] if many else failing
+    if many and len(data["still"]) > 2 * SHOWN:
+        parts += _open_by_problem(data)
+    else:
+        parts += [Heading("Still wrong now"), _open(data, data["still"]) if data["still"] else Para("Nothing is open.")]
+    if data["certs"]:
+        parts += [Heading("Certificates running out"), Table([("Device", 24), ("Detail", 71)], _first(data["certs"], many))]
+    if data["silent"]:
+        parts += [Heading("Windows computers not reporting"), Table([("Computer", 24), ("Last report", 71)], _first(data["silent"], many))]
+    if data["computers"] and data["busiest"]:
+        parts += [Heading("Busiest Windows computers", "Average CPU over the period. The mark is the peak."),
+                  Table([("Computer", 24), ("Average", 49), ("Peak", 22)], [Row([Text(a, bold=True), Level(b, f"{b:.0f}%", mark=c), f"{c:.0f}%"]) for a, b, c in data["busiest"]])]
+    if data["computers"] and data["disk_growth"]:
+        parts += [Heading("Disks filling up", "Disk space used now. The mark is the start of the period."),
+                  Table([("Computer", 24), ("Used now", 44), ("At the start", 13), ("Growth", 14)],
+                        [Row([Text(a, bold=True), Level(c, f"{c:.0f}%", mark=b), f"{b:.0f}%", f"+{g:.1f} points"]) for a, b, c, g in data["disk_growth"]])]
+    org, by = reports.whose()
+    return reports.branded(Report(title, org, ([f"Prepared by {by}"] if by else []) + [f"Generated {datetime.now():%Y-%m-%d %H:%M}", f"Covers {display.read_on(data['start'])} to {display.read_on(data['end'])}"],
+                                  verdict, detail, parts))
 
 
 def to_html(data):
-    title = (db.get_setting("report_title").strip() or "Toner Health Report") + f" - {data['days']}-day trend"
-    org = db.get_setting("report_org").strip()
-    h, d = data["healthy"], data["delta"]
-    trend = "" if d is None else (f" ({'up' if d > 0.05 else 'down' if d < -0.05 else 'unchanged'}"
-                                  + (f" {abs(d):.1f} points" if abs(d) > 0.05 else "") + f" on the {data['days']} days before)")
-    parts = [f"<h1>{escape(title)}</h1>" + (f"<p><b>{escape(org)}</b></p>" if org else "")
-             + f"<p>{escape(data['start'])} to {escape(data['end'])}: {data['runs']} run(s) over {data['devices']} device(s).</p>",
-             f'<p style="font-size:16pt"><span style="background:{_color(h)}">&nbsp;Healthy {_fmt(h)}&nbsp;</span> '
-             f"&nbsp;Reachable {_fmt(data['reachable'])}{escape(trend)}</p>"]
-    parts.append("<h2>Worst offenders</h2>" + (_table(["Device", "Healthy", "Reachable", "Runs", "Before"],
-                 [(w[0], _fmt(w[1]), _fmt(w[2]), w[3], _fmt(w[4])) for w in data["worst"]]) if data["worst"] else "<p>Every device was healthy in every run.</p>"))
-    if data["failing"]:
-        parts.append("<h2>What keeps failing</h2>" + _table(["Check", "Failures", "Devices"], [(display.check_name(c), n, k) for c, n, k in data["failing"]]))
-    parts.append("<h2>Still wrong now</h2>" + (_table(["Device", "Check", "Status", "Since"], [(a, display.check_name(b), c, s) for a, b, c, s in data["still"]])
-                                              if data["still"] else "<p>Nothing is open.</p>"))
-    parts.append(f"<h2>Changes</h2><p>{data['changes']} configuration change(s) in the period.</p>")
-    if data["certs"]:
-        parts.append("<h2>Certificates running out</h2>" + _table(["Device", "Detail"], data["certs"]))
-    if data["computers"]:
-        parts.append(f"<h2>Windows computers ({data['computers']})</h2>")
-        if data["silent"]:
-            parts.append("<p><b>Not reporting:</b> " + escape(", ".join(x for x, _ in data["silent"])) + "</p>")
-        if data["busiest"]:
-            parts.append("<h3>Busiest by CPU</h3>" + _table(["Computer", "Average", "Peak"], [(a, f"{b:.0f}%", f"{c:.0f}%") for a, b, c in data["busiest"]]))
-        if data["disk_growth"]:
-            parts.append("<h3>Disks filling up</h3>" + _table(["Computer", "At start", "Now", "Growth"],
-                         [(a, f"{b:.0f}%", f"{c:.0f}%", f"+{g:.1f} points") for a, b, c, g in data["disk_growth"]]))
-    css = ("body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#222}table{border-collapse:collapse;margin-bottom:12px}"
-           "td,th{border:1px solid #bbb;padding:4px 8px}")
-    return (f"<html><head><meta charset='utf-8'><title>{escape(title)}</title><style>{css}</style></head><body>{''.join(parts)}"
-            f"<p style='color:#777'>Made by Toner on {datetime.now():%Y-%m-%d %H:%M}.</p></body></html>")
+    return reportdoc.html(report(data))
 
 
 def save_html(data, path):
@@ -147,14 +224,8 @@ def save_html(data, path):
 
 
 def save_pdf(data, path):
-    from PySide6.QtCore import QMarginsF
-    from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument
-    w = QPdfWriter(path)
-    w.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-    w.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Unit.Millimeter)
-    doc = QTextDocument()
-    doc.setHtml(to_html(data))
-    doc.print_(w)
+    from core import reportpdf
+    reportpdf.save(report(data), path)
 
 
 def to_csv(data, path):
@@ -188,19 +259,19 @@ def pdf_ok():
 def make(folder, kind, now):
     """Save the trend report for this schedule's period into `folder`, and in Global one per organization when asked. Returns the paths."""
     pdf = pdf_ok()
-    path = os.path.join(folder, f"Toner-trend-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
+    path = os.path.join(folder, f"{brand.file_word()}-trend-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
     (save_pdf if pdf else save_html)(compute(window(kind), now), path)
     made = [path]
     if db.get_setting("trend_per_org") and db.everything():            # Global: and one report per organization, from its own file
         for o in db.org_rows():
             if o["archived"]:
                 continue
-            with db.within(o["id"]):
+            with db.within(o["id"]):                                  # (all of it: the report carries this organization's name and logo)
                 part = compute(window(kind), now)
-            if part["runs"]:
-                name = o["code"] or str(o["id"])                      # (codes are letters, digits, - and _: safe in a file name)
-                made.append(os.path.join(folder, f"Toner-trend-{name}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html"))
-                (save_pdf if pdf else save_html)(part, made[-1])
+                if part["runs"]:
+                    name = o["code"] or str(o["id"])                  # (codes are letters, digits, - and _: safe in a file name)
+                    made.append(os.path.join(folder, f"{brand.file_word()}-trend-{name}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html"))
+                    (save_pdf if pdf else save_html)(part, made[-1])
     return made
 
 
@@ -210,9 +281,9 @@ def mail(label, kind, to, files, now):
     from core import audit, notify
     name = label.lower()
     if kind:
-        subject, body = f"{label}, {now - timedelta(days=window(kind)):%Y-%m-%d} to {now:%Y-%m-%d}", f"The {periods.LABELS.get(kind, kind).lower()} {name} from Toner is attached."
+        subject, body = f"{label}, {now - timedelta(days=window(kind)):%Y-%m-%d} to {now:%Y-%m-%d}", f"The {periods.LABELS.get(kind, kind).lower()} {name} from {brand.name() or 'Toner'} is attached."
     else:                                                        # Send now with the schedule Off
-        subject, body = f"{label}, {now:%Y-%m-%d}", f"The {name} from Toner is attached."
+        subject, body = f"{label}, {now:%Y-%m-%d}", f"The {name} from {brand.name() or 'Toner'} is attached."
     sent, detail = notify.mail_files(to, subject, body, files)
     audit.log(f"{name} emailed" if sent else f"{name} not emailed", detail)
     return sent, detail

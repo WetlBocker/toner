@@ -87,7 +87,7 @@ Ap.colors["FAIL"] = "#112233"; Ap.paint(); S.save()
 check("a single custom colour is stored as an override", db.get_setting("status_colors") == {"FAIL": "#112233"} and RP.COLORS["FAIL"] == "#112233" and RP.COLORS["OK"] == "#b3d9ff")
 check("text colour flips to white on a dark background", RP.fg_for("#112233") == "#ffffff" and RP.fg_for("#fff3b0") == "#1a1a1a")
 from drivers.base import Result
-html = RP.to_html([Result("d", "cpu", "FAIL", "99%")]); check("report uses the custom colour with readable text", "#112233" in html and 'color="#ffffff"' in html)
+html = RP.to_html([Result("d", "cpu", "FAIL", "99%")]); check("report uses the custom colour with readable text", "background:#112233;color:#ffffff" in html)
 def has_colour(widget, hexcol):
     img = widget.grab().toImage()
     want = int(hexcol.lstrip("#"), 16)

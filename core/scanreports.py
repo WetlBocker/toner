@@ -5,7 +5,7 @@ import shutil
 import tempfile
 from datetime import datetime
 
-from core import db, hardening, notify, periods, reports, trends
+from core import advisories, brand, db, hardening, notify, periods, reports, trends
 from drivers.base import Result
 
 FMT = periods.FMT
@@ -23,8 +23,13 @@ def rows(report):
     """The latest scan's rows for this report, as the Scanning page loads its latest scan: hardening rules for the hardening report,
     the version lookups (version, advisories, CISA) for the vulnerability report."""
     want = report == "hardening_report"
-    return [Result(db.label_org(r["device"]), r["check_name"], r["status"], r["value"] or "", r["message"] or "", org=r["org"])
-            for r in db.latest_scan_results()[0] if _hardening(r["check_name"]) == want]
+    vendors = {d["key"]: d.get("vendor") or "" for d in db.list_devices()}
+    out = []
+    for r in db.latest_scan_results()[0]:
+        if _hardening(r["check_name"]) == want:
+            out.append(Result(db.label_org(r["device"]), r["check_name"], r["status"], r["value"] or "", r["message"] or "", org=r["org"]))
+            out[-1].url = advisories.advisory_url(r["check_name"], vendors.get(r["device"], ""))      # an advisory's id links to its page
+    return out
 
 
 def make(report, folder, now):
@@ -33,7 +38,7 @@ def make(report, folder, now):
     if not found:
         return ""
     pdf = trends.pdf_ok()
-    path = os.path.join(folder, f"Toner-{KINDS[report][2]}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
+    path = os.path.join(folder, f"{brand.file_word()}-{KINDS[report][2]}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
     (reports.save_pdf if pdf else reports.save_html)(found, path, scope=db.org_name(db.target()), title=KINDS[report][1], kind=reports.SCAN)
     return path
 

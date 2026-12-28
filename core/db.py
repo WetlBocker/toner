@@ -94,7 +94,7 @@ DEFAULT_SETTINGS = {
     "term_font": "Consolas", "rdp_embedded": True, "term_font_size": 10, "term_scrollback": 5000, "term_scheme": "Dark", "term_syntax": True, "scan_enabled": True, "hardening_off": [],
     "paging_cmd": "terminal length 0",
     # reports
-    "report_title": "Toner Health Report", "report_org": "", "report_folder": "",
+    "report_title": "Toner Health Report", "report_brand": "", "report_logo": {}, "report_org": "", "report_folder": "",
     "report_include_all": True,
     # security
     "hostkey_mode": "Trust on first use",

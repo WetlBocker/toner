@@ -183,7 +183,7 @@ H.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (out, ""))
 H.QDesktopServices.openUrl = staticmethod(lambda u: True)
 w.export_html()
 head = open(out, encoding="utf-8").read()
-made = [f"Generated {t:%Y-%m-%d %H:%M} \u2014 Last 72 hours, search: sw1" for t in (datetime.now(), datetime.now() - timedelta(minutes=1))]
+made = [f"Generated {t:%Y-%m-%d %H:%M}<br>Covers the last 72 hours, search: sw1" for t in (datetime.now(), datetime.now() - timedelta(minutes=1))]
 check("the report says when it was made, then the range and the search", any(m in head for m in made), head[:400])
 w.find.setText(""); app.processEvents()
 w.range.set_hours(72); app.processEvents()

@@ -97,7 +97,7 @@ path = attempt(SR("make"), "vuln_report", folder, NOW)
 check("the vulnerability report is saved as Toner-vulnerability-YYYY-MM-DD, HTML without a window", path == os.path.join(folder, "Toner-vulnerability-2026-06-15.html"), path)
 html = open(path, encoding="utf-8").read() if isinstance(path, str) and os.path.exists(path) else ""
 check("...made with the Scanning page's writer: its title, the scope, a line per device, no hardening rows",
-      "<h1>Toner Vulnerability Report</h1>" in html and "Global" in html and "cisco-sa-test-1" in html and "Version 17.3.1" in html and "Telnet" not in html, html[:300])
+      "<h1>Toner Vulnerability Report</h1>" in html and "Covers every organization" in html and "cisco-sa-test-1" in html and "<td>17.3.1</td>" in html and "Telnet" not in html, html[:300])
 path = attempt(SR("make"), "hardening_report", folder, NOW)
 html = open(path, encoding="utf-8").read() if isinstance(path, str) and os.path.exists(path) else ""
 check("the hardening report: Toner-hardening-YYYY-MM-DD, titled Toner Hardening Report, hardening rows only",
