@@ -308,7 +308,6 @@ class BackupsPage(Page):
         self.hours = spin(1, 720, " hours", choices=(6, 12, 24, 168))
         self.on_start = Switch("Also back up shortly after Toner starts")
         self.groups = GroupPicker()
-        groupnames.offer(self.groups)
         self.keep = spin(0, 1000, " versions", choices=(0, 5, 10, 30, 90))
         self.keep.setSpecialValueText("keep everything")
         self.mask = Switch("Mask passwords, keys and SNMP communities in stored copies")
@@ -347,6 +346,7 @@ class BackupsPage(Page):
 # ------------------------------------------------------------------ Audit log
 class AuditPage(Page):
     title = "Audit log"
+    every_org = True
     acts = "A record of what was changed, by whom and when."
     track = False                                  # its filter box is not a setting
 

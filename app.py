@@ -1138,8 +1138,9 @@ class Main(QMainWindow):
         self.update_tray()
         if lists:
             self.inventory.refresh()
-        self.results.repopulate()
-        self.scanning.repopulate()
+        for tab in (self.results, self.scanning):
+            if lists or tab.running():
+                tab.repopulate()
         self.history.show_rows()
         self.sessions.apply_settings()
         self.scheduler.apply()

@@ -222,6 +222,7 @@ class SettingsTab(QWidget):
         self.snaps = {}                                      # page index -> the page's settings in words, taken at the same time
         self._dirty = {}                                     # page index -> it differs from that
         self.stack = QStackedWidget()
+        self.late = set()                                     # pages to read when they are opened (see _waits)
         self.managed = {}                                     # page index -> its "Managed by Global" line
         self.role_lines = {}                                  # page index -> the line of a page the signed-in role may only view
         self.locked = set()                                   # those pages (disabled; never saved)
@@ -358,6 +359,24 @@ class SettingsTab(QWidget):
         i = self._index_of(row)
         if i is not None:
             self.stack.setCurrentIndex(i)
+            self._catch_up()
+
+    def _waits(self, i):
+        """A page that reads every organization's file (Page.every_org) is read when it is opened, not each time Settings is filled."""
+        p = self.pages[i]
+        if p.every_org and db.above_orgs() and not (p.isVisible() and self.isVisible()):
+            self.late.add(i)
+            return True
+        self.late.discard(i)
+        return False
+
+    def _catch_up(self):
+        """The page in view, if it was left for later."""
+        i = self.stack.currentIndex()
+        if i in self.late and self.isVisible():
+            self.late.discard(i)
+            self.pages[i].refresh()
+            self.rebase(only={i})
 
     def page_titles(self):
         """The pages in the order the list shows them."""
@@ -519,6 +538,8 @@ class SettingsTab(QWidget):
         def spy(key):
             seen.add(key)
             return real(key)
+        if self._waits(i):
+            return
         db._raw_setting = spy
         try:
             self.pages[i].load()
@@ -569,13 +590,16 @@ class SettingsTab(QWidget):
 
     def refresh_dynamic(self):
         clean = [i for i in range(len(self.pages)) if i in self.baseline and signature(self.pages[i]) == self.baseline[i]]
-        for p in self.pages:
-            p.refresh()
+        for i, p in enumerate(self.pages):
+            if not self._waits(i):
+                p.refresh()
         self.rebase(only=set(clean))              # a list that refilled itself is not an edit
 
     def showEvent(self, e):
+        groupnames.names().ask()                  # (the pickers fill in as the organizations' names arrive)
         self.refresh_dynamic()
         super().showEvent(e)
+        self._catch_up()
 
     # ---------- asking before Save, and before leaving with unsaved edits
     def pending_changes(self):

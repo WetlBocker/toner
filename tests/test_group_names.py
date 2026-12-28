@@ -104,10 +104,25 @@ check("a monitoring profile: no vendor groups, its vendor's own devices, its pic
       and not [l for l in dlg.scope.boxes if l.startswith("Vendor: ")] and [l for l in dlg.scope.boxes if l.startswith("Device: ")] == ["Device: own-sw"], list(dlg.scope.boxes))
 db.set_setting("schedule_groups", ["Tag: edge"])
 groupnames.names().known, groupnames.names().at = {}, 0.0
-st.reload(); before = bool(st.dirty_pages() or st.unsaved_count()); snap = st.dirty_pages()
+st.reload(); groupnames.names().ask(); before = bool(st.dirty_pages() or st.unsaved_count()); snap = st.dirty_pages()
 until(gathered)
 check("names that arrive while the page is open are not unsaved changes", not before and not bool(st.dirty_pages() or st.unsaved_count()) and "Location: Springfield" in sched.groups.boxes, (snap, st.dirty_pages(), st.unsaved_count()))
 db.set_setting("schedule_groups", []); st.reload()
+
+print("== what reads every organization's file is read when its page is opened")
+from core import audit
+with db.within(acme): audit.log("device added", "acme-fw")
+reads, real_recent = [], audit.recent
+audit.recent = lambda *a, **k: reads.append(1) or real_recent(*a, **k)
+st.select_page("General"); st.reload(); w.go("Overview"); w.go("Settings"); app.processEvents()
+check("filling Settings does not read the audit log of every organization", not reads, reads)
+st.select_page("Audit log"); app.processEvents()
+ap = page("Audit log")
+check("opening the page does, once", len(reads) == 1 and "acme-fw" in [ap.table.item(i, 4).text() for i in range(ap.table.rowCount())] and not st.unsaved_count(), reads)
+st.select_page("Organizations"); app.processEvents()
+check("Organizations too", page("Organizations").table.rowCount() == 3 and page("Organizations").table.item(0, 3).text() == "1")
+audit.recent = real_recent
+st.select_page("General")
 
 print("== inside an organization")
 w.set_org(acme); app.processEvents()
@@ -127,6 +142,8 @@ for org in (0, acme, bolt):
         silent = float(db.get_thresholds()["agent_silent"]["fail"])
         check(f"the count of {db.org_name(org)} is what its list says", n == {"agents": len(rows), "silent": sum(r["age"] > silent for r in rows), "old_scripts": sum(r["old_script"] for r in rows)}, (n, rows))
 ag = page("Agents")
+check("nothing is counted before the page is opened", ag.counts.sums is None and ag.counts.worker is None)
+st.select_page("Agents"); app.processEvents()
 until(lambda: ag.counts.worker is None)
 ag.refresh()
 check("until they are counted it says so, or what it counted last", "Counting" in ag.computers.text() or ag.counts.sums is not None)

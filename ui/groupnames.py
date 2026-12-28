@@ -7,6 +7,7 @@ import weakref
 
 import shiboken6
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QDialog
 
 from core import db
 from core.threads import Thread
@@ -110,5 +111,6 @@ def offer(picker, ticked=None, skip="", also=None):
         picker.also_offered = also
     n = names()
     n.pickers.add(picker)
-    n.ask()
+    if picker.isVisible() or picker.parentWidget() is None or isinstance(picker.window(), QDialog):      # (Settings asks when it is opened)
+        n.ask()
     _fill(picker, picker.selected() if ticked is None else list(ticked))

@@ -140,6 +140,7 @@ class RemoveDialog(QDialog):
 
 class OrganizationsPage(Page):
     title = "Organizations"
+    every_org = True
     acts = Page.NOW
     track = False                                  # nothing here waits for Save changes
     changed_orgs = Signal()
@@ -169,7 +170,6 @@ class OrganizationsPage(Page):
         self.put(note("Each organization keeps its own devices, checks, results, sessions and settings. Global lists them all. Select several (Ctrl or "
                       "Shift) to archive, restore or remove them together."),
                  CommandBar().add(self.new_btn, self.rename_btn, self.archive_btn, self.remove_btn, main=True), self.table, stretch=1)
-        self.load()
 
     def load(self):
         rows = orgs.list_orgs()

@@ -322,7 +322,6 @@ class ThresholdsPage(Page):
             self._mark_reset(key)
         self.mode.setCurrentIndex(max(0, self.mode.findData(db.get_setting("counter_mode"))))
         self.fw.setCurrentText(db.get_setting("firmware_severity"))
-        groupnames.names().ask()
         self.table.setRowCount(0)
         for rule in db.get_setting("threshold_overrides"):
             if isinstance(rule, dict) and all(k in rule for k in ("scope", "check", "warn", "fail")):

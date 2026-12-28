@@ -201,6 +201,8 @@ class Page(QWidget):
             self.lay.insertWidget(at, w, stretch if w is widgets[-1] else 0)
             at += 1
 
+    every_org = False                 # with Global picked it reads every organization's file: only while it is on screen
+
     def load(self):
         """Show the stored values."""
 

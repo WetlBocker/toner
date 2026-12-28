@@ -494,10 +494,16 @@ class AgentsPage(Page):
         except Exception:
             self.cert_note.setText("")
         if db.above_orgs():
-            self.counts.count()
+            if self.isVisible():
+                self.counts.count()
         else:
             self.counts.hide()
         self._say_computers()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if db.above_orgs():                                                  # counted when the page is opened, not each time Settings is filled
+            self.counts.count()
 
     def _say_computers(self):
         """How many computers report, over the page and beside the package. With Global picked they are every organization's, counted on
