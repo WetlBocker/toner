@@ -161,12 +161,13 @@ from ui.tools import ToolsTab
 import ui.opensslui as U
 tools = ToolsTab()
 check("OpenSSL is in the Tools list under Crypto", "OpenSSL" in [tools.tabs.tabText(i) for i in range(tools.tabs.count())] and isinstance(tools.openssl, U.OpensslTab))
+from _pause import ended
 def pump(w, secs=60):
     end = time.time() + secs
     while time.time() < end:
         if not (w.job and w.job.isRunning()): break
         app.processEvents(); time.sleep(0.02)
-    app.processEvents()
+    ended()
 tab = tools.openssl
 check("five pages", [tab.tabs.tabText(i) for i in range(tab.tabs.count())] == ["Create", "Read", "Convert", "Hash and random", "openssl.exe"])
 
@@ -248,7 +249,7 @@ if cm.exe:
     def wait_run():
         end = time.time() + 40
         while cm.runner.running() and time.time() < end: app.processEvents(); time.sleep(0.02)
-        app.processEvents()
+        ended()
     cm.args.setText("version -a"); cm.run(); wait_run()
     check("it runs the real openssl.exe", "OpenSSL" in cm.out.toPlainText() and "[finished, exit code 0]" in cm.out.toPlainText() and cm.go.isEnabled(), cm.out.toPlainText()[-200:])
     cm.out.clear(); cm.args.setText(f"s_client -connect 127.0.0.1:{port} -servername localhost"); cm.run(); wait_run()

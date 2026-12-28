@@ -251,11 +251,12 @@ app = QApplication.instance() or QApplication([])
 import app as A
 A.apply_look(app)
 from ui import firmware as UF
+from _pause import ended
 def pump(cond, n=400):
     for _ in range(n):
         QCoreApplication.processEvents(); time.sleep(0.02)
         if cond(): break
-    QCoreApplication.processEvents()
+    ended()
 def add(name, vendor, platform, org, host="10.0.0.1"):
     with db.within(org):
         db.save_device(dict(name=name, vendor=vendor, host=host, port=0, platform=platform, username="u", site="default", verify_ssl=0, ha_expected=0,
@@ -960,7 +961,7 @@ fakes["stack1"].install_fail = "Super package already added. Add operation not a
 fakes["ios1"].ignore_boot = True
 fakes["ios1"].boot = fakes["ios1"].saved_boot = ["flash:/c2960x-old.bin"]      # (so a change that does not take shows)
 fakes["asa1"].boot = ["disk0:/asa9-16-4-smp-k8.bin", "disk0:/asa9-12-4-smp-k8.bin"]
-page.restart.click(); page.refresh(); page.devices.untick_all.click(); tick("asa1", "bstack", "stack1", "ios1")
+ended(); page.restart.click(); page.refresh(); page.devices.untick_all.click(); tick("asa1", "bstack", "stack1", "ios1")
 page.next.click(); sv.own_btn.click(); sv.own.setCurrentIndex(sv.own.findData("ftp")); sv.address.setEditText("127.0.0.1"); sv.test.click(); pump(lambda: sv.ready())
 page.next.click(); pump(lambda: not ck.running(), 1500)
 check("all four ready", ck.progress.text() == "4 devices: 4 ready, 0 held back.", ck.progress.text())

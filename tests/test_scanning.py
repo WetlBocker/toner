@@ -369,7 +369,7 @@ check("at 1280 px the two cards are the same height and do not overlap", a.heigh
 tab.run_devices(["c9300", "edge-fw"])
 t0 = time.time()
 while tab.running() and time.time() - t0 < 30: app.processEvents(); time.sleep(0.02)
-app.processEvents()
+from _pause import ended; ended()
 check("Scan runs just those devices and shows their rows", not tab.running() and tab.summary.text() == "2 devices, 10 checks" and tab.table.topLevelItemCount() == 2, tab.summary.text())
 top = next(tab.table.topLevelItem(i) for i in range(tab.table.topLevelItemCount()) if tab.table.topLevelItem(i).text(0) == "c9300")
 check("the device row says the worst, and the advisory rows sit under it", top.text(2) == "FAIL" and top.text(1) == "6 checks" and ("cisco-sa-iosxe-webui" in top.text(4) or "CVE-2023-20198" in top.text(4))

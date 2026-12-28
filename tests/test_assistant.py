@@ -35,9 +35,11 @@ def check(name, cond, extra=""):
     else: bad += 1; print("  FAIL", name, extra)
 def settle(n=6):
     for _ in range(n): QCoreApplication.processEvents()
+from _pause import ended
 def wait(cond, secs=10):
     end = time.time() + secs
     while not cond() and time.time() < end: app.processEvents(); time.sleep(0.01)
+    ended()
     return cond()
 def dev(name, **kw):
     d = dict(name=name, vendor="cisco", host="10.0.0.1", port=0, platform="cisco_ios", username="admin", site="default", verify_ssl=0, ha_expected=0, enabled=1, location="Chicago", details="", folder_id=None, tags="core")
