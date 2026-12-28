@@ -1,7 +1,10 @@
 """FortiGate hardening rules over a full-configuration backup (Fortinet's hardening guide). FortiOS prints only values that
 differ from the default, so a missing line is read as the default. Rules get the parsed tree, not lines."""
+import ipaddress
+
 from drivers.base import FAIL, WARN
 
+ANYWHERE = {"0.0.0.0 0.0.0.0", "0.0.0.0/0", "::/0", ""}         # what a full configuration prints for a trusted host that is not set
 WAN = {"https", "ssh", "http", "telnet", "snmp", "fgfm"}
 
 
@@ -9,26 +12,46 @@ def _unq(v):
     return v.replace('"', "")
 
 
+class _Name(str):
+    """An entry's name as findings show it: `cust/1` for one in a VDOM of several, whose own name is `1`."""
+    own = vdom = ""
+
+    @classmethod
+    def of(cls, own, vdom):
+        n = cls(f"{vdom}/{own}" if vdom else own)
+        n.own, n.vdom = own, vdom
+        return n
+
+
 def parse(text):
+    """The parsed tree. With more than one VDOM each VDOM's entries keep apart (two may both have a policy 1)."""
+    tree = _parse(text, False)
+    return _parse(text, True) if len(_entries(tree, "vdom")) > 1 else tree
+
+
+def _parse(text, vdoms):
     """{'system interface': {entry name or None: {setting: value}}, ...}: every `config` section keyed by its own header
-    words, its own `set` lines under None, each `edit` under its name. Nested sections are keyed the same way."""
+    words, its own `set` lines under None, each `edit` under its name. Nested sections are keyed the same way. `vdoms`: name each
+    entry with its VDOM, and keep a VDOM's own `set` lines under (VDOM,) as well."""
     if not text.lstrip().startswith("#config-version"):
         raise ValueError("not a FortiOS configuration")
     tree, stack = {}, []
     for raw in text.splitlines():
         l = raw.strip()
+        vdom = stack[0][1] or "" if vdoms and len(stack) > 1 and stack[0][0] == "vdom" else ""
         if l.startswith("config "):
             stack.append([l[7:], None])
             tree.setdefault(l[7:], {}).setdefault(None, {})
         elif not stack:
             continue
         elif l.startswith("edit "):
-            stack[-1][1] = _unq(l[5:])
+            stack[-1][1] = _Name.of(_unq(l[5:]), vdom)
             tree[stack[-1][0]].setdefault(stack[-1][1], {})
         elif l.startswith(("set ", "unset ")):
             k, _, v = l.partition(" ")[2].partition(" ")
             key, name = stack[-1]
-            tree[key].setdefault(name, {})[k] = _unq(v) if l.startswith("set") else ""
+            for at in (name,) if name is not None or not vdom else (None, (vdom,)):
+                tree[key].setdefault(at, {})[k] = _unq(v) if l.startswith("set") else ""
         elif l == "next":
             stack[-1][1] = None
         elif l == "end":
@@ -37,7 +60,7 @@ def parse(text):
 
 
 def _entries(doc, section):
-    return {k: v for k, v in doc.get(section, {}).items() if k is not None}
+    return {k: v for k, v in doc.get(section, {}).items() if isinstance(k, str)}
 
 
 def _setting(doc, section, key, default=""):
@@ -48,8 +71,29 @@ def _n(items, one, many):
     return f"{len(items)} {one if len(items) == 1 else many}"
 
 
+def _public(address):
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return not (ip.is_private or ip.is_unspecified)
+
+
 def _wan(doc):
-    return {n for n, s in _entries(doc, "system interface").items() if s.get("role") == "wan" or n.startswith("wan")}
+    """The interfaces that face the internet, and the zones with one in them: by role or name (wan1), as an SD-WAN member that is
+    not a VPN tunnel, or, when no role says LAN or DMZ, by a public address or a default route to a public gateway."""
+    ifaces = _entries(doc, "system interface")
+    wan = {n.own for n, s in ifaces.items() if s.get("role") == "wan" or n.startswith("wan")}
+    inner = {n.own for n, s in ifaces.items() if s.get("role") in ("lan", "dmz")}
+    tunnels = {n.own for n in _entries(doc, "vpn ipsec phase1-interface")} | {n.own for n, s in ifaces.items() if s.get("type") == "tunnel"}
+    members = [m for m in _entries(doc, "members").values() if m.get("interface")]              # config system sdwan > config members
+    wan |= {m["interface"] for m in members} - tunnels - inner
+    wan |= {n.own for n, s in ifaces.items() if _public(s.get("ip", "").split(" ")[0])} - inner
+    wan |= {s["device"] for s in _entries(doc, "router static").values() if s.get("device") and s.get("status") != "disable"
+            and s.get("dst", "") in ANYWHERE and _public(s.get("gateway", ""))} - tunnels - inner
+    zones = {m.get("zone") or "virtual-wan-link" for m in members if m["interface"] in wan}
+    zones |= {n.own for n, s in _entries(doc, "system zone").items() if set(s.get("interface", "").split()) & wan}
+    return wan | zones
 
 
 # ---------------------------------------------------------------- test(doc, platform, masked) -> None | reason | ("na", reason)
@@ -78,7 +122,7 @@ def policy_any(doc, plat, masked):
 
 def trusthost(doc, plat, masked):
     admins = _entries(doc, "system admin")
-    bad = [n for n, s in admins.items() if not any(k.startswith(("trusthost", "ip6-trusthost")) for k in s)]
+    bad = [n for n, s in admins.items() if not any(k.startswith(("trusthost", "ip6-trusthost")) and v not in ANYWHERE for k, v in s.items())]
     return f"{len(bad)} of {len(admins)} admins without trusted hosts: {', '.join(bad)}" if bad else None
 
 
@@ -107,16 +151,22 @@ def snmp_v2c(doc, plat, masked):
 
 
 def syslog(doc, plat, masked):
-    s = doc.get("log syslogd setting", {}).get(None, {})
-    if s.get("status") != "enable":
-        return "config log syslogd setting: status is not enable"
-    if s.get("mode", "udp") == "udp":
-        return "set mode udp (unencrypted)"
-    return "set enc-algorithm disable" if s.get("enc-algorithm") == "disable" else None
+    on = lambda *names: [s for n in names for s in [doc.get(f"log {n} setting", {}).get(None, {})] if s.get("status") == "enable"]
+    servers = on("syslogd", "syslogd2", "syslogd3", "syslogd4")
+    if not servers:                             # logs that go to FortiAnalyzer or FortiGate Cloud leave the device too, encrypted by default
+        return None if on("fortianalyzer", "fortianalyzer2", "fortianalyzer3", "fortianalyzer-cloud", "fortiguard") else "config log syslogd setting: status is not enable"
+    for s in servers:
+        mode = s.get("mode", "udp")
+        if mode == "udp":
+            return "set mode udp (unencrypted)"
+        if s.get("enc-algorithm", "disable") == "disable":
+            return "set enc-algorithm disable" if "enc-algorithm" in s else f"set mode {mode}, enc-algorithm is disable (the default)"
+    return None
 
 
 def ntp_sync(doc, plat, masked):
-    return "set ntpsync disable" if _setting(doc, "system ntp", "ntpsync") == "disable" else None
+    v = _setting(doc, "system ntp", "ntpsync")
+    return None if v == "enable" else "set ntpsync disable" if v else "ntpsync is not enabled (disable is the default)"
 
 
 def password_policy(doc, plat, masked):
@@ -190,7 +240,8 @@ def ntp_servers(doc, plat, masked):
 
 
 def event_log(doc, plat, masked):
-    off = [k for k in ("event", "system", "user") if _setting(doc, "log eventfilter", k, "enable") == "disable"]
+    own = [s for k, s in doc.get("log eventfilter", {}).items() if not isinstance(k, str)]          # the device's, and each VDOM's
+    off = [k for k in ("event", "system", "user") if any(s.get(k) == "disable" for s in own)]
     return f"{', '.join(off)} disable: set event, system and user enable under config log eventfilter" if off else None
 
 

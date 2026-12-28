@@ -50,8 +50,13 @@ def snmp_community(lines, plat, masked):
     bad = H._has(comm, r'snmp-server community "?(public|private)"?(\s|$)')
     if bad:
         return f"{H._q(bad[0])}: change it (snmp-server community)"
+    aos_s = _plat(lines, plat) == OS
+    write = H._has(comm, r"snmp-server community .*\sunrestricted(\s|$)") if aos_s else []
+    if write:
+        return f"read-write community: {H._q(write[0])}: set it to restricted"
     if H._masked_snmp(comm):
-        return ("na", f"{H._n(comm, 'community', 'communities')}; whether one is public or private cannot be told, {H.MASKED}")
+        what = "public, private or read-write" if aos_s else "public or private"
+        return ("na", f"{H._n(comm, 'community', 'communities')}; whether one is {what} cannot be told, {H.MASKED}")
     return None
 
 
@@ -123,7 +128,7 @@ def accounting(lines, plat, masked):
 RULES = [
     ("hp telnet", "Telnet on", FAIL, telnet),
     ("hp http", "HTTP management on", FAIL, http),
-    ("hp snmp community", "SNMP community public or private", FAIL, snmp_community),
+    ("hp snmp community", "SNMP community public, private or read-write", FAIL, snmp_community),
     ("hp snmp v2c", "SNMP version 1 or 2c in use", WARN, snmp_v2c),
     ("hp lockout", "No lockout after failed logins", WARN, lockout),
     ("hp password length", "Password minimum under 15", WARN, password_length),

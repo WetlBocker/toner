@@ -19,6 +19,8 @@ UNREADABLE = "The backup could not be read as a {} configuration."
 MASKED = "the stored backup masks it (Settings > Config backups)"
 NOT_HERE = "Does not apply to this platform."
 NOT_SWITCH = "Not a switch configuration."
+ASA_HIDES = "the ASA prints it as *****"
+KEPT = "No problem found"                    # the message of a rule that is kept
 NO_SETTINGS = "No Windows settings read yet. Run the health checks; an older agent needs updating."
 UNREAD_SETTING = "Toner could not read this setting on this computer."
 
@@ -96,14 +98,25 @@ def http(lines, plat, masked):
     return "ip http server is on" if _has(lines, r"ip http server$") else None
 
 
+def _communities(lines, plat):
+    """The lines that define SNMP communities. NX-OS gives a community's access list a line of its own, which is not another
+    community; an ASA also names one on the line of each host (`snmp-server host inside 10.0.0.5 community X version 2c`)."""
+    comm = [l for l in _has(lines, r"snmp-server community ") if not re.search(r" use-(ipv[46])?acl ", l)]
+    return comm + (_has(lines, r"snmp-server host .* community ") if plat == ASA else [])
+
+
 def snmp_community(lines, plat, masked):
-    comm = _has(lines, r"snmp-server community ")
-    rw = [l for l in comm if re.search(r"\bRW\b", l, re.I)]
+    comm = _communities(lines, plat)
+    rw = [l for l in comm if re.search(r"\bRW\b" + (r"|\bgroup (network|vdc)-admin\b" if plat == NXOS else ""), l, re.I)]
     if rw:
         return f"read-write community: {_q(rw[0])}"
-    weak = [l for l in comm if re.match(r"snmp-server community (public|private)\b", l, re.I)]
+    weak = [l for l in comm if re.search(r" community (public|private)(\s|$)", l, re.I)]
     if weak:
         return f"well-known community: {_q(weak[0])}"
+    if any("*****" in l for l in comm):
+        return ("na", f"{_n(comm, 'community', 'communities')}; whether one is public or private cannot be told, {ASA_HIDES}")
+    if plat == ASA:
+        comm = comm + _masked_hosts(lines)
     if _masked_snmp(comm):
         return ("na", f"{_n(comm, 'community', 'communities')}; whether one is public, private or read-write cannot be told, {MASKED}")
     return None
@@ -113,6 +126,11 @@ def _masked_snmp(comm):
     return any("<masked>" in l for l in comm)
 
 
+def _masked_hosts(lines):
+    """An ASA's SNMP host lines in a masked backup: the mask hides everything after the interface."""
+    return _has(lines, r"snmp-server host \S+ <masked>")
+
+
 def enable_password(lines, plat, masked):
     if plat == ASA:
         return ("na", NOT_HERE)
@@ -120,10 +138,10 @@ def enable_password(lines, plat, masked):
 
 
 def vty_login(lines, plat, masked):
-    if plat == ASA:
+    if plat in (ASA, NXOS):                     # NX-OS has no login line: a login is always asked for
         return ("na", NOT_HERE)
-    bad = [head for head, body in _blocks(lines, "line vty") if not any(re.match(r"login\b", b) for b in body) or "no login" in body]
-    aaa = bool(_has(lines, r"aaa new-model$")) or plat == NXOS
+    aaa = bool(_has(lines, r"aaa new-model$"))  # with it on, IOS prints no login line for the default method
+    bad = [head for head, body in _blocks(lines, "line vty") if "no login" in body or not (aaa or _in(body, r"login\b"))]
     if bad:
         return f"no login on {', '.join(bad)}" + ("" if aaa else "; aaa new-model is off")
     return None if aaa else "aaa new-model is off"
@@ -143,6 +161,9 @@ def type7(lines, plat, masked):
 def ssh2(lines, plat, masked):
     if plat == NXOS:
         return ("na", NOT_HERE)
+    ver = _has(lines, r"ASA Version \d+\.\d+") if plat == ASA else []
+    if ver and tuple(map(int, re.findall(r"\d+", ver[0])[:2])) >= (9, 16):      # version 1 and the command are gone from 9.16
+        return None
     want = r"ssh version 2$" if plat == ASA else r"ip ssh version 2$"
     return None if _has(lines, want) else ("ssh version 2 is not set" if plat == ASA else "ip ssh version 2 is not set")
 
@@ -158,8 +179,12 @@ def exec_timeout(lines, plat, masked):
         if not head.startswith(("line con", "line vty", "line aux")):
             continue
         et = [b for b in body if b.startswith("exec-timeout")]
-        if et and re.match(r"exec-timeout 0( 0)?$", et[0]):             # no line at all: the default, 10 minutes
+        m = et and re.match(r"exec-timeout (\d+)(?: (\d+))?$", et[0])     # no line at all: the default, 10 minutes
+        secs = int(m[1]) * 60 + int(m[2] or 0) if m else 600
+        if not secs:
             bad.append(f"{head}: {_q(et[0])} never times out")
+        elif secs > 600:
+            bad.append(f"{head}: {_q(et[0])} is over 10 minutes")
     return "; ".join(bad) or None
 
 
@@ -169,7 +194,9 @@ def banner(lines, plat, masked):
 
 def logging_host(lines, plat, masked):
     rx = {NXOS: r"logging server ", ASA: r"logging host "}.get(plat, r"logging (host |\d)")
-    return None if _has(lines, rx) else "no logging host"
+    if not _has(lines, rx):
+        return "no logging host"
+    return "logging host is set but logging enable is not, so nothing is sent" if plat == ASA and not _has(lines, r"logging enable$") else None
 
 
 def ntp(lines, plat, masked):
@@ -192,10 +219,16 @@ def services(lines, plat, masked):
 
 
 def snmp_acl(lines, plat, masked):
-    comm = _has(lines, r"snmp-server community ")
+    if plat == ASA:                             # an ASA answers only the hosts it names
+        return ("na", NOT_HERE)
+    comm = _communities(lines, plat)
     if _masked_snmp(comm):
         return ("na", f"{_n(comm, 'community', 'communities')}; whether each has an access list cannot be told, {MASKED}")
-    loose = [l for l in comm if not re.search(r"\b(RO|RW)\s+\S+\s*$", l, re.I)]
+    if plat == NXOS:
+        listed = {l.split()[2] for l in _has(lines, r"snmp-server community \S+ use-(ipv[46])?acl ")}
+        loose = [l for l in comm if l.split()[2] not in listed]
+    else:
+        loose = [l for l in comm if not re.match(r"snmp-server community \S+ (view \S+ )?(RO|RW)\s+\S", l, re.I)]
     return f"{len(loose)} of {len(comm)} without an access list: {_q(loose[0])}" if loose else None
 
 
@@ -211,6 +244,8 @@ def access_class(lines, plat, masked):
 def lockout(lines, plat, masked):
     if plat == NXOS:
         return ("na", NOT_HERE)
+    if plat != ASA and _has(lines, r"login block-for \d"):
+        return None
     return None if _has(lines, r"aaa local authentication attempts max-fail \d") else "aaa local authentication attempts max-fail is not set"
 
 
@@ -219,8 +254,10 @@ def accounting(lines, plat, masked):
 
 
 def snmp_v2c(lines, plat, masked):
-    comm = _has(lines, r"snmp-server community ")
+    comm = _communities(lines, plat)
     users = _has(lines, r"snmp-server user .* v3\b")
+    if plat == ASA and not comm and _masked_hosts(lines):
+        return ("na", f"whether version 1 or 2c is in use cannot be told, {MASKED}")
     return f"{_n(comm, 'community', 'communities')} (version 1 or 2c); {_n(users, 'SNMPv3 user', 'SNMPv3 users')}" if comm else None
 
 
@@ -244,6 +281,8 @@ def log_timestamps(lines, plat, masked):
 def smart_install(lines, plat, masked):
     if plat != IOS:
         return ("na", NOT_HERE)
+    if not (_switch(lines) or _has(lines, r"spanning-tree mode |switch \d+ provision ")):     # a switch with every port at its default has no switchport line
+        return ("na", NOT_SWITCH)
     return None if _has(lines, r"no vstack$") else "no vstack is not set (Smart Install is on by default on IOS switches)"
 
 
@@ -302,8 +341,11 @@ def dhcp_snooping(lines, plat, masked):
     if not _switch(lines):
         return ("na", NOT_SWITCH)
     if plat == NXOS:
-        return None if _has(lines, r"feature dhcp$") and _has(lines, r"ip dhcp snooping$") else "feature dhcp with ip dhcp snooping is not set"
-    return None if _has(lines, r"ip dhcp snooping$") else "ip dhcp snooping is not set"
+        if not (_has(lines, r"feature dhcp$") and _has(lines, r"ip dhcp snooping$")):
+            return "feature dhcp with ip dhcp snooping is not set"
+    elif not _has(lines, r"ip dhcp snooping$"):
+        return "ip dhcp snooping is not set"
+    return None if _has(lines, r"ip dhcp snooping vlan ") else "ip dhcp snooping is on but ip dhcp snooping vlan is not set, so no VLAN is covered"
 
 
 def arp_inspection(lines, plat, masked):
@@ -365,7 +407,13 @@ def vlan1(lines, plat, masked):
 def acl_any(lines, plat, masked):
     if plat != ASA:
         return ("na", NOT_HERE)
-    hits = _has(lines, r"access-list \S+ (extended )?permit ip any[46]? any[46]?\s*$")
+    inside = {b.split()[1] for _h, body in _blocks(lines, "interface ") if "security-level 100" in body for b in _in(body, r"nameif \S")}
+    used = set()                                # the lists applied anywhere but to an inside interface, where permitting everything out is usual
+    for g in _has(lines, r"access-group \S+ "):
+        w = g.split()
+        if not (len(w) >= 5 and w[3] == "interface" and w[4] in inside):
+            used.add(w[1])
+    hits = [l for l in _has(lines, r"access-list \S+ (extended )?permit ip any[46]? any[46]?(\s|$)") if l.split()[1] in used and not re.search(r"\binactive\b", l)]
     return f"{_n(hits, 'line permits', 'lines permit')} everything: {_q(hits[0])}" if hits else None
 
 
@@ -396,7 +444,7 @@ RULES = [
     ("type 7", "Type 7 passwords, or service password-encryption off", WARN, type7),
     ("type 5", "Type 5 (MD5) secrets", WARN, type5),
     ("ssh version", "SSH not forced to version 2", WARN, ssh2),
-    ("exec-timeout", "exec-timeout 0 on console or VTY lines", WARN, exec_timeout),
+    ("exec-timeout", "exec-timeout never or over 10 minutes on console or VTY lines", WARN, exec_timeout),
     ("access-class", "VTY lines without an access-class", WARN, access_class),
     ("lockout", "No lockout after failed logins", WARN, lockout),
     ("accounting", "No AAA accounting", WARN, accounting),
@@ -464,16 +512,17 @@ def findings(text, platform, off=(), vendor="cisco"):
             continue
         got = test(doc, plat, masked)
         if got is None:
-            out.append((key, OK, "not found"))
-        elif isinstance(got, tuple):
-            out.append((key, NA, got[1]))
+            out.append((key, OK, KEPT))
+        elif isinstance(got, tuple):                       # ("na", reason), or ("warn", reason) from a rule that is a FAIL only at its worst
+            out.append((key, WARN if got[0] == "warn" else NA, got[1]))
         else:
             out.append((key, sev, got))
     return out
 
 
 def scan(dev):
-    """The hardening rows of one device: one per rule over its newest stored backup, or one row saying why there are none."""
+    """The hardening rows of one device: one per rule that applies to it, over its newest stored backup, or one row saying why there
+    are none. A rule for another platform (NOT_HERE, NOT_SWITCH) has no row; one that applies but cannot be told keeps its N/A."""
     name, org = dev["name"], dev.get("org")
     row = lambda check, status, message="": Result(name, check, status, "", message, org=org)
     group = BY_VENDOR.get(dev.get("vendor") or "")
@@ -488,6 +537,7 @@ def scan(dev):
         taken, snap = db.device_settings(dev)
         if not snap:
             return [row(PREFIX.rstrip(": "), NA, NO_SETTINGS)]
+        snap = {**snap, "product": db.software_of(dev)["version"]}      # the edition decides some defaults
         text, taken, noun = json.dumps(snap), (taken or "")[:16], "read"
     else:
         latest = backup.latest(dev.get("key") or name)
@@ -500,4 +550,4 @@ def scan(dev):
     except ValueError:
         return [row(PREFIX.rstrip(": "), NA, UNREADABLE.format(group[2]))]
     return [row(PREFIX + LABELS[key], status, f"{message} ({noun} {taken})" if status in (WARN, FAIL) and taken else message)
-            for key, status, message in found]
+            for key, status, message in found if message not in (NOT_HERE, NOT_SWITCH)]

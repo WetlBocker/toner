@@ -8,7 +8,9 @@ import re
 from drivers.base import FAIL, WARN
 
 UNREAD = object()
-KEEP = 26100                    # Windows 11 24H2 and Server 2025: signing is required and TLS 1.0 and 1.1 are off when nothing is set
+KEEP = 26100                    # Windows 11 24H2 and Server 2025: SMB signing is required when nothing is set (_signs says which way)
+TLS_KNOWN = 26200               # TLS 1.0 and 1.1 are on when nothing is set up to here (Microsoft's Schannel table); a newer build is not known
+CG_DEFAULT = "Windows turns this on by itself on this version when the hardware allows it; Toner does not read whether it is running."
 
 
 def parse(text):
@@ -57,13 +59,25 @@ def smb1(o, plat, masked):
                 "SMBv1 is on: remove the FS-SMB1 feature, or set LanmanServer\\Parameters\\SMB1 to 0 and mrxsmb10\\Start to 4")
 
 
+def _signs(o, who):
+    """Whether SMB signing is required when nothing is set: from build 26100 what a computer sends, and on Windows 11 but not on Server
+    what it receives; Home requires neither. None when the build, or for `server` the edition, is not known."""
+    build, product = _build(o), str(o.get("product") or "").lower()
+    if build is None:
+        return None
+    if build < KEEP or product.endswith(" home") or " home " in product:
+        return False
+    return True if who == "client" else "server" not in product if product else None
+
+
 def smb_signing(o, plat, masked):
-    bad, unread, build = [], False, _build(o)
+    bad, unread = [], False
     for who, name in (("server", "SmbServerSigning"), ("client", "SmbClientSigning")):
         v = _reg(o, name)
-        if v is None and build is None or v is UNREAD:
+        required = v if v is UNREAD else v != 0 if v is not None else _signs(o, who)
+        if required is UNREAD or required is None:
             unread = True
-        elif (v == 0) if v is not None else build < KEEP:
+        elif not required:
             bad.append(who)
     return _out(bad, unread, f"RequireSecuritySignature is off on {', '.join(bad)}: set Microsoft network {', '.join(bad)}: Digitally sign communications (always) to Enabled")
 
@@ -78,7 +92,8 @@ def ntlm(o, plat, masked):
     if v is UNREAD:
         return _na()
     v = 3 if v is None else v
-    return f"LmCompatibilityLevel {v}: set Network security: LAN Manager authentication level to Send NTLMv2 response only. Refuse LM & NTLM (5)" if v < 5 else None
+    message = f"LmCompatibilityLevel {v}: set Network security: LAN Manager authentication level to Send NTLMv2 response only. Refuse LM & NTLM (5)"
+    return None if v >= 5 else ("warn", message) if v >= 3 else message            # 3, the default, already sends NTLMv2 only
 
 
 def lsa_protection(o, plat, masked):
@@ -95,8 +110,8 @@ def wdigest(o, plat, masked):
 
 def credential_guard(o, plat, masked):
     from core import hardening
-    dc, joined = o.get("dc"), o.get("joined")
-    if dc is True or joined is False:
+    dc, joined, product, build = o.get("dc"), o.get("joined"), str(o.get("product") or "").lower(), _build(o) or 0
+    if dc is True or joined is False or re.search(r"windows \d+ (pro|home)\b", product):       # those editions do not have it
         return ("na", hardening.NOT_HERE)
     pol, lsa = _reg(o, "CredGuardPolicy"), _reg(o, "CredGuardLsa")
     if dc is None or joined is None:
@@ -105,6 +120,8 @@ def credential_guard(o, plat, masked):
         return None
     if pol is UNREAD or lsa is UNREAD:
         return _na()
+    if pol is None and lsa is None and build >= (KEEP if "server" in product else 22621 if re.search(r"enterprise|education", product) else 10 ** 9):
+        return _na(CG_DEFAULT)
     return f"LsaCfgFlags is {pol if pol is not None else lsa if lsa is not None else 'not set'}: turn on Credential Guard Configuration (Device Guard policy)"
 
 
@@ -214,7 +231,9 @@ def tls(o, plat, masked):
         v = _reg(o, name)
         if v is None and build is None or v is UNREAD:
             unread = True
-        elif (v != 0) if v is not None else build < KEEP:               # a DWORD of 2^31 or more can read negative
+        elif v is None and build > TLS_KNOWN:
+            unread = True
+        elif v != 0:                                                    # a DWORD of 2^31 or more can read negative; not set is on
             bad.append(ver)
     return _out(bad, unread, f"{', '.join(bad)} on: set Enabled to 0 under " + " and ".join(f"SCHANNEL\\Protocols\\{v}\\Server" for v in bad))
 

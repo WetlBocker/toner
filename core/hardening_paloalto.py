@@ -1,8 +1,11 @@
 """Palo Alto hardening rules over a PAN-OS XML export (Palo Alto's administrative-access best practices). Rules get the
 parsed document root. A masked backup holds `<masked>` inside elements, which is not XML, so it is escaped first."""
+import re
 import xml.etree.ElementTree as ET
 
 from drivers.base import FAIL, WARN
+
+OUTSIDE = re.compile(r"(?i)untrust|outside|internet|external|^wan$")          # a zone's name is all a configuration says about where it faces
 
 
 def parse(text):
@@ -56,8 +59,10 @@ def rule_any(root, plat, masked):
     bad = []
     for r in root.findall(".//rulebase/security/rules/entry"):
         members = {t: [m.text for m in r.findall(f"{t}/member")] for t in ("from", "to", "source", "destination", "application", "service")}
-        if all(v == ["any"] for v in members.values()) and (r.findtext("action") or "").strip() == "allow" and (r.findtext("disabled") or "").strip() != "yes":
-            bad.append(f"rule {r.get('name')}: any to any, allow")
+        frm, svc = members.pop("from"), members.pop("service")
+        outside = [z for z in frm if z and OUTSIDE.search(z)]
+        if (frm == ["any"] or outside) and svc in (["any"], ["application-default"]) and all(v == ["any"] for v in members.values()) and (r.findtext("action") or "").strip() == "allow" and (r.findtext("disabled") or "").strip() != "yes":
+            bad.append(f"rule {r.get('name')}: " + (f"everything from zone {', '.join(outside)}, allow" if outside else "any to any, allow"))
     return "; ".join(bad) or None
 
 
