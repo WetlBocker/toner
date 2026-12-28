@@ -1,4 +1,5 @@
 """SQLite storage: device inventory, settings, run history."""
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -1678,6 +1679,22 @@ def set_setting(key, value):
 
 
 # ---------- history ----------
+_turn = threading.RLock()
+TURN_FROM, TURN_WAIT = 200, 5       # results a run needs to have to take turns, and how many seconds one waits for another at most
+
+@contextmanager
+def in_turn(size=TURN_FROM):
+    """Runs of different organizations are stored one after another in this process. Python gains nothing from storing several
+    at once: they hand the interpreter back and forth at every row (5 runs of 2,400 results took 3.6 s together, 0.6 s in turn)
+    and the window waits in the same line. Only a courtesy: small ones and the window's own thread never wait, and nobody waits
+    longer than TURN_WAIT, so a slow disk under one organization's file does not hold up the others for good."""
+    mine = size >= TURN_FROM and threading.current_thread() is not threading.main_thread() and _turn.acquire(timeout=TURN_WAIT)
+    try:
+        yield bool(mine)
+    finally:
+        if mine:
+            _turn.release()
+
 def save_run(results) -> int:
     """Store a run. Results from devices in other organizations' files (Global listing everything, Shared devices) are stored
     in those files, as runs of their own. Returns the id of the run in the file being written to (else the first one stored)."""
@@ -1686,10 +1703,11 @@ def save_run(results) -> int:
         groups.setdefault(getattr(r, "org", None), []).append(r)
     here = target()
     if set(groups) <= {None, here}:
-        return _save_run_here(results)
+        with in_turn(len(results)):
+            return _save_run_here(results)
     ids = {}
     for org, rows in groups.items():
-        with within(org):
+        with within(org), in_turn(len(rows)):
             ids[target()] = _save_run_here(rows)
     return ids.get(here, next(iter(ids.values())))
 

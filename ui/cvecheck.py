@@ -141,6 +141,9 @@ class CveCheckDialog(QDialog):
             hit, n = sum(1 for r in self.rows if r["affected"]), sum(r["affected"] for r in self.rows)
             text = (f"{n:,} affected device{'s' if n != 1 else ''} in {hit} organization{'s' if hit != 1 else ''}. Double-click one for its devices." if hit
                     else "No affected devices were found.")
+            unsure = sum(r["unsure"] for r in self.rows)
+            if unsure:
+                text += f" Toner cannot tell for {unsure:,} device{'s' if unsure != 1 else ''}."
             if self.stopped:
                 text = "Stopped. " + text
         self.info.setText(text)

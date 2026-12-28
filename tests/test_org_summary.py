@@ -224,6 +224,33 @@ db.set_home(0); service.everywhere(service.run_checks, None, False)
 for org in (acme, bolt):
     with db.within(org): check("a run of every organization redoes each one's", S.read()[1] and S.read()[0]["status"] == "OK", S.read())
 
+print("== runs that end together are stored one after another")
+import threading, time
+from drivers.base import Result
+big, small = [Result("pc2", f"c{i}", "OK", "", "") for i in range(db.TURN_FROM)], [Result("pc2", "c0", "OK", "", "")]
+done = []                                                    # (bolt only: a second SQLite library opened acme above, in this process)
+def store(org, rows, name):
+    def go():
+        with db.within(org): db.save_run(rows)
+        done.append(name)
+    t = threading.Thread(target=go); t.start(); return t
+held, free = threading.Event(), threading.Event()
+def hold():
+    with db.in_turn(): held.set(); free.wait(20)
+h = threading.Thread(target=hold); h.start(); held.wait(5)
+waits, passes = store(bolt, big, "big"), store(bolt, small, "small")
+passes.join(4)
+check("a small one does not wait for its turn", done == ["small"], done)
+with db.within(bolt): db.save_run(big); S.after_run([bolt])
+check("...and the window's own thread neither", done == ["small"] and waits.is_alive(), done)
+free.set(); waits.join(10); h.join(5)
+check("a big one is stored when it is its turn", done == ["small", "big"], done)
+keep, db.TURN_WAIT = db.TURN_WAIT, .2
+held.clear(); free.clear(); h = threading.Thread(target=hold); h.start(); held.wait(5)
+t = store(bolt, big, "late"); t.join(10)
+check("...or when the wait has been long enough", done[-1] == "late" and h.is_alive(), done)
+free.set(); h.join(5); db.TURN_WAIT = keep
+
 print("== a file from before")
 with db.within(acme):
     with db.connect() as c:

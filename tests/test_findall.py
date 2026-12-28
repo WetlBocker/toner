@@ -141,6 +141,7 @@ def answers(dev, version, cve, record, exploited):
 advisories.check_cve = answers
 db.set_setting("scan_enabled", True)
 w.go("Scanning"); w.scanning.check_cves(); c = w.scanning.cve_dialog
+check("the button says it looks in every organization", "each organization" in w.scanning.cve_btn.toolTip(), w.scanning.cve_btn.toolTip())
 check("it says every organization is checked", "Every organization" in c.prompt.text())
 c.box.setPlainText("CVE-2024-0001"); c.go.click()
 check("while it runs it can be stopped", c.halt.isVisibleTo(c) and not c.go.isEnabled())
@@ -148,7 +149,7 @@ until(lambda: not c.running() and c.go.isEnabled())
 got = [[r[k] for k in ("name", "affected", "unsure", "checked", "details")] for r in c.rows]
 check("a row for each, the most affected first, Global's own too, archived ones not", got == [["Bolt", 2, 1, 3, "CVE-2024-0001: 2"], ["Acme", 1, 2, 3, "CVE-2024-0001: 1"], ["Global", 0, 1, 2, ""]], got)
 check("...with their headings, and the sum", [c.table.model().horizontalHeaderItem(i).text() for i in range(5)] == ["Organization", "Affected", "Cannot tell", "Devices", "Details"]
-      and c.info.text() == "3 affected devices in 2 organizations. Double-click one for its devices.", c.info.text())
+      and c.info.text() == "3 affected devices in 2 organizations. Double-click one for its devices. Toner cannot tell for 4 devices.", c.info.text())
 check("each software version is asked about once, however many run it", len(asked) == len(set(asked)) == 2, asked)
 check("nothing about the devices is kept", not any("device" in r or "bolt-fw" in str(r) for r in c.rows))
 c._open(c.table.model().index(0, 0)); app.processEvents()
@@ -160,7 +161,7 @@ check("Global's row lists Global's own", {r["device"] for r in c.rows} == {"edge
 def failing(*a): raise advisories.LookupError_("NVD: did not answer")
 advisories.check_cve = failing
 c.check(); until(lambda: not c.running() and c.go.isEnabled())
-check("when a source does not answer the row says so", "NVD: did not answer" in next(r for r in c.rows if r["name"] == "Bolt")["details"] and c.info.text() == "No affected devices were found.", c.rows)
+check("when a source does not answer the row says so", "NVD: did not answer" in next(r for r in c.rows if r["name"] == "Bolt")["details"] and c.info.text().startswith("No affected devices were found. Toner cannot tell for "), c.rows)
 def slow_answer(*a): time.sleep(0.4); return advisories.OK, "Not affected", ""
 advisories.check_cve = slow_answer
 c.box.setPlainText(" ".join(f"CVE-2024-{i:04d}" for i in range(1, 9))); c.check(); QTest.qWait(200); c.halt.click()

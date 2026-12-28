@@ -51,7 +51,7 @@ class ScanningTab(ResultsTab):
             menu.addAction(text, lambda _=False, t=text, p=pattern, f=fn, o=open_after: self.export(t, p, f, o))
         self.export_btn.setMenu(menu)
         self.cve_btn = QPushButton(cvecheck.TITLE)
-        self.cve_btn.setToolTip("Checks whether the devices shown are affected by the CVEs you enter")
+        self._cve_tip()
         self.cve_btn.clicked.connect(self.check_cves)
         self.bar.insert_after(self.run_btn, self.cve_btn)
         self.cve_dialog = None
@@ -80,6 +80,13 @@ class ScanningTab(ResultsTab):
         self.charts.setVisible(self.charts_btn.isChecked())
         self.draw_charts()
         self.table.itemExpanded.connect(self._open_group)
+
+    cve_btn = None                                  # (the list is filled once before there is one)
+
+    def _cve_tip(self):
+        if self.cve_btn is not None:
+            self.cve_btn.setToolTip("Checks how many devices of each organization are affected by the CVEs you enter" if db.above_orgs()
+                                    else "Checks whether the devices shown are affected by the CVEs you enter")
 
     def check_cves(self):
         """The Check CVEs dialog, for the devices shown; kept, so a check still running carries on while it is closed."""
@@ -111,6 +118,7 @@ class ScanningTab(ResultsTab):
         return advisories.advisory_url(r.check, self._vendors.get(r.device) or self._vendors.get(r.device.split("@@")[0], ""))
 
     def repopulate(self):
+        self._cve_tip()
         devs = db.list_devices()
         self._vendors = {d["key"]: d.get("vendor") or "" for d in devs}
         self._vendors.update({d["name"]: d.get("vendor") or "" for d in devs if d["name"] not in self._vendors})

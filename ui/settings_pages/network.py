@@ -419,7 +419,7 @@ class AgentsPage(Page):
         form.add("", self.enroll, "Anyone holding the package can add a computer to Toner while this is on. Turn it off when you have installed what you need.")
         form.add("Sign-up key", row_of(self.key, self.newkey))
         form.add("Package", row_of(self.dest_label, self.dest, self.download), self.computers)
-        form.add("", self.counts)
+        form.add("Computers by organization", self.counts, wide=True)
         adv = CardForm()                                                  # what most people never change
         adv.add("Port", self.port, self.status)
         adv.add("Listen on", self.bind)

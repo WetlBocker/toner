@@ -37,6 +37,8 @@ class AgentCounts(QWidget):
         super().__init__()
         t = self.table = QTableWidget(0, len(COLS))
         t.setHorizontalHeaderLabels(COLS)
+        for c in range(len(COLS)):
+            t.horizontalHeaderItem(c).setTextAlignment((Qt.AlignmentFlag.AlignRight if c else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter)
         t.setAccessibleName("Agents by organization")
         t.verticalHeader().setVisible(False)
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -73,6 +75,8 @@ class AgentCounts(QWidget):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(i, c, item)
         fit_rows(self.table)
+        if rows:
+            self.table.setMinimumHeight(self.table.maximumHeight())            # (a page of settings is as long as what is on it)
         self.setVisible(bool(rows))
         self.totals.emit(self.sums)
 
