@@ -1,12 +1,14 @@
 """Toner from the command line: for scripts, Task Scheduler and servers without a desktop.
 
-    python cli.py run [--group "Vendor: Cisco"] [--json] [--fail-on warn|fail|error|never] [--no-notify]
-    python cli.py backup [--group ...] [--json]
-    python cli.py status [--json]
+    python cli.py run [--org ACME] [--group "Vendor: Cisco"] [--json] [--fail-on warn|fail|error|never] [--no-notify]
+    python cli.py backup [--org ...] [--group ...] [--json]
+    python cli.py status [--org ...] [--json]
     python cli.py service [--metrics-port 9108]      keep running: scheduled checks, backups and alerts
     python cli.py metrics --port 9108                serve /metrics from the stored results
 
-Exit codes for `run` follow --fail-on (default: fail): 0 all good, 1 something at or above that level, 2 nothing to check.
+run, backup and status cover every organization that is not archived, or those named with --org.
+Exit codes for `run` follow --fail-on (default: fail): 0 all good, 1 something at or above that level, 2 nothing to check. An
+organization that could not be done is told on stderr, and is a 1 too.
 """
 import argparse
 import getpass
@@ -27,20 +29,25 @@ APPROVAL = "Sign in to Toner's window once first, so an admin can approve this c
 LEVEL = {"warn": 1, "fail": 2, "error": 3, "never": 99}
 
 
+def _name(r):
+    """The device as `status` names it too: sw1, or sw1 (Acme) for an organization's."""
+    return db.label_org(db.qualified(r.device, r.org)) if r.org else r.device
+
+
 def _print_table(results):
     if not results:
         print("No results.")
         return
-    w = max(len(r.device) for r in results)
+    w = max(len(_name(r)) for r in results)
     c = max(len(r.check) for r in results)
     for r in results:
-        print(f"{r.status:<5} {r.device:<{w}}  {r.check:<{c}}  {r.value}  {r.message}".rstrip())
+        print(f"{r.status:<5} {_name(r):<{w}}  {r.check:<{c}}  {r.value}  {r.message}".rstrip())
     n = lambda s: sum(r.status == s for r in results)
     print(f"\nOK {n('OK')}  WARN {n('WARN')}  FAIL {n('FAIL')}  ERROR {n('ERROR')}")
 
 
 def _as_json(results):
-    return json.dumps([{"device": r.device, "check": r.check, "status": r.status, "value": r.value,
+    return json.dumps([{"device": _name(r), "check": r.check, "status": r.status, "value": r.value,
                         "message": r.message, "numeric": r.numeric} for r in results], indent=2)
 
 
@@ -57,6 +64,8 @@ def main(argv=None, ready=None):
             p.add_argument("--fail-on", choices=list(LEVEL), default="fail")
     st = sub.add_parser("status", help="show the latest stored results")
     st.add_argument("--json", action="store_true")
+    for p in (*(sub.choices[n] for n in ("run", "backup")), st):
+        p.add_argument("--org", action="append", default=[], metavar="NAME", help="only this organization, by its name or code; Global is one too (repeatable)")
     sv = sub.add_parser("service", help="keep running scheduled checks and backups")
     sv.add_argument("--metrics-port", type=int, default=0, help="also serve Prometheus metrics on this port")
     sv.add_argument("--metrics-bind", default="127.0.0.1")
@@ -214,24 +223,68 @@ def _duo(at):
         dirsignin.duo_code(at, getpass.getpass("Duo code: "))
 
 
+def _orgs(names):
+    """The organizations named with --org, or all that are not archived; None after saying on stderr which name is wrong."""
+    if not names:
+        return db.each_org()
+    out, rows = [], db.org_rows()
+    for name in names:
+        n = name.strip().lower()
+        row = next((r for r in rows if r["code"].lower() == n), None) or next((r for r in rows if r["name"].lower() == n), None)
+        if row is None and n != "global":
+            print(f"Unknown organization: {name}\nAvailable: " + ", ".join(["Global"] + [f"{r['name']} ({r['code']})" for r in rows if not r["archived"]]), file=sys.stderr)
+            return None
+        if row and row["archived"]:
+            print(f"{row['name']} is archived. Restore it in Settings > Organizations first.", file=sys.stderr)
+            return None
+        org = row["id"] if row else db.GLOBAL
+        if org not in out:
+            out.append(org)
+    return out
+
+
+def _groups(orgs):
+    """The groups that any of these organizations has."""
+    out = set()
+    for org in orgs:
+        try:
+            with db.within(org):
+                out |= set(db.own_labels())
+        except Exception:
+            continue                           # (it is told when its turn comes)
+    return out
+
+
+def _say_failed(failed):
+    for org, e in failed:
+        print(f"{db.org_name(org)}: {type(e).__name__}: {e}", file=sys.stderr)
+
+
 def _run(a, ready=None):
     if ready:
         ready()                                # the caller's own database work, which needs the vault open
     db.init()
 
+    if a.cmd in ("run", "backup", "status"):
+        orgs = _orgs(getattr(a, "org", []))
+        if orgs is None:
+            return 2
+
     if a.cmd in ("run", "backup"):
-        with db.everywhere():
-            known = set(db.group_labels())
+        known = _groups(orgs) | {db.ALL_DEVICES} if a.group else set()
         bad = [g for g in a.group if g not in known]
         if bad:
             print("Unknown group(s): " + ", ".join(bad) + "\nAvailable: " + ", ".join(sorted(known - {db.ALL_DEVICES})), file=sys.stderr)
             return 2
         fn = service.run_checks if a.cmd == "run" else service.run_backups
-        results = service.everywhere(fn, a.group, do_notify=not a.no_notify)
+        results, failed = service.everywhere(fn, a.group, do_notify=not a.no_notify, orgs=orgs)
         if a.json:
             print(_as_json(results))
         else:
             _print_table(results)
+        _say_failed(failed)
+        if failed:
+            return 1
         if not results:
             return 2
         if a.cmd == "run":
@@ -240,11 +293,17 @@ def _run(a, ready=None):
         return 1 if any(r.status == "ERROR" for r in results) else 0
 
     if a.cmd == "status":
-        with db.everywhere():
-            health = db.device_health()
-        rows = [{"device": db.label_org(n), "status": v["status"], "checks": v["checks"], "checked": v["at"],
-                 "problems": [{"check": c, "status": s, "message": m} for c, s, m in v["problems"]]}
-                for n, v in sorted(health.items())]
+        rows, failed = [], []
+        for org in orgs:                       # one file at a time, keeping only what is printed
+            try:
+                with db.within(org):
+                    health = db.own_health()
+            except Exception as e:
+                failed.append((org, e))
+                continue
+            rows += [{"device": db.label_org(db.qualified(n, org)), "status": v["status"], "checks": v["checks"], "checked": v["at"],
+                      "problems": [{"check": c, "status": s, "message": m} for c, s, m in v["problems"]]} for n, v in health.items()]
+        rows.sort(key=lambda r: r["device"])
         if a.json:
             print(json.dumps(rows, indent=2))
         else:
@@ -254,7 +313,8 @@ def _run(a, ready=None):
                     print(f"        {p['status']:<5} {p['check']}  {p['message']}")
             if not rows:
                 print("No results yet. Run: python cli.py run")
-        return 0 if all(r["status"] in ("OK", "WARN") for r in rows) else 1
+        _say_failed(failed)
+        return 0 if not failed and all(r["status"] in ("OK", "WARN") for r in rows) else 1
 
     if a.cmd == "metrics":
         srv = service.MetricsServer(a.port, a.bind)

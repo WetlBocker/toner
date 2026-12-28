@@ -191,12 +191,56 @@ with db.within(acme):
     check("whats_on_screen: the snapshot handed in, masked", json.loads(text)["selected_device"]["name"] == "core-sw1" and PW not in text and "****" in text)
     check("whats_on_screen with nothing captured says so", "Nothing was captured" in T.run("whats_on_screen", {}, None))
     check("read what is on screen is audited", "read what is on screen" in [e["detail"] for e in audit.recent(5)])
+    many = tuple(f"secret-{i}-x" for i in range(20000)) + ("secret-1", "p\nq")
+    t0 = time.monotonic(); got = T.masked({"a": ["on secret-19999-x now", {"b": "secret-1-x secret-1 http://me:pw@host/"}], "n": 7, "k": ("p\nq",)}, many)
+    check("masking: every secret, the longest first, the numbers as they are", got == {"a": ["on **** now", {"b": "**** **** http://me:****@host/"}], "n": 7, "k": ["****"]}, got)
+    t0 = time.monotonic(); T.masked([{"name": f"sw{i}", "host": "10.0.0.1"} for i in range(1000)], many)
+    check("...quickly with a large vault", time.monotonic() - t0 < 2, time.monotonic() - t0)
     check("an unknown tool is answered, not raised", "no tool called" in T.run("bogus", {}))
     check("steps read as the panel shows them", T.BY_NAME["device_history"].step({"device": "core-sw1"}) == "Reading core-sw1's history…" and T.BY_NAME["whats_on_screen"].step({}) == "Reading what is on screen…")
-    check("every tool has a name, a description, an object schema and a step", all(t.schema["type"] == "object" and t.description and t.step({}) for t in T.TOOLS) and len(T.TOOLS) == 14)
+    check("every tool has a name, a description, an object schema and a step", all(t.schema["type"] == "object" and t.description and t.step({}) for t in T.TOOLS) and len(T.TOOLS) == 16)
     with db.within(globex):
         r = json.loads(T.run("list_devices", {}))
         check("another organization sees none of these devices", r["count"] == 0)
+
+print("== Global: every organization's summary, and which one a device is in")
+from core import jobs, orgsummary
+shut = orgs.create("Shut Down Inc", "SHUT")
+with db.within(shut): dev("shut-sw")
+orgs.set_archived(shut, True)
+with db.within(globex):
+    dev("glx-core", location="Dallas"); db.save_run([Result("glx-core", "connection", "ERROR", "", f"timed out ({PW})")]); orgsummary.update()
+with db.within(acme): orgsummary.update()
+ACROSS = {"list_organizations", "find_device"}
+names = lambda: {t.name for t in T.offered()}
+with db.within(acme):
+    check("in an organization neither is offered, run or named", not ACROSS & names() and all("no tool called" in T.run(n, {"text": "glx"}) for n in ACROSS) and T.ACROSS not in T.what_it_sees() and "find which" not in agent.system_prompt(acme))
+    check("...and a device of another is only not there", "find_device" not in T.run("device_details", {"device": "glx-core"}))
+with db.within(0):
+    check("in Global both are, and the page and the instructions say so", ACROSS <= names() and T.what_it_sees()[0] == T.ACROSS and "find which organization a device is in" in agent.system_prompt(0))
+    text = T.run("list_organizations", {}); r = json.loads(text); by = {o["name"]: o for o in r["organizations"]}
+    first = r["organizations"][0]
+    check("the summaries, the worst first, the archived one left out", r["count"] == 2 and first["name"] == "Globex" and first["status"] == "ERROR" and first["down"] == 1 and "Shut" not in text, r)
+    check("...with their problems and last run, and masked", "glx-core" in first["worst_problems"][0] and first["last_run"] and PW not in text and "****" in text, first)
+    check("...what the Overview counts", by["Acme Charter Schools"]["failing"] == 1 and by["Acme Charter Schools"]["devices"] == 2, by)
+    real_glance, jobs.glance = jobs.glance, lambda now=None: {"late": True, "kind": "checks", "state": "running", "done": 3, "total": 9}
+    r = json.loads(T.run("list_organizations", {})); by = {o["name"]: o for o in r["organizations"]}
+    check("late checks: a green one is Overdue, a worse one keeps its status", by["Globex"]["status"] == "ERROR" and by["Globex"]["now"] == "checks running, 3 of 9" and orgsummary.shown({"status": "OK"}, True) == "Overdue", by)
+    jobs.glance = real_glance
+    keep, T.PROBLEMS_LIMIT = T.PROBLEMS_LIMIT, 40
+    r = json.loads(T.run("list_organizations", {})); T.PROBLEMS_LIMIT = keep
+    check("too much to tell: the counts stay, the problems of the rest are left out and it says so", "worst_problems" not in r["organizations"][-1] and "left out" in r["organizations"][-1]["note"] and r["organizations"][-1]["devices"] == 2, r)
+    r = json.loads(T.run("find_device", {"text": "dallas glx"}))
+    check("find_device says which organization to pick", [(d["organization"], d["name"]) for d in r["devices"]] == [("Globex", "glx-core")] and "sidebar" in r["note"], r)
+    check("...nothing of an archived one, and it says when there is nothing", json.loads(T.run("find_device", {"text": "shut-sw"}))["count"] == 0 and "Say what" in T.run("find_device", {}))
+    T.FOUND_LIMIT, keep = 1, T.FOUND_LIMIT
+    r = json.loads(T.run("find_device", {"text": "cisco"})); T.FOUND_LIMIT = keep
+    check("...so many at most", r["count"] == 1 and r["cut"] is True, r)
+    check("the other tools still know Global's own only, and say where to look", "find_device" in T.run("device_details", {"device": "glx-core"}) and "No device called" in T.run("device_details", {"device": f"glx-core@@{globex}"}))
+    said = [e["detail"] for e in audit.recent(20)]
+    check("both are in the audit log", "read the organizations' summaries" in said and "looked for dallas glx in every organization" in said, said)
+with db.within(globex): db.delete_device(db.list_devices()[0]["id"])
+orgs.remove(shut)
 
 print("== the turn loop with a scripted provider")
 class Scripted(providers.Provider):
@@ -238,7 +282,7 @@ check("the steps read as approved", [p for k, p in events if k == "tool"] == ["R
 check("done carries the text, model, tokens summed over both rounds and the cost", done["text"].strip() == "core-sw1 is failing on CPU." and done["tokens_in"] == 2000 and done["tokens_out"] == 200 and abs(done["cost"] - prices.cost("claude-opus-5-5", 2000, 200)) < 1e-9 and done["priced"] and done["note"] == "")
 sys_prompt, hist1, toolnames = prov.seen[0]
 check("the system prompt names the organization but carries no clock (Claude binds thinking to it); every tool is offered", "Acme Charter Schools" in sys_prompt and time.strftime("%Y") not in sys_prompt
-      and ":" not in sys_prompt.split("Each question")[0][-60:] and set(toolnames) == set(T.BY_NAME) - {"run_commands"})
+      and ":" not in sys_prompt.split("Each question")[0][-60:] and set(toolnames) == set(T.BY_NAME) - {"run_commands"} - T.FROM_GLOBAL)
 check("the date and time go with each question instead", hist1[0]["content"].startswith("Asked on ") and time.strftime("%Y") in hist1[0]["content"] and hist1[0]["content"].endswith("\nWhat is wrong with core-sw1?"))
 check("asked twice, the system prompt is the same text", agent.system_prompt(acme) == sys_prompt)
 hist2 = prov.seen[1][1]

@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QSplitter, QStackedWidget, QStatusBar, QSystemTrayIcon, QVBoxLayout, QWidget
-from core import agents, audit, checks, db, demarc, dircheck, display, legacyssh, notify, paths, perms, reports, roles, session, sessionlog, sessions, threads, trends, trust, tunnel, updates
+from core import agents, audit, checks, db, demarc, dircheck, display, legacyssh, notify, paths, perms, reports, roles, schedreports, session, sessionlog, sessions, threads, trust, tunnel, updates
 from ui import theme
 from ui.about import AboutTab
 from ui.configs import ConfigsTab
@@ -1047,24 +1047,10 @@ class Main(QMainWindow):
         QTimer.singleShot(1000, self, lambda: None if db.in_global() and self.scheduler.scanning_now() else self.scanning.reload())
 
     def do_housekeeping(self):
-        from core import scanreports, scansched
-        from ui import viewonly
-        # Each report on its own: one that fails (a full folder) is logged and tried again next time (every 30 minutes, as the service
-        # retries each tick), and never stops another report, the scheduled scan or the certificate check.
-        def scan_waits():      # the scan reports wait for a scheduled scan that is due or still running, and are the schedule's owner's to make
-            return not scheduler._ours() or scansched.scan_due() or self.scheduler.scanning_now()
-        made = [("Trend report", trends.due, trends.generate_scheduled)] + [
-            (label, lambda r=r: not scan_waits() and scanreports.due(r), lambda r=r: scanreports.generate_scheduled(r)) for r, (label, _t, _w) in scanreports.KINDS.items()]
-        for label, due, generate in made:
-            try:
-                # an archived organization is only looked at: no report of its own, and Global's are made meanwhile as if Global was picked
-                with db.everywhere() if viewonly.looking() else db.within(None):
-                    path = generate() if due() else ""
-                    if path:
-                        log.info("%s saved to %s", label, path)
-                        audit.log(f"{label.lower()} made", path)
-            except Exception:
-                log.exception("%s failed", label.lower())
+        # The reports that are due, every organization's, on a thread of their own (core/schedreports.py). Those of a scan wait for a
+        # scheduled one that is due or still running.
+        from core import scansched
+        schedreports.start(scans=lambda: not scansched.scan_due() and not self.scheduler.scanning_now())
         try:
             if agents.running():
                 agents.check_cert()
@@ -1236,6 +1222,7 @@ class Main(QMainWindow):
         self.settings.shutdown()
         self.dashboard.org_board.shutdown()    # the organizations' summaries still being worked out wait for the next start
         self.scheduler.shutdown()
+        schedreports.stop()            # a report being made: the others of its round are made after the next start
         if getattr(self, "_soon_timer", None) is not None:
             self._soon_timer.stop()
         agents.stop()

@@ -48,11 +48,16 @@ end-of-life date), say so, answer from what you know with the date your knowledg
 Settings > AI."""
 
 
+GLOBAL_SCOPE = (" (Global: the devices here are its own and the Shared ones. Of each organization you can read a short summary, and you can find which "
+                "organization a device is in; anything more about an organization's devices is seen only after the person picks that organization in "
+                "Toner's sidebar, so say which one to pick)")
+
+
 def system_prompt(org):
     """The same text for the whole conversation: Claude binds its thinking blocks to the system prompt, the tools and the earlier
     messages, so nothing that changes (the clock) may be in here. The time goes with each question instead."""
     name = db.org_name(org)
-    scope = " (Global: its own and Shared devices only. An organization's devices are seen by picking it in Toner's sidebar)" if not org else ""
+    scope = GLOBAL_SCOPE if not org and db.org_rows() else ""
     return SYSTEM.format(org=name, scope=scope, ability=CAN_RUN if AI.commands_allowed() else READ_ONLY,
                          internet=CAN_SEARCH if AI.search_allowed() else NO_INTERNET)
 

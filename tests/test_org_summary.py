@@ -165,7 +165,7 @@ with db.within(acme):
 
 with db.within(acme):
     run(fw=[DOWN]); acks.clear("fw"); S.update(); db.get_setting("acks")
-    import sqlite3
+    from core.sqldb import sqlite3                           # (the one Toner uses: a second SQLite in one process upsets the locks of the first)
     raw = sqlite3.connect(db.db_path())                      # another program acknowledges it: this one's settings in memory don't know yet
     raw.execute("INSERT INTO settings(key, value) VALUES('acks', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (json.dumps({"fw": {"sig": {"connection": 3}, "until": "", "at": "2026-12-28 09:00:00", "by": ""}}),)); raw.commit(); raw.close()

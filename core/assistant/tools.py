@@ -12,12 +12,14 @@ import json
 import os
 from datetime import datetime
 
-from core import audit, backup, cmdrun, db, display, sealedfile, sessionlog
+from core import audit, backup, cmdrun, db, display, findall, jobs, orgsummary, sealedfile, sessionlog
 from core import firmware as fw
 
 TEXT_LIMIT = 60_000            # characters of one backup or log handed over (the rest is said to be cut)
 ROW_LIMIT = 400                # rows of one list handed over
 SCREEN_LIMIT = 20_000          # characters of text from the screen
+PROBLEMS_LIMIT = 30_000        # characters of problems in the list of organizations (those after that have their counts only)
+FOUND_LIMIT = 50               # devices find_device hands over
 COMMAND_LIMIT = 10             # commands in one run_commands call
 COMMAND_SECONDS = 60           # each command's time to answer
 
@@ -94,14 +96,28 @@ def mask(text, values=None):
 
 
 def masked(obj, values=None):
-    """A copy of a result (dict, list, str) with every string masked."""
+    """A copy of a result (dict, list, str) with every string masked. Which secrets are in it at all is found once for the whole of it:
+    a vault can hold 50,000, and trying each on every string of a device list took half a minute."""
+    text = "\n".join(_strings(obj))
+    here = tuple(v for v in (secrets() if values is None else values) if v and v in text)
+
+    def copy(o):
+        if isinstance(o, str):
+            return mask(o, here)
+        if isinstance(o, dict):
+            return {k: copy(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [copy(v) for v in o]
+        return o
+    return copy(obj)
+
+
+def _strings(obj):
     if isinstance(obj, str):
-        return mask(obj, values)
-    if isinstance(obj, dict):
-        return {k: masked(v, values) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [masked(v, values) for v in obj]
-    return obj
+        yield obj
+    elif isinstance(obj, (dict, list, tuple)):
+        for v in obj.values() if isinstance(obj, dict) else obj:
+            yield from _strings(v)
 
 
 # ---------------------------------------------------------------- helpers
@@ -109,7 +125,8 @@ def _find(name):
     devs = db.list_devices()                      # (not db.find_device: a name such as sw1@@4 would lead it to another organization's)
     dev = next((d for d in devs if d["key"] == name), None) or next((d for d in devs if d["name"] == name), None)
     if dev is None:
-        raise ToolError(f"No device called '{name}' in this organization. Use list_devices to see the names.")
+        raise ToolError(f"No device called '{name}' in this organization. Use list_devices to see the names" +
+                        (", or find_device to see which organization has it." if _over_orgs() else "."))
     return dev
 
 
@@ -154,7 +171,58 @@ def _cut(text, limit=TEXT_LIMIT):
     return text[:limit] + f"\n[cut: showing the first {limit:,} of {len(text):,} characters]", True
 
 
+def _over_orgs():
+    """Whether the question was asked in Global, with organizations below it: the only place that hears about more than one."""
+    return db.target() == db.GLOBAL and bool(db.org_rows())
+
+
 # ---------------------------------------------------------------- the tools
+def list_organizations(args):
+    """What Global's Overview shows: the short summary each organization keeps of itself, and how its checks are going. Its devices are
+    not read."""
+    out, left = [], PROBLEMS_LIMIT
+    for row in db.org_rows():
+        if row["archived"]:
+            continue
+        one = {"name": row["name"], "code": row["code"]}
+        out.append(one)
+        try:
+            with db.within(row["id"]):
+                (s, matches), job = orgsummary.read(), jobs.glance()
+        except Exception:
+            one["note"] = "Its data could not be read."
+            continue
+        if s is None:
+            one["note"] = "Its summary has not been worked out yet: Global's Overview does that."
+            continue
+        one.update(status=orgsummary.shown(s, job["late"]), devices=s["devices"], enabled=s["enabled"], down=s["down"], failing=s["failing"],
+                   warned=s["warned"], last_run=s["last_run"], worst_problems=[
+                       f"{p['device']}: {display.check_name(p['check'])}: {p['message']}" + (f" (since {p['since']})" if p.get("since") else "") for p in s["problems"]])
+        if not matches:
+            one["note"] = "Something has changed since this summary was made."
+        if job["state"]:
+            one["now"] = f"{job['kind']} {job['state']}" + (f", {job['done']} of {job['total']}" if job["total"] else "")
+    out.sort(key=lambda o: (-orgsummary.RANK.get(o.get("status"), -2), o["name"].lower()))
+    for one in out:                                       # the worst first, so what is left out is about the best of them
+        left -= sum(map(len, one.get("worst_problems", ())))
+        if left < 0 and one.pop("worst_problems", None):
+            one["note"] = "Its problems are left out here: pick the organization to see them."
+    return {"count": len(out), "organizations": out,
+            "note": "Worst first. ERROR: shared equipment is down. FAIL: shared equipment has a failing check. Overdue: its scheduled checks are late. "
+                    "A PC that is down is counted, and does not change the status. To see an organization's devices the person picks it in the sidebar."}
+
+
+def find_device(args):
+    text = str(args.get("text") or "").strip()
+    if not text:
+        raise ToolError("Say what to look for: a name, an address, or part of one.")
+    found = list(findall.devices(text, limit=FOUND_LIMIT + 1))
+    rows = [{"organization": db.org_name(d["org"]), "name": d["name"], "host": d["host"], "vendor": display.vendor_name(d["vendor"]), "location": d["location"]}
+            for d in found[:FOUND_LIMIT]]
+    note = "To see more about a device the person picks its organization in the sidebar." if rows else "No device in any organization matches."
+    return {"count": len(rows), "devices": rows, "cut": len(found) > FOUND_LIMIT, "note": note}
+
+
 def list_devices(args):
     devs = db.list_devices()
     health = db.device_health()
@@ -407,6 +475,14 @@ def _screen(args, screen=None):
 
 
 TOOLS = [
+    Tool("list_organizations", "Every organization in one line each, as Global's Overview shows them: status, how many devices are down, failing "
+         "or warned, its five worst problems, its last run and whether its checks are late. Use it for any question about more than one organization.",
+         _schema(), list_organizations, lambda a: "Reading the organizations' summaries"),
+    Tool("find_device", "Find a device in any organization by its name, address, vendor, location, tag or details (every word has to match). "
+         "It says which organization the device is in, and nothing about its state.",
+         _schema(text=({"type": "string", "description": "What to look for, e.g. 'core-sw1' or '10.20.0.'."}, True)),
+         find_device, lambda a: f"Finding {a.get('text', '')} in every organization",
+         audit=lambda a: f"looked for {a.get('text', '')} in every organization"),
     Tool("list_devices", "Every device in the organization being looked at: name, kind, address, location, tags, folder, whether it is enabled, "
          "its latest status (OK, WARN, FAIL, ERROR, Not checked) and its software version as last read by the checks.",
          _schema(), list_devices, lambda a: "Reading the device list"),
@@ -463,6 +539,8 @@ WHAT_THEY_READ = ["the device list and each device's details (with its software 
                   "the latest check results and each device's history", "the latest vulnerability scan results",
                   "configuration backups (passwords masked) and what changed between versions", "the Firmware Transfer check results",
                   "the audit log", "terminal session logs", "what is on screen"]
+FROM_GLOBAL = {"list_organizations", "find_device"}          # offered in Global only: an organization never hears about another
+ACROSS = "each organization's summary (status, counts, its five worst problems, its last run) and which organization a device is in"
 CAN_RUN = "show commands on devices, when allowed under Settings > AI"
 
 
@@ -490,9 +568,11 @@ SEARCH_SEES = "the internet, through the provider's own search (allowed under Se
 
 
 def offered():
-    """The tools the model is given: every reader, and run_commands only while Settings > AI allows it."""
+    """The tools the model is given: every reader (the two about all organizations in Global only), and run_commands only while
+    Settings > AI allows it."""
     from core import assistant as AI
-    return [t for t in TOOLS if _may(t.name) and (t.name != "run_commands" or AI.commands_allowed())]
+    over = _over_orgs()
+    return [t for t in TOOLS if _may(t.name) and (t.name != "run_commands" or AI.commands_allowed()) and (over or t.name not in FROM_GLOBAL)]
 
 
 NEEDS = {"run_commands": "tool:command-runner", "list_session_logs": "tool:sessions", "read_session_log": "tool:sessions"}
@@ -506,14 +586,14 @@ def _may(name):
 
 def what_it_sees():
     from core import assistant as AI
-    return WHAT_THEY_READ + ([CAN_RUN] if any(t.name == "run_commands" for t in offered()) else []) + ([SEARCH_SEES] if AI.search_allowed() else [])
+    return ([ACROSS] if _over_orgs() else []) + WHAT_THEY_READ + ([CAN_RUN] if any(t.name == "run_commands" for t in offered()) else []) + ([SEARCH_SEES] if AI.search_allowed() else [])
 
 
 def run(name, args, screen=None, values=None):
     """Run a tool and return its result as text for the model (JSON), masked. Unknown tools and failures come back as a message, so
     the model can say so instead of the turn failing."""
     tool = BY_NAME.get(name)
-    if tool is None:
+    if tool is None or (name in FROM_GLOBAL and not _over_orgs()):
         return json.dumps({"error": f"There is no tool called {name}."})
     if not _may(name):
         from core import perms

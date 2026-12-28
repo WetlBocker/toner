@@ -256,55 +256,53 @@ def pdf_ok():
         return False
 
 
-def make(folder, kind, now):
-    with db.whole():
-        return _make(folder, kind, now)
+def file_name(word, now):
+    """'Toner-trend-2026-12-28.pdf' ('.html' without a window); an organization's has its code in it, so two in one folder stay apart."""
+    org = db.target()
+    code = next((o["code"] or str(org) for o in db.org_rows() if o["id"] == org), str(org)) + "-" if org else ""      # (codes are letters, digits, - and _)
+    return f"{brand.file_word()}-{word}-{code}{now:%Y-%m-%d}" + (".pdf" if pdf_ok() else ".html")
 
 
-def _make(folder, kind, now):
-    """Save the trend report for this schedule's period into `folder`, and in Global one per organization when asked. Returns the paths."""
-    pdf = pdf_ok()
-    path = os.path.join(folder, f"{brand.file_word()}-trend-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html")
-    (save_pdf if pdf else save_html)(compute(window(kind), now), path)
-    made = [path]
-    if db.get_setting("trend_per_org") and db.everything():            # Global: and one report per organization, from its own file
-        for o in db.org_rows():
-            if o["archived"]:
-                continue
-            with db.within(o["id"]):                                  # (all of it: the report carries this organization's name and logo)
-                part = compute(window(kind), now)
-                if part["runs"]:
-                    name = o["code"] or str(o["id"])                  # (codes are letters, digits, - and _: safe in a file name)
-                    made.append(os.path.join(folder, f"{brand.file_word()}-trend-{name}-{now:%Y-%m-%d}") + (".pdf" if pdf else ".html"))
-                    (save_pdf if pdf else save_html)(part, made[-1])
-    return made
+def make(folder, kind, now, stop=None):
+    """Save the trend report for this schedule's period into `folder`. Returns its path."""
+    from core import globalreports
+    path = os.path.join(folder, file_name("trend", now))
+    if globalreports.on():
+        globalreports.save(globalreports.report("trend", window(kind), now, stop), path)
+    else:
+        (save_pdf if pdf_ok() else save_html)(compute(window(kind), now), path)
+    return path
 
 
 def mail(label, kind, to, files, now):
     """Mail a report from Settings > Reports to its own addresses and say so in the audit log. `label` is its row's name ("Trend report");
-    the subject names the period its schedule covers. Returns (sent, detail) from notify.mail_files."""
+    the subject names the organization, when it is one's, and the period its schedule covers. Returns (sent, detail) from notify.mail_files."""
     from core import audit, notify
+    whose = f" for {db.org_name(db.target())}" if db.target() else ""
     name = label.lower()
     if kind:
-        subject, body = f"{label}, {now - timedelta(days=window(kind)):%Y-%m-%d} to {now:%Y-%m-%d}", f"The {periods.LABELS.get(kind, kind).lower()} {name} from {brand.name() or 'Toner'} is attached."
+        subject, body = f"{label}{whose}, {now - timedelta(days=window(kind)):%Y-%m-%d} to {now:%Y-%m-%d}", f"The {periods.LABELS.get(kind, kind).lower()} {name}{whose} from {brand.name() or 'Toner'} is attached."
     else:                                                        # Send now with the schedule Off
-        subject, body = f"{label}, {now:%Y-%m-%d}", f"The {name} from {brand.name() or 'Toner'} is attached."
+        subject, body = f"{label}{whose}, {now:%Y-%m-%d}", f"The {name}{whose} from {brand.name() or 'Toner'} is attached."
     sent, detail = notify.mail_files(to, subject, body, files)
     audit.log(f"{name} emailed" if sent else f"{name} not emailed", detail)
     return sent, detail
 
 
-def generate_scheduled(now=None):
-    """Make the report into the reports folder (Settings > Reports) and remember when. PDF when the program has a Qt application,
-    else HTML (a service has no window system). Returns the path, or '' when there is nowhere to put it."""
+def generate_scheduled(now=None, to=None, stop=None, made_it=None):
+    """Make the report into the reports folder (Settings > Reports), remember when, and mail it to its addresses, or to `to`. PDF when
+    the program has a Qt application, else HTML (a service has no window system). made_it() is called once the file is there, before it is
+    mailed. Returns the path, or '' when there is nowhere to put it."""
     folder = db.get_setting("report_folder")
     if not folder or not os.path.isdir(folder):
         return ""
     now = now or datetime.now()
     kind = db.get_setting("trend_schedule")
-    made = make(folder, kind, now)
+    made = make(folder, kind, now, stop)
+    if made_it:
+        made_it()
     db.set_setting("trend_last", now.strftime(FMT))             # (before the mail: a server that refuses must not make it again each minute)
-    to = db.get_setting("trend_email")
+    to = db.get_setting("trend_email") if to is None else to
     if to:                                                      # Settings > Reports, "Email it to": its own list of addresses
-        mail("Trend report", kind, to, made, now)
-    return made[0]
+        mail("Trend report", kind, to, [made], now)
+    return made

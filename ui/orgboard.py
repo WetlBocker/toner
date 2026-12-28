@@ -294,8 +294,8 @@ class OrgBoard(QWidget):
         out = []
         for oid, name, colour in self.listed:
             s, job = self.known.get(oid), self.jobs.get(oid) or {}
-            if s and job.get("late") and orgsummary.RANK[s["status"]] < orgsummary.RANK["Overdue"]:
-                s = {**s, "status": "Overdue"}
+            if s:
+                s = {**s, "status": orgsummary.shown(s, job.get("late"))}
             if oid == 0 and not (s and s["devices"]):
                 continue                                               # Global has no devices of its own
             lines = [(problem_text(p), None if p["kind"] == "down" and not p["red"] else {"down": "ERROR", "failing": "FAIL"}.get(p["kind"], "WARN"),

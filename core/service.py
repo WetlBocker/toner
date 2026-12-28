@@ -3,9 +3,10 @@ Used by cli.py (for Task Scheduler or a Windows service wrapper); the desktop ap
 import http.server
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-from core import audit, backup, db, jobs, notify, orgsummary, platforms
+from core import audit, backup, db, jobs, metrics, notify, orgsummary, platforms, schedreports
 from core.runner import run_all
 from drivers.base import SEVERITY
 
@@ -89,59 +90,29 @@ def run_backups(groups=None, do_notify=True, scheduled=True, own=False, on_resul
     return results
 
 
-# ---------------------------------------------------------------- Prometheus text
-def _esc(v):
-    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+def everywhere(run, groups=None, do_notify=True, orgs=None):
+    """`run` (run_checks or run_backups) on each organization's own devices in the groups, as many organizations at once as Settings >
+    Checks > Schedule says. Returns (the results in the order of the organizations, [(organization, error)] of those that failed: one
+    stops no other). The command line's; orgs: these only."""
+    orgs = db.each_org() if orgs is None else list(orgs)
 
-
-def everywhere(run, groups=None, do_notify=True):
-    """`run` (run_checks or run_backups) on every organization's own devices in the groups, one organization after another. The
-    command line's."""
-    out = []
-    for org in db.each_org():
+    def one(org):
         with db.within(org):
-            out += run(groups, do_notify=do_notify, scheduled=False, own=True)
-    return out
+            return run(groups, do_notify=do_notify, scheduled=False, own=True)
+    out, failed = [], []
+    pool = ThreadPoolExecutor(max_workers=max(1, min(jobs.MOST, int(db.get_setting("checks_at_once")))))
+    try:
+        for org, job in [(org, pool.submit(one, org)) for org in orgs]:
+            try:
+                out += job.result()
+            except Exception as e:
+                failed.append((org, e))
+    finally:
+        pool.shutdown(cancel_futures=True)     # (Ctrl+C: those that have not begun do not)
+    return out, failed
 
 
-def latest_rows():
-    """Per device, the rows of the newest run that included it (config-backup rows excluded), in every organization; another
-    organization's device is named 'edge-fw (Acme)'."""
-    with db.everywhere():
-        rows, _at = db.latest_results()
-    return [{"device": db.label_org(r["device"]), "check_name": r["check_name"], "status": r["status"], "numeric": r["numeric"]} for r in rows]
-
-
-def metrics_text():
-    with db.everywhere():
-        return _metrics_text()
-
-
-def _metrics_text():
-    rows = latest_rows()
-    health = db.device_health()
-    lines = ["# HELP toner_check_status Latest status of each check: 0 OK, 1 WARN, 2 FAIL, 3 ERROR.",
-             "# TYPE toner_check_status gauge"]
-    for r in sorted(rows, key=lambda r: (r["device"], r["check_name"])):
-        lines.append(f'toner_check_status{{device="{_esc(r["device"])}",check="{_esc(r["check_name"])}"}} '
-                     f'{SEVERITY.get(r["status"], 0)}')
-    lines += ["# HELP toner_check_value Latest numeric value of a check (percent, hours, count...).",
-              "# TYPE toner_check_value gauge"]
-    for r in sorted(rows, key=lambda r: (r["device"], r["check_name"])):
-        if r["numeric"] is not None:
-            lines.append(f'toner_check_value{{device="{_esc(r["device"])}",check="{_esc(r["check_name"])}"}} {r["numeric"]:g}')
-    lines += ["# HELP toner_device_status Worst status across a device's latest checks.", "# TYPE toner_device_status gauge"]
-    for name in sorted(health):
-        lines.append(f'toner_device_status{{device="{_esc(db.label_org(name))}"}} {SEVERITY.get(health[name]["status"], 0)}')
-    last = db.last_run()
-    stamp = datetime.strptime(last["started_at"], "%Y-%m-%d %H:%M:%S").timestamp() if last else 0
-    lines += ["# HELP toner_devices Devices in the inventory.", "# TYPE toner_devices gauge",
-              f"toner_devices {len(db.list_devices())}",
-              "# HELP toner_last_run_timestamp_seconds When the newest run started.",
-              "# TYPE toner_last_run_timestamp_seconds gauge", f"toner_last_run_timestamp_seconds {stamp:.0f}",
-              "# HELP toner_config_changes_24h Device configurations that changed in the last 24 hours.",
-              "# TYPE toner_config_changes_24h gauge", f"toner_config_changes_24h {len(backup.recent_changes(24))}"]
-    return "\n".join(lines) + "\n"
+metrics_text = metrics.text
 
 
 class MetricsServer:
@@ -153,7 +124,7 @@ class MetricsServer:
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path.split("?")[0] == "/metrics":
-                    body, code, kind = metrics_text().encode(), 200, "text/plain; version=0.0.4; charset=utf-8"
+                    body, code, kind = b"".join(metrics.chunks()), 200, "text/plain; version=0.0.4; charset=utf-8"
                 elif self.path.split("?")[0] == "/healthz":
                     body, code, kind = b"ok\n", 200, "text/plain"
                 else:
@@ -191,45 +162,29 @@ class Daemon:
     next_checks = property(lambda self: self.jobs.next_at(db.GLOBAL, "checks"))
     next_backup = property(lambda self: self.jobs.next_at(db.GLOBAL, "backup"))
 
+    REPORTS = 60                                             # seconds between looks at the reports' schedules
+
     def tick(self, now=None):
         """Run whatever is due, all of it, and return a list of what it did. (The service itself never waits for a job: run.)"""
         now = now or datetime.now()
-        self.did = did = self._trend(now)
+        self.did = did = []
         self.jobs.step(now)
         self.jobs.drain()
-        self._scan_reports(now)                              # after the scan, so a report due with it is made from it
+        did += [(label.lower(), path) for label, path in schedreports.run(now, **self._how(now))]      # after the scan, so a report due with it is made from it
         return did
 
-    def _trend(self, now):
-        try:
-            from core import trends
-            if trends.due(now):
-                path = trends.generate_scheduled(now)
-                if path:
-                    self.log(f"{now:%Y-%m-%d %H:%M:%S} trend report: {path}")
-                    return [("trend report", path)]
-        except Exception as e:
-            self.log(f"trend report failed: {type(e).__name__}: {e}")
-        return []
+    def _how(self, now=None):
+        """A report of the scan waits for one that is due or running."""
+        from core import scansched
+        return dict(scans=lambda: not scansched.scan_due(now) and not self.jobs.scanning(), said=lambda text: self.log(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"), who="service")
 
-    def _scan_reports(self, now):
-        """Only the schedule's owner: it knows its own scan has finished (the window's can't be seen from here, and a report made while it
-        runs would be of the scan before)."""
-        from core import scanreports, scansched
-        for report, (label, _title, _word) in scanreports.KINDS.items():
-            try:
-                if owns_schedule() and scanreports.due(report, now) and not scansched.scan_due(now) and not self.jobs.scanning():
-                    path = scanreports.generate_scheduled(report, now)
-                    if path:
-                        self.did.append((label.lower(), path))
-                        self.log(f"{now:%Y-%m-%d %H:%M:%S} {label.lower()}: {path}")
-            except Exception as e:
-                self.log(f"{label.lower()} failed: {type(e).__name__}: {e}")
+    _looked = 0.0
 
     def _between(self):
-        now = datetime.now()
-        self.did = self._trend(now)
-        self._scan_reports(now)
+        self.did = []
+        if time.monotonic() - self._looked >= self.REPORTS:
+            self._looked = time.monotonic()
+            schedreports.start(**self._how())
 
     def run(self, poll=jobs.POLL):
         from core import agents
@@ -252,6 +207,7 @@ class Daemon:
     def stop(self):
         self.stop_event.set()
         self.jobs.stop()
+        schedreports.stop()
         from core import agents, demarc
         agents.stop()
         demarc.stop()
