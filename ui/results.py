@@ -131,7 +131,7 @@ class ResultsTab(QWidget):
         self.summary.setProperty("muted", True)
         self.last_ran, self.last_scheduled = [], False
         self.schedule_note = QLabel("")
-        self.schedule_note.setToolTip("Scheduled runs happen only while Toner is open (Settings > Checks > Schedule)")
+        self.schedule_note.setToolTip("Scheduled runs happen while Toner or its background service is running (Settings > Checks > Schedule)")
         self.worker = None
         self.header = SectionHeader(self.TITLE)
         self.header.lay.replaceWidget(self.header.context, self.summary)          # the context line is the run's summary

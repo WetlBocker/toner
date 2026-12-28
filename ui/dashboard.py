@@ -255,6 +255,7 @@ class DashboardTab(QWidget):
     attention_count = Signal(int, int, str)      # devices needing attention, how many of them fail, and that in words (the badge on Results)
     action = Signal(str)                  # a step of the getting-started card: add, scan, notify
     open_org = Signal(int)
+    check_orgs = Signal(list)                 # Check organizations: run the checks of these now
     tool_requested = Signal(str, dict)    # Needs attention's menu > Open in Tools: 'ping' | 'mtr' | 'tls' | 'snmp', the device                # Global: an organization's Open (or its row in Organizations) was used: switch Toner to it
 
     PERIODS = [("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30)]
@@ -399,7 +400,10 @@ class DashboardTab(QWidget):
         right.addWidget(self.map_panel)
         self.org_board = orgboard.OrgBoard(self)                       # Global with organizations: one row each, under Needs attention
         self.org_board.open_org.connect(self.open_org)                 # (its columns need the wide column; the map is not shown there)
-        self.org_panel = panel("Organizations", self.org_board)
+        self.check_orgs_btn = QPushButton("Check organizations")
+        self.check_orgs_btn.setToolTip("Choose organizations and run their checks now")
+        self.check_orgs_btn.clicked.connect(self._check_orgs)
+        self.org_panel = panel("Organizations", self.org_board, self.check_orgs_btn)
         self.org_board.counted.connect(self.org_panel.count.setText)
         self.org_panel.hide()
         right.addWidget(panel("Health", self.health_chart))
@@ -890,6 +894,12 @@ class DashboardTab(QWidget):
             for label, hours in (("1 hour", 1), ("4 hours", 4), ("24 hours", 24), ("7 days", 168)):
                 sm.addAction(label, lambda h=hours: self._put_aside(h))
         return m
+
+    def _check_orgs(self):
+        from ui.checkorgs import CheckOrgs
+        dlg = CheckOrgs(self)
+        if dlg.exec() and dlg.chosen():
+            self.check_orgs.emit(dlg.chosen())
 
     def refresh(self, *_):
         devs = scope.keep(db.list_devices())

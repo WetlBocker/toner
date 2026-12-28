@@ -69,6 +69,12 @@ Settled while planning part 2:
 - Needs attention keeps listing every organization's devices until part 4. Its headings use these rules already.
 - Finding each device's newest results no longer reads an organization's whole history. Working a summary out takes about 12 ms for 500 devices once the file has been read, and under a second from a slow disk the first time.
 
+Settled while planning part 3:
+
+- Overdue is worked out when the list is read, from the last checks that went well, so it is right even when no program has run for days.
+- A row shows a percentage in Last run, with the numbers in its tooltip. Longer words left no room for the names.
+- An organization that has none of the groups its schedule names has nothing to check, so it is not overdue.
+
 ## What changes in each section
 
 With an organization picked, nothing in this table changes.
@@ -125,6 +131,13 @@ In the load test, 20 organizations took 127 seconds at 10 at once, so 100 should
 ### The window and the background service
 
 Only one of them runs the schedules at a time, as today. Each organization's file notes its current job: waiting or running, how far along, and which program has it. That way the list shows progress whichever one is working, and the two never check the same organization at once. When the service has the schedules, **Check organizations** leaves the request in each organization's file, and the service picks it up within a few seconds.
+
+Settled while planning part 3:
+
+- A program that takes over the schedules clears the marks the other one left, and runs again what was cut short. No program has to report that it is still alive.
+- After a failed run the next try waits an interval, as before.
+- A scheduled backup that comes due while one started by hand is going runs right after it. It used to be skipped, which could cost a day.
+- After the update nothing runs at once: each organization starts its first interval then.
 
 ### The command line
 

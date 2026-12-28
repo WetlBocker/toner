@@ -3,7 +3,8 @@ read): one row per organization with its status and how many of its devices are 
 to its five worst problems. A click or Enter on a row switches Toner to that organization; a box above finds one by name or code.
 
 The list reads only the short summary each organization keeps of itself (core/orgsummary.py), on a thread of its own, never the
-devices. One that no longer matches its organization's file is shown as it was until that thread has worked it out again."""
+devices. One that no longer matches its organization's file is shown as it was until that thread has worked it out again. Beside it, the
+same file says what the organization's checks, backup or scan are doing (core/jobs.py), whichever program runs them."""
 import functools
 import logging
 import threading
@@ -12,7 +13,7 @@ from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
-from core import db, display, orgs, orgsummary
+from core import db, display, jobs, orgs, orgsummary
 from core.threads import Thread
 from ui import status as st
 from ui import theme
@@ -27,7 +28,9 @@ RANK = Qt.ItemDataRole.UserRole + 1           # what a column sorts by (worst fi
 OID = Qt.ItemDataRole.UserRole + 2            # the organization a row stands for (0: Global's own devices)
 COUNTING = "Counting..."                      # its first summary is still being worked out
 TRIES = 3                                     # times one is worked out in a row while its organization keeps changing
-LOOK_EVERY = 60_000                           # ms between looks for what the service or the command line changed, and to age the times
+LOOK_EVERY, LOOK_BUSY = 15_000, 5_000         # ms between looks at what changed (by the queue, the service or the command line); while something runs
+DOING = {"checks": "Checking", "backup": "Backing up", "scan": "Scanning"}
+WHEN = 6                                      # Last run, which says how far along a job is while there is one
 
 
 def dot(colour, size=10):
@@ -67,10 +70,25 @@ def problem_text(p):
     return f"{name}: " + display.said(display.check_name(p["check"]), p["message"]) + (f"  (+{p['more']} more)" if p["more"] else "")
 
 
+def job_text(job):
+    """'Waiting', 'Checking 23%' or '': short, so that the names keep their room. The row's tooltip has the numbers."""
+    if not job or not job["state"]:
+        return ""
+    if job["state"] == "waiting":
+        return "Waiting"
+    return DOING[job["kind"]] + (f" {job['done'] * 100 // job['total']}%" if job["total"] else "")
+
+
+def job_tip(job):
+    """'Checking: 120 of 512 devices', or ''."""
+    return f"{DOING[job['kind']]}: {job['done']} of {job['total']} devices" if job and job["state"] == "running" and job["total"] else ""
+
+
 class Reader(Thread):
     """Reads the summaries asked for, all of them first, then works out again the ones that no longer match, one at a time. It ends
     when nothing is left (ask() then says no: start another)."""
     summary = Signal(int, object)             # organization, its summary
+    job = Signal(int, object)                 # organization, what its jobs are doing (core/jobs.glance)
 
     def __init__(self, asked):
         super().__init__()
@@ -106,6 +124,8 @@ class Reader(Thread):
             try:
                 with db.within(org):
                     kept, matches = orgsummary.read()
+                    if not redo:
+                        self.job.emit(org, jobs.glance())
                     if redo and not matches:
                         orgsummary.update()
                         tries[org] = tries.get(org, 0) + 1
@@ -174,6 +194,7 @@ class OrgBoard(QWidget):
         self.summary = ""
         self.listed = []                     # [(id, name, colour)], Global first
         self.known = {}                      # organization -> the newest summary read
+        self.jobs = {}                       # organization -> what its jobs are doing
         self.unfolded = set()
         self._lines = {}                     # organization -> its problems as they are shown
         self._shown = None                   # what the rows were made from, so the same is not drawn again
@@ -198,7 +219,7 @@ class OrgBoard(QWidget):
         self.listed = [(0, "Global", "")] + [(o["id"], o["name"] + (f" ({o['code']})" if o.get("code") else ""), o["colour"])
                                              for o in orgs.list_orgs(archived=False)]
         ids = [o for o, _n, _c in self.listed]
-        self.known = {o: s for o, s in self.known.items() if o in ids}
+        self.known, self.jobs = ({o: x for o, x in d.items() if o in ids} for d in (self.known, self.jobs))
         self._paint()
         self.look(ids)
 
@@ -208,6 +229,7 @@ class OrgBoard(QWidget):
             return
         self.reader = Reader(ids)
         self.reader.summary.connect(self._got)
+        self.reader.job.connect(self._got_job)
         self.reader.finished.connect(self._done)
         self.reader.start()
 
@@ -223,6 +245,14 @@ class OrgBoard(QWidget):
         same, self.known[org] = self.known.get(org) == summary, summary
         if not same and not self._soon.isActive():
             self._soon.start()
+
+    def _got_job(self, org, job):
+        same, self.jobs[org] = self.jobs.get(org) == job, job
+        if not same and not self._soon.isActive():
+            self._soon.start()
+        pace = LOOK_BUSY if any(j["state"] for j in self.jobs.values()) else LOOK_EVERY
+        if self._again.interval() != pace:
+            self._again.setInterval(pace)
 
     def _tick(self):
         if self.isVisible() and self.listed:
@@ -247,12 +277,15 @@ class OrgBoard(QWidget):
         """[(id, name, colour, summary or None, "12 min ago", [(text, status for its mark, quiet)])], worst first."""
         out = []
         for oid, name, colour in self.listed:
-            s = self.known.get(oid)
+            s, job = self.known.get(oid), self.jobs.get(oid) or {}
+            if s and job.get("late") and orgsummary.RANK[s["status"]] < orgsummary.RANK["Overdue"]:
+                s = {**s, "status": "Overdue"}
             if oid == 0 and not (s and s["devices"]):
                 continue                                               # Global has no devices of its own
             lines = [(problem_text(p), None if p["kind"] == "down" and not p["red"] else {"down": "ERROR", "failing": "FAIL"}.get(p["kind"], "WARN"),
                       p["kind"] == "down" and not p["red"]) for p in (s or {}).get("problems", [])]
-            out.append((oid, name, colour, s, display.ago(s["last_run"]) if s and s["last_run"] else "never" if s else "", lines))
+            when = job_text(job) or (display.ago(s["last_run"]) if s and s["last_run"] else "never" if s else "")
+            out.append((oid, name, colour, s, when, lines))
         out.sort(key=lambda r: (-orgsummary.RANK[r[3]["status"]], -r[3]["down"], -r[3]["failing"], -r[3]["warned"], r[1].lower()) if r[3] else (2, 0, 0, 0, r[1].lower()))
         return out
 
@@ -262,8 +295,15 @@ class OrgBoard(QWidget):
             return
         rows = self._rows()
         look = theme.current() or {}
-        now = (rows, look.get("muted"), look.get("surface"))
-        if now == self._shown and not anyway:
+        now = ([(*r[:4], r[5]) for r in rows], look.get("muted"), look.get("surface"))
+        if now == self._shown and not anyway:                          # only the times and how far the jobs are
+            whens = {r[0]: r[4] for r in rows}
+            for i in range(self.tree.topLevelItemCount()):
+                item = self.tree.topLevelItem(i)
+                oid = item.data(0, OID)
+                if item.text(WHEN) != whens[oid]:
+                    item.setText(WHEN, whens[oid])
+                item.setToolTip(WHEN, job_tip(self.jobs.get(oid)) or item.toolTip(0))
             return
         self._shown = now
         self._lines = {r[0]: r[5] for r in rows}
@@ -288,7 +328,14 @@ class OrgBoard(QWidget):
                     item.setTextAlignment(j, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 if quiet and (j != 1 or rank < 0):                     # (a status word with a chip has its own colours)
                     item.setForeground(j, muted)
+            if s and s["status"] == "Overdue":                         # (about Toner's own work, so not one of the chips)
+                item.setForeground(1, QColor(st.ink("WARN")))
+                f = item.font(1)
+                f.setBold(True)
+                item.setFont(1, f)
+                item.setToolTip(1, "Its scheduled checks are more than half an interval late")
             item.setData(0, OID, oid)
+            item.setToolTip(WHEN, job_tip(self.jobs.get(oid)) or tip)
             item.setIcon(0, dot(colour))
             f = item.font(0)
             f.setBold(not quiet)

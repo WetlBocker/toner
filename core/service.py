@@ -3,9 +3,9 @@ Used by cli.py (for Task Scheduler or a Windows service wrapper); the desktop ap
 import http.server
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from core import audit, backup, db, notify, orgsummary, platforms
+from core import audit, backup, db, jobs, notify, orgsummary, platforms
 from core.runner import run_all
 from drivers.base import SEVERITY
 
@@ -75,12 +75,12 @@ def run_checks(groups=None, do_notify=True, scheduled=True, on_result=None, own=
     return results
 
 
-def run_backups(groups=None, do_notify=True, scheduled=True, own=False):
+def run_backups(groups=None, do_notify=True, scheduled=True, own=False, on_result=None):
     groups = list(groups or [])
     devices = own_devices(groups) if own else [d for d in db.list_devices(enabled_only=True) if db.in_groups(d, groups)]
     if not devices:
         return []
-    results = backup.backup_many(devices, workers=min(5, int(db.get_setting("workers"))))
+    results = backup.backup_many(devices, workers=min(5, int(db.get_setting("workers"))), on_result=on_result)
     db.save_run(results)
     audit.log("config backup", f"{len(results)} device(s) (service)", who="service")
     if do_notify:
@@ -168,106 +168,54 @@ class Daemon:
     def __init__(self, log=print):
         self.log = log
         self.stop_event = threading.Event()
-        self.next_checks = self.next_backup = None
+        self.did = []
+        self.jobs = jobs.Engine(log=log, done=lambda org, kind, results, *_: self.did.append((kind, len(results) if kind != "topology" else org)),
+                                topology=True, who="service")
 
-    def _arm(self):
-        """When each organization's next checks and backups are due (Global's, and every organization's that is not archived)."""
-        self.due = {}
-        self._follow_settings(datetime.now())
-        self.next_checks, self.next_backup = self.due[db.GLOBAL]["checks"], self.due[db.GLOBAL]["backup"]
-
-    def _follow_settings(self, now):
-        """Settings as they are now, read at every tick: an organization added or archived, a schedule turned on or off, a shorter
-        interval. A run already due stays due; one turned off is dropped."""
-        orgs = [db.GLOBAL] + [o["id"] for o in db.org_rows() if not o["archived"]]
-        for org in [o for o in self.due if o not in orgs]:
-            del self.due[org]
-        for org in orgs:
-            with db.within(org):
-                every = {"checks": timedelta(minutes=max(1, int(db.get_setting("schedule_minutes"))))
-                         if db.get_setting("schedule_enabled") else None,
-                         "backup": timedelta(hours=max(1, int(db.get_setting("backup_hours"))))
-                         if db.get_setting("backup_enabled") else None}
-            when = self.due.setdefault(org, {"checks": None, "backup": None})
-            for kind, step in every.items():
-                when[kind] = None if step is None else min(when[kind] or now + step, now + step)
+    next_checks = property(lambda self: self.jobs.next_at(db.GLOBAL, "checks"))
+    next_backup = property(lambda self: self.jobs.next_at(db.GLOBAL, "backup"))
 
     def tick(self, now=None):
-        """Run whatever is due. Returns a list of what it did (for tests and the log)."""
+        """Run whatever is due, all of it, and return a list of what it did. (The service itself never waits for a job: run.)"""
         now = now or datetime.now()
-        did = []
+        self.did = did = self._trend(now)
+        self.jobs.step(now)
+        self.jobs.drain()
+        self._scan_reports(now)                              # after the scan, so a report due with it is made from it
+        return did
+
+    def _trend(self, now):
         try:
             from core import trends
             if trends.due(now):
                 path = trends.generate_scheduled(now)
                 if path:
-                    did.append(("trend report", path))
                     self.log(f"{now:%Y-%m-%d %H:%M:%S} trend report: {path}")
+                    return [("trend report", path)]
         except Exception as e:
             self.log(f"trend report failed: {type(e).__name__}: {e}")
-        owner = owns_schedule()                             # the window runs the schedule while it is open
+        return []
+
+    def _scan_reports(self, now):
+        """Only the schedule's owner: it knows its own scan has finished (the window's can't be seen from here, and a report made while it
+        runs would be of the scan before)."""
         from core import scanreports, scansched
-        if owner:
-            try:                                            # before the scan reports, so a report due with it is made from it
-                if scansched.scan_due(now):
-                    did.append(("scan", len(scansched.run_scheduled_scan(now))))
-                    self.log(f"{now:%Y-%m-%d %H:%M:%S} scan: {did[-1][1]} row(s)")
-            except Exception as e:
-                self.log(f"scan failed: {type(e).__name__}: {e}")
-            from core import toposched
-            for org in toposched.due_orgs(now):
-                try:
-                    said = toposched.run(org, now)
-                    did.append(("topology", org))
-                    self.log(f"{now:%Y-%m-%d %H:%M:%S} {'' if org == db.GLOBAL else db.org_name(org) + ': '}topology: {said}")
-                except Exception as e:
-                    self.log(f"topology failed: {type(e).__name__}: {e}")
         for report, (label, _title, _word) in scanreports.KINDS.items():
             try:
-                # only the schedule's owner: it knows its own scan has finished (the window's scan can't be seen from here, and a
-                # report made while it runs would be of the scan before)
-                if owner and not scansched.scan_due(now) and scanreports.due(report, now):
+                if owns_schedule() and scanreports.due(report, now) and not scansched.scan_due(now) and not self.jobs.scanning():
                     path = scanreports.generate_scheduled(report, now)
                     if path:
-                        did.append((label.lower(), path))
+                        self.did.append((label.lower(), path))
                         self.log(f"{now:%Y-%m-%d %H:%M:%S} {label.lower()}: {path}")
             except Exception as e:
                 self.log(f"{label.lower()} failed: {type(e).__name__}: {e}")
-        if not hasattr(self, "due"):
-            self.due = {db.GLOBAL: {"checks": self.next_checks, "backup": self.next_backup}}
-        self.due[db.GLOBAL].update(checks=self.next_checks, backup=self.next_backup)      # (tests set these directly)
-        if not owner:
-            return did
-        self._follow_settings(now)
-        for org, when in list(self.due.items()):
-            who = "" if org == db.GLOBAL else f"{db.org_name(org)}: "
-            with db.within(org):
-                if when["checks"] and now >= when["checks"]:
-                    groups = _groups_alive(db.get_setting("schedule_groups"))
-                    if groups is not None:
-                        res = run_checks(groups, own=True)
-                        did.append(("checks", len(res)))
-                        self.log(f"{now:%Y-%m-%d %H:%M:%S} {who}checks: {len(res)} result(s), {sum(1 for r in res if r.status not in ('OK', 'N/A'))} not OK")
-                    when["checks"] = now + timedelta(minutes=max(1, int(db.get_setting("schedule_minutes"))))
-                if when["backup"] and now >= when["backup"]:
-                    groups = _groups_alive(db.get_setting("backup_groups"))
-                    if groups is not None:
-                        res = run_backups(groups, own=True)
-                        did.append(("backup", len(res)))
-                        self.log(f"{now:%Y-%m-%d %H:%M:%S} {who}backups: {len(res)} device(s), {sum(1 for r in res if r.status == 'WARN')} changed")
-                    when["backup"] = now + timedelta(hours=max(1, int(db.get_setting("backup_hours"))))
-        self.next_checks, self.next_backup = self.due[db.GLOBAL]["checks"], self.due[db.GLOBAL]["backup"]
-        return did
 
-    def run(self, poll=5.0):
-        self._arm()
-        for org, when in self.due.items():
-            with db.within(org):
-                if db.get_setting("schedule_enabled") and db.get_setting("schedule_on_start"):
-                    when["checks"] = datetime.now()
-                if db.get_setting("backup_enabled") and db.get_setting("backup_on_start"):
-                    when["backup"] = datetime.now()
-        self.next_checks, self.next_backup = self.due[db.GLOBAL]["checks"], self.due[db.GLOBAL]["backup"]
+    def _between(self):
+        now = datetime.now()
+        self.did = self._trend(now)
+        self._scan_reports(now)
+
+    def run(self, poll=jobs.POLL):
         from core import agents
         err = agents.apply()
         if db.get_setting("agent_enabled"):
@@ -279,18 +227,15 @@ class Daemon:
                     self.log(f"agent certificate check failed: {e}")
         from core import demarc
         demarc.apply()                                   # sends to Demarc when it is connected
+        on = {k: db.get_setting(f"{k}_enabled") for k in ("schedule", "backup")}
         self.log("Toner service started. "
-                 + ("Checks every %s min. " % db.get_setting("schedule_minutes") if self.next_checks else "Scheduled checks are off (Settings > Checks > Schedule). ")
-                 + ("Backups every %s h." % db.get_setting("backup_hours") if self.next_backup else "Scheduled backups are off."))
-        while not self.stop_event.is_set():
-            try:
-                self.tick()
-            except Exception as e:                       # one bad run must not stop the service
-                self.log(f"error: {type(e).__name__}: {e}")
-            self.stop_event.wait(poll)
+                 + ("Checks every %s min. " % db.get_setting("schedule_minutes") if on["schedule"] else "Scheduled checks are off (Settings > Checks > Schedule). ")
+                 + ("Backups every %s h." % db.get_setting("backup_hours") if on["backup"] else "Scheduled backups are off."))
+        self.jobs.run(self.stop_event, poll, after=self._between)
 
     def stop(self):
         self.stop_event.set()
+        self.jobs.stop()
         from core import agents, demarc
         agents.stop()
         demarc.stop()

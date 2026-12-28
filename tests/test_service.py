@@ -69,30 +69,30 @@ srv.stop()
 print("== service (scheduler without a window)")
 log = []
 bk = []
-service.run_backups = lambda groups=None, do_notify=True, scheduled=True, own=False: bk.append(list(groups or [])) or [Result("core1", "config backup", "WARN", "changed")]
+service.run_backups = lambda groups=None, do_notify=True, scheduled=True, own=False, on_result=None: bk.append(list(groups or [])) or [Result("core1", "config backup", "WARN", "changed")]
 chk = []
 service.run_checks = lambda groups=None, do_notify=True, scheduled=True, on_result=None, own=False: chk.append(list(groups or [])) or [Result("core1", "cpu", "OK", "1%")]
 d = service.Daemon(log=log.append)
 db.set_setting("schedule_enabled", True); db.set_setting("schedule_minutes", 30); db.set_setting("backup_enabled", True); db.set_setting("backup_hours", 6)
-d._arm(); t0 = datetime.now()
+t0 = datetime.now()
 check("nothing is due at first", d.tick(t0) == [] and not chk and not bk)
 check("checks run when their time comes, then re-arm", d.tick(t0 + timedelta(minutes=31)) == [("checks", 1)] and chk == [[]] and d.next_checks > t0 + timedelta(minutes=31))
 check("...and not again until the next interval", d.tick(t0 + timedelta(minutes=32)) == [])
-check("backups run on their own interval", d.tick(t0 + timedelta(hours=6, minutes=1)) == [("checks", 1), ("backup", 1)] or d.tick(t0 + timedelta(hours=6, minutes=1)) == [("backup", 1)], d.next_backup)
+did = sorted(d.tick(t0 + timedelta(hours=6, minutes=1))); check("backups run on their own interval", did == [("backup", 1), ("checks", 1)] and len(bk) == 1, did)
 check("progress is logged", any("checks:" in l for l in log) and any("backups:" in l and "1 changed" in l for l in log), log)
-db.set_setting("schedule_groups", ["Tag: gone"]); d2 = service.Daemon(log=log.append); d2._arm(); n = len(chk)
-check("a schedule whose groups were all deleted is skipped, not run on everything", d2.tick(datetime.now() + timedelta(hours=1)) in ([], [("backup", 1)]) and len(chk) == n)
+db.set_setting("schedule_groups", ["Tag: gone"]); d2 = service.Daemon(log=log.append); n = len(chk)
+check("a schedule whose groups were all deleted is skipped, not run on everything", d2.tick(t0 + timedelta(hours=9)) == [("checks", 0)] and len(chk) == n)
 db.set_setting("schedule_enabled", False); db.set_setting("backup_enabled", False)
-d3 = service.Daemon(log=log.append); d3._arm(); check("everything off -> nothing scheduled", d3.next_checks is None and d3.next_backup is None and d3.tick(datetime.now() + timedelta(days=9)) == [])
+d3 = service.Daemon(log=log.append); check("everything off -> nothing scheduled", d3.tick(datetime.now() + timedelta(days=9)) == [] and d3.next_checks is None and d3.next_backup is None)
 
 print("== the running service follows Settings")
 db.set_setting("schedule_groups", []); db.set_setting("schedule_enabled", True); db.set_setting("schedule_minutes", 30)
-d5 = service.Daemon(log=log.append); d5._arm(); t = datetime.now(); n = len(chk)
+d5 = service.Daemon(log=log.append); d5.tick(datetime.now()); t = datetime.now(); n = len(chk)
 db.set_setting("schedule_enabled", False)
 check("scheduled checks turned off in Settings stop without a restart", d5.tick(t + timedelta(hours=2)) == [] and len(chk) == n and d5.next_checks is None)
 db.set_setting("schedule_enabled", True)
 d5.tick(t + timedelta(hours=2))
-check("turned on again, they run one interval later", d5.next_checks == t + timedelta(hours=2, minutes=30)
+check("turned on again, they run one interval later", abs(d5.next_checks - (t + timedelta(hours=2, minutes=30))) < timedelta(seconds=1)
       and d5.tick(t + timedelta(hours=2, minutes=29)) == [] and d5.tick(t + timedelta(hours=2, minutes=31)) == [("checks", 1)])
 db.set_setting("schedule_minutes", 5)
 d5.tick(t + timedelta(hours=2, minutes=32))
@@ -100,10 +100,10 @@ check("a shorter interval counts at once, not after the old one", d5.next_checks
 from core import orgs
 acme = orgs.create("Acme", "ACME")
 d5.tick(t + timedelta(hours=2, minutes=33))
-check("an organization added while it runs gets its own schedule", d5.due.get(acme, {}).get("checks") is not None, d5.due)
+check("an organization added while it runs gets its own schedule", d5.jobs.next_at(acme, "checks") is not None)
 orgs.set_archived(acme, True)
 d5.tick(t + timedelta(hours=2, minutes=34))
-check("an archived one is dropped", acme not in d5.due, d5.due)
+check("an archived one is dropped", d5.jobs.next_at(acme, "checks") is None)
 
 print("== one Toner process runs the schedule")
 from core import platforms

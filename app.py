@@ -24,7 +24,7 @@ from ui.notifier import Notifier
 from ui.palette import CommandPalette
 from ui.results import ResultsTab
 from ui.scanning import ScanningTab
-from ui.scheduler import BackupScheduler, Scheduler
+from ui.scheduler import Schedules
 from ui.sessions import SessionsTab
 from ui.automation import AutomationTab
 from ui.assistant import AssistantPanel, SideButton, PANEL_WIDTH
@@ -135,10 +135,11 @@ class Main(QMainWindow):
         self.settings.reset_requested.connect(self.factory_reset)
         self._wiped = False                              # a factory reset happened: nothing may be written while quitting
         self.about = AboutTab()
-        self.scheduler = Scheduler(self.results)
-        self.backup_scheduler = BackupScheduler(self.configs)
+        self.scheduler = Schedules(self.results, self.configs, self.scanning)
         self.scheduler.background_done.connect(self.on_background_run)         # other organizations' schedules
-        self.backup_scheduler.background_done.connect(self.on_background_run)
+        self.scheduler.scanned.connect(self._scan_ended)
+        self.dashboard.check_orgs.connect(self.scheduler.ask)
+        self.scheduler.asked.connect(self._orgs_asked)
         # Windows pop-ups come from a tray icon, shown while a desktop channel is enabled or the app runs in the background.
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setToolTip("Toner")
@@ -297,9 +298,9 @@ class Main(QMainWindow):
         tabs.collapsed_changed.connect(lambda on: db.set_setting("sidebar_collapsed", on))
         QShortcut(QKeySequence("Ctrl+B"), self, activated=lambda: tabs.setCollapsed(not tabs.collapsed()))
         self.restore_layout()
-        self.scheduler.apply(first=True)
-        QTimer.singleShot(0, self.strip.refresh)                      # once the schedules are armed
-        self.backup_scheduler.apply(first=True)
+        self.scheduler.looked.connect(self.strip.show_schedule)
+        self.scheduler.apply()
+        QTimer.singleShot(0, self.strip.refresh)
         self.update_tray()
         agents.apply()                                  # the Windows agent receiver, if it is turned on
         demarc.apply()                                  # sends to Demarc once it is connected (Settings > Connections > Demarc)
@@ -963,11 +964,12 @@ class Main(QMainWindow):
     def on_run_finished(self):
         self.notifier.handle_run(self.results.results, self.results.last_ran, self.results.last_scheduled)
 
-    def on_background_run(self, results, ran):
-        """Another organization's scheduled checks or backups finished (stored already): alert, and refresh what Global shows."""
+    def on_background_run(self, org, results, ran, scheduled=True):
+        """An organization's checks or backups finished in the background (stored already): alert, and refresh what shows them, which is
+        Global, or the organization itself when it is the one being looked at (Check organizations, then a click on its row)."""
         if results:
-            self.notifier.handle_run(results, ran, True)
-        if db.everything():                            # many organizations finishing together: one refresh, a moment after the first
+            self.notifier.handle_run(results, ran, scheduled)
+        if db.everything() or org == db.home():         # many organizations finishing together: one refresh, a moment after the first
             if getattr(self, "_global_timer", None) is None:
                 self._global_timer = QTimer(self)      # the window's own timer (it goes with the window)
                 self._global_timer.setSingleShot(True)
@@ -978,12 +980,11 @@ class Main(QMainWindow):
     GLOBAL_WAIT = 3000                                 # ms
 
     def _refresh_global(self):
-        if db.everything():
-            self.results.load_stored() if self.results.stored else None
-            self.inventory.update_values()
-            self.dashboard.refresh()
-            self.history.refresh()
-            self.update_headers()
+        self.results.load_stored() if self.results.stored or not db.everything() else None
+        self.inventory.update_values()
+        self.dashboard.refresh()
+        self.history.refresh()
+        self.update_headers()
 
     def on_backup_finished(self, results, ran, scheduled):
         """Backups are recorded in history and run through the same alerting as health checks."""
@@ -993,12 +994,21 @@ class Main(QMainWindow):
         self.dashboard.refresh()
         self.notifier.handle_run(results, ran, scheduled)
 
+    def _orgs_asked(self, asked):
+        from ui.toast import toast
+        toast(self, f"{len(asked)} organization{'s' if len(asked) != 1 else ''} will be checked. The list shows how far each one is.")
+        self.dashboard.org_board.look(asked)
+
+    def _scan_ended(self):
+        """An organization's scheduled scan has ended: the Scanning page shows its newest; in Global, once the last one is over."""
+        QTimer.singleShot(1000, self, lambda: None if db.everything() and self.scheduler.scanning_now() else self.scanning.reload())
+
     def do_housekeeping(self):
         from core import scanreports, scansched
         # Each report on its own: one that fails (a full folder) is logged and tried again next time (every 30 minutes, as the service
         # retries each tick), and never stops another report, the scheduled scan or the certificate check.
         def scan_waits():      # the scan reports wait for a scheduled scan that is due or still running, and are the schedule's owner's to make
-            return not scheduler._ours() or scansched.scan_due() or bool(scheduler.ScanJob.current and scheduler.ScanJob.current.isRunning())
+            return not scheduler._ours() or scansched.scan_due() or self.scheduler.scanning_now()
         made = [("Trend report", trends.due, trends.generate_scheduled)] + [
             (label, lambda r=r: not scan_waits() and scanreports.due(r), lambda r=r: scanreports.generate_scheduled(r)) for r, (label, _t, _w) in scanreports.KINDS.items()]
         for label, due, generate in made:
@@ -1011,7 +1021,6 @@ class Main(QMainWindow):
             except Exception:
                 log.exception("%s failed", label.lower())
         try:
-            scheduler.start_scan(self.scanning)
             if agents.running():
                 agents.check_cert()
         except Exception:
@@ -1094,7 +1103,6 @@ class Main(QMainWindow):
         self.history.show_rows()
         self.sessions.apply_settings()
         self.scheduler.apply()
-        self.backup_scheduler.apply()
         agents.apply()
         self.strip.restyle()
         self.strip.show_ai()
@@ -1178,7 +1186,8 @@ class Main(QMainWindow):
         self.scanning.shutdown()
         self.dashboard.org_board.shutdown()    # the organizations' summaries still being worked out wait for the next start
         self.scheduler.shutdown()
-        self.backup_scheduler.shutdown()
+        if getattr(self, "_global_timer", None) is not None:
+            self._global_timer.stop()
         agents.stop()
         demarc.stop()
         if not self._signing_out:

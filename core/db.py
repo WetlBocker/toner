@@ -86,7 +86,7 @@ DEFAULT_SETTINGS = {
     "disabled_checks": [], "counter_mode": "total", "firmware_severity": "WARN",
     "threshold_overrides": [],
     # automation (runs only while the app is open)
-    "schedule_enabled": False, "schedule_minutes": 60, "schedule_groups": [], "schedule_on_start": False,
+    "schedule_enabled": False, "schedule_minutes": 60, "schedule_groups": [], "schedule_on_start": False, "checks_at_once": 10,
     # appearance
     "theme": "System", "motion": "Subtle", "contrast": "Normal", "vendor_icons_folder": "",
     "font_size": 0, "color_preset": "Default", "status_colors": {}, "inventory_details_hidden": False,
@@ -869,10 +869,18 @@ def _m20_org_summary(c):
     """)
 
 
+def _m21_jobs(c):
+    """What the organization's own checks, backups and scans are doing and when they last ran (core/jobs.py): a row for each kind."""
+    c.execute("""CREATE TABLE IF NOT EXISTS jobs (
+        kind TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', asked INTEGER NOT NULL DEFAULT 0, owner TEXT NOT NULL DEFAULT '',
+        started REAL NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, last REAL NOT NULL DEFAULT 0,
+        good REAL NOT NULL DEFAULT 0, since REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')""")
+
+
 MIGRATIONS = [(1, _m1_legacy_columns), (2, _m2_agent_history), (3, _m3_agent_tokens), (4, _m4_device_checks), (5, _m5_ansible_runs),
               (6, _m6_shared), (7, _m7_org_uids), (8, _m8_faster_history), (9, _m9_api_tester), (10, _m10_assistant), (11, _m11_device_software),
               (12, _m12_assistant_searches), (13, _m13_backup_secrets), (14, _m14_unifi_seen), (15, _m15_result_items), (16, _m16_runs_started), (17, _m17_device_settings), (18, _m18_uptime_lists),
-              (19, _m19_agent_token_orgs), (20, _m20_org_summary)]
+              (19, _m19_agent_token_orgs), (20, _m20_org_summary), (21, _m21_jobs)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
@@ -1323,7 +1331,7 @@ def ensure_folder_path(path):
 # These are about this computer or the whole program, so they are always read from and written to the Global file:
 GLOBAL_ONLY = {"credential_manager_carried", "rules_key", "rules_signed", "window_geometry", "splitters", "sidebar_collapsed", "inventory_details_hidden", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "onboarding_done", "org_current", "org_last_id",
                "theme", "motion", "contrast", "vendor_icons_folder", "font_size", "color_preset", "status_colors",
-               "term_font", "rdp_embedded", "term_font_size", "term_scrollback", "term_scheme", "term_syntax", "scan_enabled", "hardening_off", "scan_schedule", "scan_groups", "scan_last", "cve_update", "cve_checked", "cve_sequence", "cve_error", "paging_cmd",
+               "term_font", "rdp_embedded", "term_font_size", "term_scrollback", "term_scheme", "term_syntax", "scan_enabled", "hardening_off", "checks_at_once", "scan_schedule", "scan_groups", "scan_last", "cve_update", "cve_checked", "cve_sequence", "cve_error", "paging_cmd",
                "hostkey_mode", "ssh_legacy_algorithms", "run_in_background", "iplookup_url", "metrics_port", "proxy", "ssh_tunnel",
                "update_check", "update_auto_install", "update_last_check", "update_skip", "update_pending",
                "ansible_backend", "ansible_distro", "ansible_command", "ansible_playbooks", "ansible_server_device", "ansible_server",

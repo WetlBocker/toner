@@ -3,7 +3,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QLineEdit, QPushButton, QTableWidget, QTabWidget, QToolButton, QTreeWidget,
                                QTreeWidgetItem)
-from core import checks, custom, db, display
+from core import checks, custom, db, display, jobs
 from ui.widgets import GroupPicker
 from ui.kit import CommandBar, Switch, heading, when_empty
 from ui.theme import SPACE
@@ -422,16 +422,18 @@ class AutomationPage(Page):
         self.minutes = spin(1, 1440, " minutes", choices=(5, 10, 15, 30, 60))
         self.groups = GroupPicker()
         self.on_start = Switch("Also run once when Toner starts")
+        self.at_once = spin(1, jobs.MOST, "", choices=(5, 10, 15, 20, 25))
         self.sweep = Switch("Also check the HTTPS certificate of every device, and warn before it expires")
         self.sweep_ports = QLineEdit()
         self.sweep_ports.setPlaceholderText("443, 8443")
         self.sweep_ports.setToolTip("Ports to look for a certificate on. A device with nothing listening there is simply skipped.")
         form = self.form
-        form.section("Health checks", "Scheduled runs happen only while Toner is open. Each run is saved to History like a manual one.")
+        form.section("Health checks", "Scheduled runs happen while Toner or its background service is running. Each run is saved to History like a manual one.")
         form.add("", self.enabled)
         form.add("Every", self.minutes, "If a run is still going when the next is due, that one is skipped.")
         form.add("Devices", self.groups)
         form.add("", self.on_start)
+        form.add("Organizations at once", self.at_once, "Scheduled checks and backups of different organizations run side by side, up to this many. The others wait their turn.")
         form.section("Certificates")
         form.add("", self.sweep)
         form.add("Certificate ports", self.sweep_ports, "Ports to look for a certificate on. A device with nothing listening there is skipped.")
@@ -444,6 +446,8 @@ class AutomationPage(Page):
         self.groups.set_labels(db.group_labels()[1:])
         self.groups.set_selected(db.get_setting("schedule_groups"))
         self.on_start.setChecked(bool(db.get_setting("schedule_on_start")))
+        self.at_once.setValue(int(db.get_setting("checks_at_once")))
+        self.form.setRowVisible(self.at_once, db.home() == db.GLOBAL and bool(db.org_rows()))
         self.sweep.setChecked(bool(db.get_setting("tls_sweep")))
         self.sweep_ports.setText(db.get_setting("tls_sweep_ports"))
         self.sweep_ports.setEnabled(self.sweep.isChecked())
@@ -458,6 +462,8 @@ class AutomationPage(Page):
         db.set_setting("schedule_minutes", self.minutes.value())
         db.set_setting("schedule_groups", self.groups.selected())
         db.set_setting("schedule_on_start", self.on_start.isChecked())
+        if db.home() == db.GLOBAL:
+            db.set_setting("checks_at_once", self.at_once.value())
         db.set_setting("tls_sweep", self.sweep.isChecked())
         db.set_setting("tls_sweep_ports", ", ".join(str(p) for p in custom.sweep_ports(self.sweep_ports.text())))
 

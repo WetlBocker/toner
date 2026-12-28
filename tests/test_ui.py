@@ -5,6 +5,7 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import os, sys, time, json, socket, threading
+from datetime import datetime, timedelta
 pass
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 SP = os.environ["SP"]; stamp = int(time.time())
@@ -123,13 +124,17 @@ w.history.export_html(); check("save dialog (reports live on History) opens in t
 
 print("== automation / scheduler")
 Au = P["Checks"].schedule; Au.enabled.setChecked(True); Au.minutes.setValue(15); Au.groups.boxes["Location: Chicago"].setChecked(True); Au.on_start.setChecked(False); S.save()
-sch = w.scheduler; check("timer armed with the interval", sch.timer.isActive() and sch.timer.interval() == 15 * 60000 and sch.next_at is not None)
+sch = w.scheduler; sch.ending.set(); sch.engine.wake()                      # (its own looks would go by the real time)
+def look(minutes=0):
+    """The schedules read as if it were so many minutes later."""
+    sch.engine.step(datetime.now() + timedelta(minutes=minutes)); sch.engine.drain(5); sch.looked.emit(); app.processEvents()
+look(); check("the next run is an interval away", timedelta(minutes=14) < sch.next_at() - datetime.now() <= timedelta(minutes=15), sch.next_at())
 check("next run shown on the Results tab", w.results.schedule_note.text().startswith("Next scheduled run:"), w.results.schedule_note.text())
 launched = []; w.results.start_scheduled = lambda labels: launched.append(labels)
-sch._fire(); check("firing runs the chosen groups and re-arms", launched == [["Location: Chicago"]] and sch.timer.isActive())
-db.set_setting("schedule_groups", ["Location: Atlantis"]); launched.clear(); sch._fire(); check("groups that no longer exist -> run skipped, not 'everything'", launched == [])
-db.set_setting("schedule_groups", []); sch._fire(); check("no groups chosen = all devices", launched == [[]])
-Au.enabled.setChecked(False); S.save(); check("switching off stops the timer", not sch.timer.isActive() and w.results.schedule_note.text() == "")
+look(16); check("coming due runs the chosen groups, and the next is an interval later", launched == [["Location: Chicago"]] and sch.next_at() - datetime.now() > timedelta(minutes=29), (launched, sch.next_at()))
+db.set_setting("schedule_groups", ["Location: Atlantis"]); launched.clear(); look(33); check("groups that no longer exist -> run skipped, not 'everything'", launched == [])
+db.set_setting("schedule_groups", []); look(50); check("no groups chosen = all devices", launched == [[]])
+Au.enabled.setChecked(False); S.save(); look(51); check("switching off stops it", sch.next_at() is None and w.results.schedule_note.text() == "")
 # real start_scheduled path (no dialogs when empty / already running)
 from ui.results import ResultsTab
 rt = ResultsTab(); msgs.clear(); rt.start_scheduled(["Vendor: Cisco"]) if False else None

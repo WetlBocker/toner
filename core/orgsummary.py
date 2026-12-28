@@ -8,6 +8,7 @@ One that no longer matches is still shown until it has been worked out again (ui
 The status, worst first:
     ERROR        shared equipment is down
     FAIL         shared equipment has a failing check
+    Overdue      its scheduled checks have not run for a while (core/jobs.late: told when the list is read, never kept here)
     WARN         a PC has a failing check, or anything has a warning
     OK           none of these (some PCs may be down: they are counted, and change nothing)
     Not checked  no results yet
@@ -21,7 +22,7 @@ from core import acks, db
 
 log = logging.getLogger(__name__)
 VERSION = 1                                                  # one made by other rules never matches
-RANK = {"ERROR": 3, "FAIL": 2, "WARN": 1, "OK": 0, "Not checked": -1}
+RANK = {"ERROR": 4, "FAIL": 3, "Overdue": 2, "WARN": 1, "OK": 0, "Not checked": -1}
 WORST = 5                                                    # problems kept
 TEXT = 200                                                   # characters of a problem's message
 BAD = ("FAIL", "ERROR")

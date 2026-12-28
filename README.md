@@ -194,6 +194,7 @@ unfolds its five worst problems. A click on a heading sorts by it; a third click
 |---|---|
 | ERROR | A server, firewall, switch or other shared equipment is down |
 | FAIL | Shared equipment has a failing check |
+| Overdue | Its scheduled checks are more than half an interval late (an hourly schedule: 90 minutes since the last ones that went well) |
 | WARN | A PC has a failing check, or anything has a warning |
 | OK | None of the above. Some PCs may be down |
 | Not checked | No results yet |
@@ -208,6 +209,16 @@ unfolds its five worst problems. A click on a heading sorts by it; a third click
 
 Each organization keeps these numbers in its own file, and the list reads only them. They are worked out again in the background after
 a run or a change; until then the row shows the ones before. After an update that adds them, the rows fill in one by one the first time.
+
+**While an organization is being checked**, backed up or scanned, Last run says how far along it is, whether this window or the service
+does it. **Check organizations**, above the list, runs the checks of the ones you tick now. They cover every enabled device, and alert as
+a run by hand does.
+
+**Schedules run one organization at a time in a queue.** 10 organizations are checked or backed up at once (Settings > Checks > Schedule >
+*Organizations at once*, from 1 to 25, with Global picked), and 2 are scanned at once, because the vendors' sites limit how often they can
+be asked. The others wait, and the one that is latest goes first. The organization you are looking at runs at once, outside that number,
+and so does anything you start by hand in a section. When Toner starts, whatever fell due while it was closed runs then. One organization's
+failure is in the log and leaves the others alone.
 
 **Acknowledge and snooze.** On the Overview, *Acknowledge* puts a device's problems aside while they stay the same or get better; a new
 problem, or one getting worse, brings it back. *Snooze* puts them aside for 1 hour to 7 days (sooner if something gets worse). Put-aside

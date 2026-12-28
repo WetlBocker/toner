@@ -286,12 +286,7 @@ class StatusStrip(QWidget):
         self.proxy.setText(text)
         self.proxy.setToolTip(tip)
         self.show_vault()
-        nxt = getattr(getattr(self.main, "scheduler", None), "next_at", None)
-        self.schedule.setText(f"Next run {self._when(nxt)}" if nxt else "Scheduled runs off")
-        self.schedule.setToolTip("Settings > Checks > Schedule")
-        bnext = getattr(getattr(self.main, "backup_scheduler", None), "next_at", None)
-        self.backups.setText(f"Next backup {self._when(bnext)}" if bnext else "Scheduled backups off")
-        self.backups.setToolTip("Settings > Config backups")
+        self.show_schedule()
         try:
             s = agents.status()
             n = len(agents.overview())
@@ -308,6 +303,15 @@ class StatusStrip(QWidget):
             n = sum(1 for c in notify.channels() if c.get("enabled", True))
             self.notify.setText(f"Notifications on ({n} channel{'s' if n != 1 else ''})" if n else "Notifications: no channels")
         self.notify.setToolTip("Settings > Notifications")
+
+    def show_schedule(self):
+        """When the organization being looked at runs next."""
+        at = lambda kind: self.main.scheduler.next_at(kind) if getattr(self.main, "scheduler", None) else None
+        nxt, bnext = at("checks"), at("backup")
+        self.schedule.setText(f"Next run {self._when(nxt)}" if nxt else "Scheduled runs off")
+        self.schedule.setToolTip("Settings > Checks > Schedule")
+        self.backups.setText(f"Next backup {self._when(bnext)}" if bnext else "Scheduled backups off")
+        self.backups.setToolTip("Settings > Config backups")
 
     @staticmethod
     def _when(at):

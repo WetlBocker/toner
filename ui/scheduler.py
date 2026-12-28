@@ -1,22 +1,19 @@
-"""Runs the health checks and configuration backups on a timer while the app is open.
+"""The schedules while the window is open: checks, config backups and scans, a job for each organization (core/jobs.py, whose engine runs
+here on a thread of its own), and topology discovery.
 
-Each organization has its own schedule (Settings > Checks > Schedule and Config backups; one that does not set its own follows
-Global's, as a separate run). Global's covers Global's own and Shared devices; an organization's, its own devices. The schedule of
-the organization being looked at runs through the Results and Configs sections, so it shows there; the others run quietly in the
-background, are stored in their own files and alert as usual. Archived organizations do not run."""
+Each organization has its own schedule for checks and backups (Settings > Checks > Schedule and Config backups; one that does not set its
+own follows Global's, as a separate run). Global's covers Global's own and Shared devices; an organization's, its own devices. The
+schedule of the organization being looked at runs through the Results and Configs sections, so it shows there; the others run quietly
+in the background, are stored in their own files and alert as usual. Archived organizations do not run."""
 import logging
-from datetime import datetime, timedelta
+import threading
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Signal
 
-from core import db, scansched
+from core import db, jobs
 from core.threads import Thread
 
 log = logging.getLogger(__name__)
-
-
-def _files():
-    return [db.GLOBAL] + [o["id"] for o in db.org_rows() if not o["archived"]]
 
 
 def _ours():
@@ -24,56 +21,6 @@ def _ours():
     service stops."""
     from core import service
     return service.owns_schedule()
-
-
-def _alive(saved):
-    """Saved groups that still exist. None = they were chosen but have all gone, so skip the run."""
-    alive = [g for g in saved if g in db.group_labels()]
-    return None if saved and not alive else alive
-
-
-class _Background(Thread):
-    """One organization's scheduled checks or backups, while another organization is being looked at."""
-    finished_run = Signal(list, list)                 # results, device names
-
-    def __init__(self, org, kind, groups):
-        super().__init__()
-        self.org, self.kind, self.groups = org, kind, groups
-
-    def run(self):
-        from core import service
-        with db.within(self.org):
-            fn = service.run_checks if self.kind == "checks" else service.run_backups
-            devices = service.own_devices(self.groups)
-            results = fn(self.groups, do_notify=False, own=True) if devices else []
-        self.finished_run.emit(results, [d["name"] for d in devices])
-
-
-class ScanJob(Thread):
-    """The scheduled scan of every organization (Settings > Scanning), on a thread of its own: the Scanning page shows one organization."""
-    current = None
-
-    def __init__(self, devices):
-        super().__init__()
-        self.devices = devices
-
-    def run(self):
-        try:
-            scansched.scan(self.devices)
-        except Exception:
-            log.exception("scheduled scan failed")          # the job still ends, so the next scheduled scan can run
-
-
-def start_scan(scanning_tab):
-    """From the window's housekeeping, every 30 minutes: start the scheduled scan when it is due, this process owns the schedule, and
-    neither a manual scan nor the last scheduled one is still running. The Scanning page shows the new latest scan when it ends."""
-    if not scansched.scan_due() or not _ours() or scanning_tab.running() or (ScanJob.current and ScanJob.current.isRunning()):
-        return
-    devices = scansched.begin()
-    if devices:
-        ScanJob.current = job = ScanJob(devices)
-        job.finished.connect(scanning_tab.reload)
-        job.start()
 
 
 class TopologyJob(Thread):
@@ -106,155 +53,150 @@ def start_topology(tab, desktop=None):
         job.start()
 
 
-class _OrgTimers(QObject):
-    """A timer for the organization being looked at (it runs through a section) and one per other organization (in the background)."""
-    KIND = ""                                         # "checks" or "backups"
-    background_done = Signal(list, list)              # results, device names: for the alerts and to refresh what is shown
+class _Rest(Thread):
+    """Jobs still going when the window has closed, so that Toner knows of them as it ends (core.threads.leave), and so that the next
+    sign-in doesn't start the same ones again beside them. sections: [(organization, kind, worker)] of those in a section."""
 
-    def __init__(self, tab):
-        super().__init__(tab)                         # the section's child: Sign out deletes the window, and this and its timers with it
-        self.timer = QTimer(self)
-        self.timer.setSingleShot(True)
-        self.timer.timeout.connect(self._fire)
-        self.next_at = None
-        self.others, self.jobs = {}, []
+    def __init__(self, engine, sections):
+        super().__init__()
+        self.engine, self.sections = engine, sections
 
-    # what each kind reads from the settings
-    def _settings(self):
-        """(enabled, interval in ms, groups, run on start)."""
-        raise NotImplementedError
+    def run(self):
+        for org, kind, worker in self.sections:
+            worker.wait()
+            self.engine.release(org, kind)
+        self.engine.drain()
 
-    def _run_here(self, groups):
-        raise NotImplementedError
 
-    def _once(self, ms, fn):
-        """A run on start, on a timer of ours (nothing can stop a QTimer.singleShot): shutdown() stops it and it goes with us."""
-        t = QTimer(self)
-        t.setSingleShot(True)
-        t.timeout.connect(fn)
-        t.timeout.connect(t.deleteLater)
-        t.start(ms)
+class Schedules(QObject):
+    background_done = Signal(int, list, list, bool)   # checks or backups in the background: organization, results, device names, whether
+                                                      # they were on schedule (not asked for by hand), for the alerts
+    scanned = Signal()                                # an organization's scheduled scan has ended
+    asked = Signal(list)                              # these organizations' files now hold a request
+    looked = Signal()                                 # the schedules were just read: the next run may be another
+    _take = Signal(int, str, list)                    # run this in its section: organization, kind, groups
+    DELAY = 2.0                                       # seconds before the first look: the window is drawn first
 
-    def apply(self, first=False):
-        """(Re)read every organization's settings and arm the timers. first=True on app start, for 'run on start'."""
-        self.timer.stop()
-        self.next_at = None
-        for t in self.others.values():
-            t.stop()
-            t.deleteLater()
-        self.others = {}
-        home = db.home()
-        for org in _files():
-            with db.within(org):
-                on, every, _groups, on_start = self._settings()
-            if org == home:
-                if on:
-                    self.timer.start(every)
-                    self.next_at = datetime.now() + timedelta(milliseconds=every)
-                if first and on and on_start:
-                    self._once(self.START_DELAY, self._run)
-                continue
-            if on:
-                t = QTimer(self)
-                t.setSingleShot(True)
-                t.timeout.connect(lambda org=org: self._fire_other(org))
-                t.start(every)
-                self.others[org] = t
-                if first and on_start:
-                    self._once(self.START_DELAY + 1000, lambda org=org: self._run_other(org))
-        self._shown()
+    def __init__(self, results, configs, scanning):
+        super().__init__(results)                     # the section's child: Sign out deletes the window, and this with it
+        self.results, self.configs, self.scanning = results, configs, scanning
+        self.engine = self.loop = None
+        self._sections = {}                           # kind -> (engine, organization, worker) of what runs in a section
+        self._take.connect(self._run_here)
+        self.looked.connect(self._shown)
+        results.progress.connect(self._along)
+
+    def apply(self):
+        """Start, or look at the settings again now."""
+        if self.engine is not None:
+            self.engine.wake()
+            return
+        self.engine = jobs.Engine(log=log.info, here=self._here, done=self._done, alerts=False, hold=self.scanning.running)
+        self.ending = threading.Event()
+        self.loop = threading.Thread(target=self._loop, args=(self.engine, self.ending), daemon=True, name="toner-schedule")
+        self.loop.start()
+
+    def _loop(self, engine, ending):
+        def after():
+            if not ending.is_set():
+                try:
+                    self.looked.emit()
+                except RuntimeError:                  # the window has just gone
+                    ending.set()
+        if not ending.wait(self.DELAY):
+            engine.run(ending, after=after)
+
+    def ask(self, orgs, kind="checks"):
+        """Check organizations: note it in each one's file, off the window's thread (a hundred files take a moment). Whichever program
+        runs the schedules starts them within a few seconds."""
+        def work():
+            done = []
+            for org in orgs:
+                try:
+                    with db.within(org):
+                        jobs.ask(kind)
+                    done.append(org)
+                except Exception:
+                    log.exception("organization %s could not be asked for its %s", org, kind)
+            if self.engine is not None:
+                self.engine.wake()
+                try:
+                    self.asked.emit(done)
+                except RuntimeError:                  # the window has just gone
+                    pass
+        threading.Thread(target=work, daemon=True, name="toner-ask").start()
+
+    def next_at(self, kind="checks"):
+        """When the organization being looked at runs next, or None."""
+        return self.engine.next_at(db.home(), kind) if self.engine is not None else None
+
+    def scanning_now(self):
+        """A scheduled scan is running, or may be about to: a report of the scan waits."""
+        return self.engine is None or self.engine.scanning()
+
+    def shutdown(self, seconds=30):
+        """Start nothing more. The jobs that are running are waited for; those in the queue stay due."""
+        if self.engine is None:
+            return
+        engine, self.engine = self.engine, None
+        self.ending.set()
+        ended = engine.stop(seconds)
+        engine.done = engine.here = None              # one that is still going has no window left to tell
+        self.loop.join(5)
+        left = [(org, kind, worker) for kind, (_e, org, worker) in self._sections.items() if worker.isRunning()]
+        self._sections = {}
+        for org, kind in engine.in_window():
+            if (org, kind) not in [x[:2] for x in left]:
+                engine.release(org, kind)
+        if left or not ended:
+            _Rest(engine, left).start()
+        if TopologyJob.current is not None:
+            TopologyJob.current.wait(int(seconds * 1000))
+
+    # ---------------------------------------------------------------- from the engine's threads
+    def _here(self, org, kind, groups):
+        self._take.emit(org, kind, groups)
+        return True
+
+    def _done(self, org, kind, results, names, asked):
+        if kind == "scan":
+            self.scanned.emit()
+        else:
+            self.background_done.emit(org, results, names, not asked)
+
+    # ---------------------------------------------------------------- on the window's
+    def _run_here(self, org, kind, groups):
+        engine, section = self.engine, self.results if kind == "checks" else self.configs
+        if engine is None:
+            return
+        if org != db.home() or section.running():     # another organization was picked just now, or a run by hand is going: a backup is
+            engine.ended(org, kind, None if org != db.home() or kind == "backup" else False)      # tried again soon, checks wait for the next time
+            return
+        try:
+            section.start_scheduled(groups)
+        except Exception:
+            engine.ended(org, kind, False)
+            raise
+        if not section.running():                     # it has no device to run on
+            engine.ended(org, kind, True)
+            return
+        self._sections[kind] = (engine, org, section.worker)
+        section.worker.finished.connect(self._section_ended)      # (after the section's own, which stores the results)
+        if section.worker.isFinished():               # so quick that the signal may have gone before
+            self._section_ended()
+
+    def _along(self, done, total):
+        """The Results section's progress, when what it runs is the schedule's (not a run by hand)."""
+        engine, org, worker = self._sections.get("checks", (None, 0, None))
+        if engine is not None and worker is self.results.worker:
+            engine.note(org, "checks", done, total)
+
+    def _section_ended(self):
+        for kind, (engine, org, worker) in list(self._sections.items()):
+            if worker.isFinished():
+                del self._sections[kind]
+                engine.ended(org, kind, True)
 
     def _shown(self):
-        """Where the next run of the organization being looked at is announced."""
-
-    def _run(self):
-        if not _ours():
-            return
-        with db.within(db.home()):
-            groups = _alive(self._settings()[2])
-        if groups is not None:
-            self._run_here(groups)
-
-    def _fire(self):
-        self._run()
-        self.apply_home()
-
-    def apply_home(self):
-        """Arm the next run of the organization being looked at, leaving the others' timers alone."""
-        with db.within(db.home()):
-            on, every, _g, _s = self._settings()
-        self.timer.stop()
-        self.next_at = None
-        if on:
-            self.timer.start(every)
-            self.next_at = datetime.now() + timedelta(milliseconds=every)
-        self._shown()
-
-    def _run_other(self, org):
-        if any(j.isRunning() and j.org == org for j in self.jobs) or not _ours():
-            return                                    # still running from last time, or the service runs the schedule
-        with db.within(org):
-            groups = _alive(self._settings()[2])
-        if groups is None:
-            return
-        job = _Background(org, self.KIND, groups)
-        job.finished_run.connect(self.background_done)
-        job.finished.connect(lambda j=job: self.jobs.remove(j) if j in self.jobs else None)
-        self.jobs.append(job)
-        job.start()
-
-    def _fire_other(self, org):
-        self._run_other(org)
-        with db.within(org):
-            on, every, _g, _s = self._settings()
-        t = self.others.get(org)
-        if t is not None and on:
-            t.start(every)
-
-    def shutdown(self):
-        for t in self.findChildren(QTimer):
-            t.stop()                                  # every timer of ours, a run on start included: none fires once the window closes
-        for j in list(self.jobs) + [ScanJob.current, TopologyJob.current]:
-            if j is not None:
-                j.wait(30000)
-
-
-class Scheduler(_OrgTimers):
-    KIND = "checks"
-    START_DELAY = 2000
-
-    def __init__(self, results_tab):
-        super().__init__(results_tab)
-        self.results = results_tab
-
-    def _settings(self):
-        return (bool(db.get_setting("schedule_enabled")), max(1, int(db.get_setting("schedule_minutes"))) * 60_000,
-                db.get_setting("schedule_groups"), bool(db.get_setting("schedule_on_start")))
-
-    def _groups(self):
-        """Saved groups that still exist. None = they were chosen but have all gone, so skip the run."""
-        return _alive(db.get_setting("schedule_groups"))
-
-    def _run_here(self, groups):
-        self.results.start_scheduled(groups)
-
-    def _shown(self):
-        self.results.schedule_note.setText(f"Next scheduled run: {self.next_at:%H:%M}" if self.next_at else "")
-
-
-class BackupScheduler(_OrgTimers):
-    """Backs configurations up on a timer while the app is open."""
-    KIND = "backups"
-    START_DELAY = 8000
-
-    def __init__(self, configs_tab):
-        super().__init__(configs_tab)
-        self.configs = configs_tab
-
-    def _settings(self):
-        on = bool(db.get_setting("backup_enabled"))
-        return (on, max(1, int(db.get_setting("backup_hours"))) * 3_600_000, db.get_setting("backup_groups"),
-                on and bool(db.get_setting("backup_on_start")))
-
-    def _run_here(self, groups):
-        self.configs.start_scheduled(groups)
+        at = self.next_at()
+        self.results.schedule_note.setText(f"Next scheduled run: {at:%H:%M}" if at else "")

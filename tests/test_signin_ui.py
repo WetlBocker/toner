@@ -535,10 +535,8 @@ win.sign_out()
 check("a refused question cancels it", win.isVisible() and session.state() == "open" and not win._signing_out and not win._quitting)
 del win.settings.unsaved_count, win.settings.confirm_leave
 db.set_setting("schedule_enabled", True); db.set_setting("backup_enabled", True)      # both schedules are armed when the person signs out
-win.scheduler.apply(); win.backup_scheduler.apply()
-timers = [win.scheduler.timer, win.backup_scheduler.timer, QTimer(win.scheduler)]
-win.scheduler.others["another organization"] = timers[2]; timers[2].start(3_600_000)
-check("(both schedules and another organization's are armed)", all(t.isActive() for t in timers))
+old = win.scheduler; engine, loop = old.engine, old.loop; engine.step()
+check("(both schedules are armed)", all(engine.next_at(0, k) for k in ("checks", "backup")) and loop.is_alive())
 win.lock_shortcut.activated.emit()
 applied = []
 win.about.apply_on_exit = lambda: applied.append(1)
@@ -549,11 +547,10 @@ check("Sign in as someone else signs out and closes the window", session.state()
 check("...and installs no waiting update (Toner stays open)", applied == [])
 
 print("== Toner stays open: the window goes, the next sign-in gets a new one")
-check("(closing stopped the old window's schedules)", not any(t.isActive() for t in timers), [t.isActive() for t in timers])
+check("(closing stopped the old window's schedules)", not loop.is_alive() and old.engine is None)
 win.deleteLater(); app.sendPostedEvents(None, QEvent.Type.DeferredDelete); app.processEvents()
 import shiboken6
-check("the old window's schedules are no longer armed (they would fire on a window that has gone)",
-      not any(shiboken6.isValid(t) for t in timers), [shiboken6.isValid(t) for t in timers])    # (they are the schedules' children, and so the window's)
+check("the old window's schedules went with it", not shiboken6.isValid(old))
 gone = (len(session._callbacks), len(roles._callbacks), len(AIm._listeners))
 check("the old window's listeners went with it (sign-in changes, roles, the assistant)",
       gone[0] < alive[0] and gone[1] < alive[1] and gone[2] < alive[2], (alive, gone))
