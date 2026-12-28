@@ -242,7 +242,7 @@ check("...also once the copy that was left behind is deleted", agents.token_owne
 
 agents.RENEWAL_GAP = 60
 g1, g2 = old_token("gap-1", beta, "gapOne"), old_token("gap-2", beta, "gapTwo")
-agents._last_renewal[0] = 0
+agents._last_renewal[0] = -60             # (a computer that has just started: its clock is below 60 itself)
 a1, a2 = post(g1), post(g2)
 check("one replacement at a time: the second agent is let in and asked again later", "token" in a1[1] and a2[0] == 200 and "token" not in a2[1], (a1[0], a2[0]))
 check("giving the same new token again does not have to wait", post(g1)[1].get("token") == a1[1]["token"])
