@@ -101,7 +101,7 @@ router bgp 65000
  neighbor 10.0.0.10 password 7 0822455D0A16
 logging trap debugging
 """
-NOT_SWITCH = {"dhcp snooping", "arp inspection", "bpdu guard", "port security", "vtp", "vlan 1"}
+NOT_SWITCH = {"smart install", "dhcp snooping", "arp inspection", "bpdu guard", "port security", "vtp", "vlan 1"}
 ASA_ONLY = {"acl any", "threat detection"}
 by = lambda text, plat="cisco_ios", off=(), vendor="cisco": {k: (s, m) for k, s, m in H.findings(text, plat, off, vendor)}
 
@@ -120,8 +120,8 @@ check("banner, logging, ntp: WARN", f["banner"][0] == f["logging"][0] == f["ntp"
 check("services: every one named", f["services"] == ("WARN", "ip source-route is on (the default); service tcp-small-servers is on; ip finger is on; ip directed-broadcast is on"), f["services"])
 check("snmp without an access list: WARN counting them", f["snmp acl"] == ("WARN", "1 of 2 without an access list: snmp-server community <masked>"), f["snmp acl"])
 check("access-class: WARN naming the lines", f["access-class"] == ("WARN", "no access-class on line vty 0 4, line vty 5 15"), f["access-class"])
-check("lockout, accounting, timestamps, smart install: WARN", f["lockout"] == ("WARN", "aaa local authentication attempts max-fail is not set") and f["accounting"] == ("WARN", "no aaa accounting")
-      and f["log timestamps"] == ("WARN", "service timestamps log datetime is not set") and f["smart install"] == ("WARN", "no vstack is not set (Smart Install is on by default on IOS switches)"))
+check("lockout, accounting, timestamps: WARN; Smart Install is not asked of a router", f["lockout"] == ("WARN", "aaa local authentication attempts max-fail is not set") and f["accounting"] == ("WARN", "no aaa accounting")
+      and f["log timestamps"] == ("WARN", "service timestamps log datetime is not set") and f["smart install"] == ("N/A", H.NOT_SWITCH) and by(BAD_SWITCH)["smart install"] == ("WARN", "no vstack is not set (Smart Install is on by default on IOS switches)"))
 check("snmp v2c: WARN counting communities and v3 users", f["snmp v2c"] == ("WARN", "2 communities (version 1 or 2c); 0 SNMPv3 users"), f["snmp v2c"])
 check("icmp redirects: the routed interface, twice", f["icmp redirects"] == ("WARN", "1 of 1 routed interfaces without no ip redirects: interface GigabitEthernet0/1; "
       "1 of 1 routed interfaces without no ip proxy-arp: interface GigabitEthernet0/1"), f["icmp redirects"])
@@ -130,13 +130,14 @@ check("switch rules on a router config: N/A", all(f[k] == ("N/A", H.NOT_SWITCH) 
 
 print("== a hardened one")
 g = by(GOOD_IOS)
-check("every rule OK, 'not found', but for SNMP v2c and the rules that do not apply", all(v == ("OK", "not found") for k, v in g.items() if k != "snmp v2c" and v[0] != "N/A")
+check("every rule OK, but for SNMP v2c and the rules that do not apply", all(v == ("OK", H.KEPT) for k, v in g.items() if k != "snmp v2c" and v[0] != "N/A")
       and {k for k, v in g.items() if v[0] == "N/A"} == NOT_SWITCH | ASA_ONLY, {k: v for k, v in g.items() if v[0] != "OK"})
 check("snmp v2c still warns, counting", g["snmp v2c"] == ("WARN", "1 community (version 1 or 2c); 0 SNMPv3 users"))
 check("a vty line with no transport input at all is called out", by(GOOD_IOS.replace(" transport input ssh\n", ""))["telnet"] == ("FAIL", "line vty 0 4 has no transport input (the default allows telnet)"))
 check("a well-known community fails without RW", by(GOOD_IOS.replace("ReadOnlyStr", "private"))["snmp community"] == ("FAIL", "well-known community: snmp-server community <masked>"))
-check("login local counts as a login; a line without login fails even with aaa", by(GOOD_IOS.replace("login authentication default", "login local"))["vty login"][0] == "OK"
-      and by(GOOD_IOS.replace(" login authentication default\n", ""))["vty login"] == ("FAIL", "no login on line vty 0 4"))
+check("login local counts as a login; with aaa new-model IOS prints no login line for the default method, without it that is a finding", by(GOOD_IOS.replace("login authentication default", "login local"))["vty login"][0] == "OK"
+      and by(GOOD_IOS.replace(" login authentication default\n", ""))["vty login"][0] == "OK"
+      and by(GOOD_IOS.replace(" login authentication default\n", "").replace("aaa new-model\n", ""))["vty login"] == ("FAIL", "no login on line vty 0 4; aaa new-model is off"))
 check("no aaa new-model alone is the finding", by(GOOD_IOS.replace("aaa new-model\n", ""))["vty login"] == ("FAIL", "aaa new-model is off"))
 check("type 5: the line", by(GOOD_IOS.replace("secret 9 $9$", "secret 5 $1$"))["type 5"] == ("WARN", "type 5 (MD5) secrets: enable secret <masked>"))
 check("no finding quotes a secret: the lines are masked as a stored backup is (Ruling 17)",
@@ -156,14 +157,14 @@ check("vlan 1: the trunk and the SVI", s["vlan 1"] == ("WARN", "1 of 2 trunks wi
 check("routing: the BGP neighbor, OSPF and HSRP", s["routing auth"] == ("WARN", "router bgp 65000: 1 neighbor without a password; router ospf 1: no authentication; interface Vlan10: standby 1 without authentication"), s["routing auth"])
 check("icmp redirects: Vlan1 only", s["icmp redirects"] == ("WARN", "1 of 2 routed interfaces without no ip redirects: interface Vlan1; 1 of 2 routed interfaces without no ip proxy-arp: interface Vlan1"), s["icmp redirects"])
 check("debug logging", s["log debug"] == ("WARN", "logging trap debugging (level 7)"))
-hard_sw = BAD_SWITCH.replace("vtp mode server", "vtp mode transparent\nip dhcp snooping\nip arp inspection vlan 10\nspanning-tree portfast bpduguard default").replace(
+hard_sw = BAD_SWITCH.replace("vtp mode server", "vtp mode transparent\nip dhcp snooping\nip dhcp snooping vlan 10\nip arp inspection vlan 10\nspanning-tree portfast bpduguard default").replace(
     "interface GigabitEthernet1/0/48\n switchport mode trunk\n", "interface GigabitEthernet1/0/48\n switchport mode trunk\n switchport trunk native vlan 999\n").replace(
     "interface Vlan1\n ip address 10.0.0.2 255.255.255.0\n", "").replace(" switchport access vlan 10\n", " switchport access vlan 10\n switchport port-security\n").replace(
     " network 10.0.0.0 0.0.0.255 area 0\n", " network 10.0.0.0 0.0.0.255 area 0\n area 0 authentication message-digest\n").replace(
     " neighbor 10.0.0.9 remote-as 65001\n", " neighbor 10.0.0.9 remote-as 65001\n neighbor 10.0.0.9 password 7 0822455D0A16\n").replace(
     " standby 1 ip 10.0.10.254\n", " standby 1 ip 10.0.10.254\n standby 1 authentication md5 key-string x\n")
 h = by(hard_sw, "cisco_xe")
-check("...and all of them OK once set", all(h[k][0] == "OK" for k in NOT_SWITCH | {"routing auth"}), {k: h[k] for k in NOT_SWITCH | {"routing auth"} if h[k][0] != "OK"})
+check("...and all of them OK once set", all(h[k][0] == "OK" for k in NOT_SWITCH - {"smart install"} | {"routing auth"}), {k: h[k] for k in NOT_SWITCH - {"smart install"} | {"routing auth"} if h[k][0] != "OK"})
 check("a peer-group password covers its members", by("router bgp 1\n neighbor PG peer-group\n neighbor PG password x\n neighbor 10.0.0.1 remote-as 2\n neighbor 10.0.0.1 peer-group PG\n")["routing auth"][0] == "OK")
 
 print("== masked backups say what they cannot tell")
@@ -180,18 +181,20 @@ check("the mask hides RW too: two masked communities are N/A, not a finding", by
 print("== the other Cisco platforms")
 nx = by("hostname n9k\nfeature telnet\nfeature ssh\nlogging server 10.0.0.5\nntp server 10.0.0.6\nsnmp-server community ro-str group network-operator\n", "cisco_nxos")
 check("NX-OS: feature telnet fails; IOS-only rules do not apply", nx["telnet"] == ("FAIL", "feature telnet is on") and nx["ssh version"] == ("N/A", H.NOT_HERE) and nx["type 7"][0] == "N/A"
-      and nx["exec-timeout"][0] == nx["services"][0] == nx["lockout"][0] == nx["smart install"][0] == "N/A" and nx["logging"][0] == "OK" and nx["vty login"][0] == "OK"
+      and nx["exec-timeout"][0] == nx["services"][0] == nx["lockout"][0] == nx["smart install"][0] == "N/A" and nx["logging"][0] == "OK" and nx["vty login"] == ("N/A", H.NOT_HERE)
       and nx["dhcp snooping"] == ("N/A", H.NOT_SWITCH), nx)
 ASA_CFG = """hostname fw
 enable password <masked>
 telnet 10.0.0.0 255.255.255.0 inside
 ssh 0.0.0.0 0.0.0.0 outside
 ssh version 2
+logging enable
 logging host inside 10.0.0.5
 logging trap debugging
 ntp server 10.0.0.6
 banner motd Keep out
 access-list outside_in extended permit ip any any
+access-group outside_in in interface outside
 no threat-detection basic-threat
 console timeout 0
 """
@@ -313,6 +316,7 @@ config user ldap
     next
 end
 config system ntp
+    set ntpsync enable
     set type custom
     config ntpserver
         edit 1
@@ -351,6 +355,7 @@ end
 config log syslogd setting
     set status enable
     set mode reliable
+    set enc-algorithm high
 end
 config system password-policy
     set status enable
@@ -409,8 +414,8 @@ check("event log: the ones off", fg["fg event log"] == ("WARN", "event, user dis
 check("TLS 1.1 on the web UI", fg["fg tls version"] == ("WARN", "admin-https-ssl-versions tlsv1-1 tlsv1-2: set admin-https-ssl-versions tlsv1-2 tlsv1-3 under config system global"), fg["fg tls version"])
 check("LDAP: no secure setting is the finding, starttls is not", fg["fg ldap"] == ("WARN", "corp: set secure ldaps under config user ldap"), fg["fg ldap"])
 good = by(GOOD_FG, "", vendor="fortinet")
-check("a hardened FortiGate: every rule OK", all(v == ("OK", "not found") for v in good.values()), {k: v for k, v in good.items() if v[0] != "OK"})
-check("syslog over reliable with encryption off is the finding", by(GOOD_FG.replace("set mode reliable", "set mode reliable\n    set enc-algorithm disable"), "", vendor="fortinet")["fg syslog"] == ("WARN", "set enc-algorithm disable"))
+check("a hardened FortiGate: every rule OK", all(v == ("OK", H.KEPT) for v in good.values()), {k: v for k, v in good.items() if v[0] != "OK"})
+check("syslog over reliable with encryption off is the finding", by(GOOD_FG.replace("set enc-algorithm high", "set enc-algorithm disable"), "", vendor="fortinet")["fg syslog"] == ("WARN", "set enc-algorithm disable"))
 try:
     H.findings(BAD_IOS, "", vendor="fortinet"); check("an IOS text is refused as FortiOS", False)
 except ValueError:
@@ -490,7 +495,7 @@ check("SNMP trap v2c, LDAP without SSL, syslog over UDP", pa["pa snmp trap"] == 
       and pa["pa syslog udp"] == ("WARN", "syslog profile siem: transport UDP: set Transport to SSL (Device > Server Profiles > Syslog)"), (pa["pa snmp trap"], pa["pa ldap ssl"], pa["pa syslog udp"]))
 check("a syslog server with no transport reads as UDP", P(BAD_PA.replace("<transport>UDP</transport>", ""))["pa syslog udp"][0] == "WARN")
 goodpa = by(GOOD_PA, "", vendor="paloalto")
-check("a hardened PAN-OS: every rule OK", all(v == ("OK", "not found") for v in goodpa.values()), {k: v for k, v in goodpa.items() if v[0] != "OK"})
+check("a hardened PAN-OS: every rule OK", all(v == ("OK", H.KEPT) for v in goodpa.values()), {k: v for k, v in goodpa.items() if v[0] != "OK"})
 check("no TLS profile at all is the finding", by(GOOD_PA.replace("<ssl-tls-service-profile>mgmt</ssl-tls-service-profile>", ""), "", vendor="paloalto")["pa tls"][1].startswith("no SSL/TLS service profile"))
 check("lockout time 0 is the finding once attempts are set", by(GOOD_PA.replace("<lockout-time>30</lockout-time>", "<lockout-time>0</lockout-time>"), "", vendor="paloalto")["pa lockout"] == ("WARN", "admin-lockout lockout-time is 0"))
 
@@ -617,7 +622,7 @@ check("syslog, NTP auth and lo0 filter", jn["jn syslog"] == ("WARN", "no syslog 
 check("no NTP server: the rule fails and NTP auth has nothing to check", by(BAD_JN.replace("server 10.0.0.1;", ""), "", vendor="juniper")["jn ntp"] == ("WARN", "no ntp server: set system ntp server")
       and by(BAD_JN.replace("server 10.0.0.1;", ""), "", vendor="juniper")["jn ntp auth"][0] == "OK")
 goodjn = by(GOOD_JN, "", vendor="juniper")
-check("a hardened Junos device: every rule OK (an inactive: telnet does not count)", all(v == ("OK", "not found") for v in goodjn.values()), {k: v for k, v in goodjn.items() if v[0] != "OK"})
+check("a hardened Junos device: every rule OK (an inactive: telnet does not count)", all(v == ("OK", H.KEPT) for v in goodjn.values()), {k: v for k, v in goodjn.items() if v[0] != "OK"})
 check("a masked community name alone answers N/A; an unmasked read-write one still fails", by(BAD_JN.replace("community public", 'community "<masked>"').replace("read-write", "read-only"), "", vendor="juniper")["jn snmp community"]
       == ("N/A", "whether it is public or private cannot be told, the stored backup masks it (Settings > Config backups)")
       and by(BAD_JN.replace("community public", 'community "<masked>"'), "", vendor="juniper")["jn snmp community"][0] == "FAIL")
@@ -690,7 +695,7 @@ check("banner, logging, NTP auth and accounting", ar["ar banner"] == ("WARN", "n
 check("no NTP server: the rule fails and NTP auth has nothing to check", by(BAD_AR.replace("ntp server 10.0.0.1", ""), "", vendor="arista")["ar ntp"] == ("WARN", "no ntp server: set ntp server")
       and by(BAD_AR.replace("ntp server 10.0.0.1", ""), "", vendor="arista")["ar ntp auth"][0] == "OK")
 goodar = by(GOOD_AR, "", vendor="arista")
-check("a hardened Arista switch: every rule OK (shutdown telnet and HTTPS eAPI are fine)", all(v == ("OK", "not found") for v in goodar.values()), {k: v for k, v in goodar.items() if v[0] != "OK"})
+check("a hardened Arista switch: every rule OK (shutdown telnet and HTTPS eAPI are fine)", all(v == ("OK", H.KEPT) for v in goodar.values()), {k: v for k, v in goodar.items() if v[0] != "OK"})
 mar = by(BAD_AR.replace("community public rw", "community <masked>").replace("community mon ro", "community <masked>"), "", vendor="arista")
 check("masked communities answer N/A, with Cisco's wording", mar["ar snmp community"] == ("N/A", "2 communities; whether one is public, private or read-write cannot be told, the stored backup masks it (Settings > Config backups)")
       and mar["ar snmp acl"] == ("N/A", "2 communities; whether each has an access list cannot be told, the stored backup masks it (Settings > Config backups)"), mar)
@@ -764,7 +769,7 @@ for p, r in ((CX, cx), (OSW, osw)):
     check(f"{p}: SNMP, banner, logging, accounting", r["hp snmp community"] == ("FAIL", "snmp-server community <masked>: change it (snmp-server community)")
           and r["hp snmp v2c"] == ("WARN", "2 communities: remove snmp-server community and use SNMPv3 (snmpv3 only on ArubaOS-Switch)")
           and r["hp banner"] == ("WARN", "no banner motd or banner exec: set one") and r["hp logging"] == ("WARN", "no logging host: set logging {server}")
-          and r["hp accounting"] == ("WARN", "no aaa accounting: set aaa accounting") and r["hp ntp"] == ("OK", "not found"), r)
+          and r["hp accounting"] == ("WARN", "no aaa accounting: set aaa accounting") and r["hp ntp"] == ("OK", H.KEPT), r)
 check("password length names the platform's own setting", cx["hp password length"] == ("WARN", "aaa authentication minimum-password-length 8: set aaa authentication minimum-password-length 15")
       and osw["hp password length"] == ("WARN", "password minimum-length 8: set password minimum-length 15")
       and by(GOOD_OS.replace("password minimum-length 15\n", ""), OSW, vendor="hpe")["hp password length"] == ("WARN", "password minimum-length not set: set password minimum-length 15"))
@@ -852,7 +857,7 @@ check("SNMP: the default community left as public, a private one with write acce
 check("logging and NTP", mk["mt syslog"] == ("WARN", "no remote logging action: add target=remote under /system logging action and use it in /system logging")
       and mk["mt ntp"] == ("WARN", "NTP client not enabled: /system ntp client set enabled=yes"), mk)
 goodmt = by(GOOD_MT, "mikrotik_routeros", vendor="mikrotik")
-check("a hardened router (a wrapped drop rule, a renamed default community): every rule OK", all(v == ("OK", "not found") for v in goodmt.values()), {k: v for k, v in goodmt.items() if v[0] != "OK"})
+check("a hardened router (a wrapped drop rule, a renamed default community): every rule OK", all(v == ("OK", H.KEPT) for v in goodmt.values()), {k: v for k, v in goodmt.items() if v[0] != "OK"})
 mt2 = lambda s: by(s, "mikrotik_routeros", vendor="mikrotik")
 check("SNMP off: its rules pass; one-line forms and [ find name= ] are read", mt2(GOOD_MT.replace("/snmp\nset enabled=yes", "/snmp\nset enabled=no").replace("name=mon7f3", "name=public"))["mt snmp public"][0] == "OK"
       and mt2(GOOD_MT.replace("/ip service\nset telnet disabled=yes", "/ip service set [ find name=telnet ] disabled=no"))["mt telnet http"] == ("FAIL", "telnet not disabled: /ip service disable telnet")
@@ -868,8 +873,8 @@ except ValueError:
     check("an IOS text is refused as RouterOS", True)
 
 print("== the masked backups a scan reads")
-check("a hardened Junos config through the masker: every rule still OK", all(v == ("OK", "not found") for v in by(backup.mask_secrets(GOOD_JN), "", vendor="juniper").values()), {k: v for k, v in by(backup.mask_secrets(GOOD_JN), "", vendor="juniper").items() if v[0] != "OK"})
-check("a hardened Arista config through the masker: every rule still OK", all(v == ("OK", "not found") for v in by(backup.mask_secrets(GOOD_AR), "", vendor="arista").values()), {k: v for k, v in by(backup.mask_secrets(GOOD_AR), "", vendor="arista").items() if v[0] != "OK"})
+check("a hardened Junos config through the masker: every rule still OK", all(v == ("OK", H.KEPT) for v in by(backup.mask_secrets(GOOD_JN), "", vendor="juniper").values()), {k: v for k, v in by(backup.mask_secrets(GOOD_JN), "", vendor="juniper").items() if v[0] != "OK"})
+check("a hardened Arista config through the masker: every rule still OK", all(v == ("OK", H.KEPT) for v in by(backup.mask_secrets(GOOD_AR), "", vendor="arista").values()), {k: v for k, v in by(backup.mask_secrets(GOOD_AR), "", vendor="arista").items() if v[0] != "OK"})
 for name, text, plat, vendor in (("HPE AOS-CX", GOOD_CX, CX, "hpe"), ("HPE AOS-S", GOOD_OS, OSW, "hpe"), ("MikroTik", GOOD_MT, "mikrotik_routeros", "mikrotik")):
     now, was = by(backup.mask_secrets(text), plat, vendor=vendor), by(text, plat, vendor=vendor)
     named = {"mt snmp public"} if vendor == "mikrotik" else set()          # the community's name is masked: whether it is public cannot be told
@@ -896,7 +901,7 @@ sw1, sw2, fw, pan, mt = dev("sw1", "cisco", "cisco_ios"), dev("sw2", "cisco", "c
 backup.store("sw1", BAD_IOS, mask=False)
 db.set_setting("scan_enabled", False)
 rows = A.scan(sw1)
-check("lookups off: the version row says so, the rule rows follow", rows[0].check == A.SOFTWARE and rows[0].status == "N/A" and rows[0].message == A.OFF and len(rows) == 1 + len(H.CISCO), [(r.check, r.status) for r in rows])
+check("lookups off: the version row says so, the rows of the rules that apply follow (9 are for an ASA or a switch)", rows[0].check == A.SOFTWARE and rows[0].status == "N/A" and rows[0].message == A.OFF and len(rows) == 1 + len(H.CISCO) - 9, [(r.check, r.status) for r in rows])
 rule_rows = {r.check: r for r in rows[1:]}
 check("one row per rule, named 'Hardening: <rule>', with the backup's time on a finding", rule_rows["Hardening: Telnet allowed on VTY lines"].status == "FAIL"
       and rule_rows["Hardening: Telnet allowed on VTY lines"].message.startswith("line vty 0 4: transport input telnet ssh; line vty 5 15: transport input all (backup of 20")
@@ -917,7 +922,7 @@ check("a backup that is not the vendor's format: one N/A row saying so", [(r.che
 db.set_setting("hardening_off", [k for k, *_ in H.RULES])
 check("every rule off: no hardening rows at all", len(A.scan(sw1)) == 1 and len(A.scan(fw)) == 1)
 db.set_setting("hardening_off", ["telnet"])
-check("one rule off: its row is missing", "Hardening: Telnet allowed on VTY lines" not in {r.check for r in A.scan(sw1)} and len(A.scan(sw1)) == len(H.CISCO))
+check("one rule off: its row is missing", "Hardening: Telnet allowed on VTY lines" not in {r.check for r in A.scan(sw1)} and len(A.scan(sw1)) == len(H.CISCO) - 9)
 db.set_setting("hardening_off", []); db.set_setting("scan_enabled", True)
 from core import display
 check("exports keep a rule row's name as worded", display.check_name("Hardening: No NTP server") == "Hardening: No NTP server")
@@ -947,7 +952,7 @@ def W(**edits):
     return {k: (st, m) for k, st, m in H.findings(json.dumps(o), "", vendor="windows")}
 UNREAD = ("N/A", H.UNREAD_SETTING)
 good = W()
-check("a hardened Windows snapshot: every rule OK", len(good) == len(WIN.RULES) == 18 and all(v == ("OK", "not found") for v in good.values()), {k: v for k, v in good.items() if v[0] != "OK"})
+check("a hardened Windows snapshot: every rule OK", len(good) == len(WIN.RULES) == 18 and all(v == ("OK", H.KEPT) for v in good.values()), {k: v for k, v in good.items() if v[0] != "OK"})
 check("keys start win and the groups list Windows last", all(k.startswith("win ") for k, *_ in WIN.RULES) and H.GROUPS[-1][:3] == ("windows", "Windows", "Windows settings"))
 check("approved constants", H.NO_SETTINGS == "No Windows settings read yet. Run the health checks; an older agent needs updating." and H.UNREAD_SETTING == "Toner could not read this setting on this computer.")
 check("SMBv1: Start 3 fails with the approved message, mrxsmb10 absent (null) passes, Start unread is N/A", W(reg={"Smb1ClientStart": 3})["win smb1"] == ("FAIL", "SMBv1 is on: remove the FS-SMB1 feature, or set LanmanServer\\Parameters\\SMB1 to 0 and mrxsmb10\\Start to 4")
@@ -994,9 +999,9 @@ check("audit text on another language is N/A, not a finding", W(audit={GU("9215"
 check("Defender: off fails, passive mode passes, unread is N/A", W(defender={"realtime": False})["win defender"] == ("FAIL", "Real-time protection off: turn on Microsoft Defender real-time protection")
       and W(defender={"realtime": False, "mode": "Passive Mode"})["win defender"][0] == "OK" and W(defender="gone")["win defender"] == UNREAD
       and W(defender={"realtime": "gone"})["win defender"] == UNREAD)
-check("TLS: an SCHANNEL value of 0xFFFFFFFF counts as on, and so does a negative one; absent follows the build", W(reg={"Tls10Server": 4294967295})["win tls"] == ("WARN", "TLS 1.0 on: set Enabled to 0 under SCHANNEL\\Protocols\\TLS 1.0\\Server")
+check("TLS: an SCHANNEL value of 0xFFFFFFFF counts as on, and so does a negative one; absent is on", W(reg={"Tls10Server": 4294967295})["win tls"] == ("WARN", "TLS 1.0 on: set Enabled to 0 under SCHANNEL\\Protocols\\TLS 1.0\\Server")
       and W(reg={"Tls10Server": -1, "Tls11Server": 1})["win tls"][1].startswith("TLS 1.0, TLS 1.1 on:") and W(reg={"Tls10Server": None})["win tls"][0] == "WARN"
-      and W(reg={"Tls10Server": None, "Tls11Server": None}, build="26100.1")["win tls"][0] == "OK" and W(reg={"Tls10Server": None}, build="gone")["win tls"] == UNREAD
+      and W(reg={"Tls10Server": None, "Tls11Server": None}, build="26100.1")["win tls"][0] == "WARN" and W(reg={"Tls10Server": None}, build="gone")["win tls"] == UNREAD
       and W(reg={"Tls10Server": "gone"})["win tls"] == UNREAD)
 check("an empty snapshot answers N/A for every rule, never OK", all(st == "N/A" for _k, st, _m in H.findings(json.dumps({"v": 1}), "", vendor="windows")))
 try:
@@ -1010,7 +1015,7 @@ db.set_device_settings(wd, {**GOOD_WIN, "reg": {**GOOD_WIN["reg"], "EnableLUA": 
 wrows = {r.check: r for r in A.scan(wd)[1:]}
 check("a snapshot: one row per Windows rule, a finding ends (read date time)", len(wrows) == len(WIN.RULES) and wrows["Hardening: UAC off"].status == "FAIL"
       and wrows["Hardening: UAC off"].message == "EnableLUA is 0: set User Account Control: Run all administrators in Admin Approval Mode to Enabled (read 2026-11-09 10:05)"
-      and wrows["Hardening: SMBv1 on"].message == "not found", [(r.check, r.message) for r in wrows.values()][:2])
+      and wrows["Hardening: SMBv1 on"].message == H.KEPT, [(r.check, r.message) for r in wrows.values()][:2])
 db.set_setting("hardening_off", ["win uac"])
 check("a rule switched off has no row", "Hardening: UAC off" not in {r.check for r in A.scan(wd)}); db.set_setting("hardening_off", [])
 

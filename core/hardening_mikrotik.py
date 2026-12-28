@@ -97,9 +97,18 @@ def ssh(doc, plat, masked):
     return None if _cfg(doc, "/ip ssh").get("strong-crypto") == "yes" else "strong-crypto is off: /ip ssh set strong-crypto=yes"
 
 
+def _drops_rest(kv):
+    """A drop rule that closes the input chain: it takes everything, or everything from an interface, but a named source or known
+    connections. One narrowed to a protocol, a port, a bad source or invalid packets does not."""
+    if kv.get("chain") != "input" or kv.get("action") != "drop" or kv.get("disabled") == "yes":
+        return False
+    return all(k in ("chain", "action", "disabled", "comment", "log", "log-prefix", "in-interface", "in-interface-list")
+               or (k in ("src-address", "src-address-list", "connection-state") and v.startswith("!")) or (k, v) == ("connection-state", "new")
+               for k, v in kv.items())
+
+
 def firewall(doc, plat, masked):
-    ok = any(p == "/ip firewall filter" and verb == "add" and (kv := _kv(a)).get("chain") == "input" and kv.get("action") == "drop" and kv.get("disabled") != "yes"
-             for p, verb, a in doc)
+    ok = any(p == "/ip firewall filter" and verb == "add" and _drops_rest(_kv(a)) for p, verb, a in doc)
     return None if ok else "no drop rule in chain=input: add one under /ip firewall filter"
 
 

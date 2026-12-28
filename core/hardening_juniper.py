@@ -4,6 +4,7 @@ import re
 
 from drivers.base import FAIL, WARN
 
+BUILT_IN = ("super-user", "superuser", "operator", "read-only")
 WORDS = re.compile(r'"[^"]*"|[^\s\[\]]+')
 
 
@@ -80,11 +81,15 @@ def lockout(doc, plat, masked):
 
 
 def idle_timeout(doc, plat, masked):
-    # shortcut: with no class defined there is nothing to name, so it passes; the built-in classes cannot be edited anyway
+    # the built-in classes have no timeout and cannot be edited, so a user on one is the finding
     vals = {c: (_kids(doc, "system", "login", "class", c, "idle-timeout") or [None])[0] for c in _kids(doc, "system", "login", "class")}
-    none = not any(vals.values())
-    bad = [(c, v) for c, v in vals.items() if (none and v is None) or (v is not None and v.isdigit() and int(v) > 10)]
-    return "; ".join(f"class {c}: idle-timeout {v or 'not set'}: set system login class {c} idle-timeout 10" for c, v in bad) or None
+    bad = [(c, v) for c, v in vals.items() if v is None or (v.isdigit() and int(v) > 10)]
+    out = [f"class {c}: idle-timeout {v or 'not set'}: set system login class {c} idle-timeout 10" for c, v in bad]
+    for u in _kids(doc, "system", "login", "user"):
+        c = (_kids(doc, "system", "login", "user", u, "class") or [None])[0]
+        if c in BUILT_IN:
+            out.append(f"user {u}: built-in class {c} has no idle-timeout: use a login class with idle-timeout 10")
+    return "; ".join(out) or None
 
 
 def password_length(doc, plat, masked):
@@ -139,6 +144,9 @@ def ntp_auth(doc, plat, masked):
 
 
 def lo0_filter(doc, plat, masked):
+    if _has(doc, "security", "zones"):           # an SRX limits management by each zone's host-inbound-traffic
+        from core.hardening import NOT_HERE        # core.hardening imports this module, so not at the top
+        return ("na", NOT_HERE)
     # input-list is the same protection as input, so it counts
     ok = any(_has(doc, "interfaces", "lo0", "unit", "0", "family", "inet", "filter", k) for k in ("input", "input-list"))
     return None if ok else "lo0 unit 0: no family inet filter input: set interfaces lo0 unit 0 family inet filter input"
