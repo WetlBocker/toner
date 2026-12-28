@@ -201,6 +201,8 @@ def _move_from(src, dst, devs, with_data):
         if not row:
             continue
         folder = paths.get(row.get("folder_id"))
+        with db.within(src):
+            agents.moving(row["name"], dst)                    # first, so its agent is let in whatever happens after
         with db.within(dst):
             new = {k: row.get(k) for k in db.DEVICE_FIELDS}
             new["shared"] = 0
@@ -221,7 +223,6 @@ def _move_from(src, dst, devs, with_data):
                     c.execute("DELETE FROM agent_reports WHERE device=?", (r["device"],))
                     _insert(c, "agent_reports", r)
             with db.within(src), db.connect() as c:
-                agents.moved_out(c, token, dst)
                 c.execute("DELETE FROM agent_reports WHERE device=?", (row["name"],))
                 c.execute("DELETE FROM unifi_seen WHERE device=?", (row["name"],))     # its console's device list is not history
         with db.within(src):                                   # without its data, its history stays in the old organization's file
@@ -318,7 +319,6 @@ def _move_data(src, dst, dev_name):
             db.delete_secret(old)
     with db.within(src):
         with db.connect() as c:
-            agents.moved_out(c, data["agent_reports"], dst)
             for t in DEVICE_TABLES:
                 c.execute(f"DELETE FROM {t} WHERE {where}", args)
             c.execute("DELETE FROM backup_log WHERE device=?", (dev_name,))

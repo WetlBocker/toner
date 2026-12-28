@@ -576,8 +576,8 @@ class AgentsPage(Page):
     def _old_scripts(n):
         if not n:
             return ""
-        return (f" {n} computer{' uses' if n == 1 else 's use'} an older agent script. {'It keeps' if n == 1 else 'They keep'} working, but Toner has to look "
-                "for each report in every organization. To give one a new script, open the device, then its Windows tab > Get agent script.")
+        return (f" {n} computer{' uses' if n == 1 else 's use'} an older agent script. {'It keeps' if n == 1 else 'They keep'} working. A new "
+                "script lets Toner find each report faster: open the device, then its Windows tab > Get agent script.")
 
     def _newkey(self):
         if QMessageBox.question(self, "New sign-up key", "Packages already downloaded will no longer be able to sign computers up "

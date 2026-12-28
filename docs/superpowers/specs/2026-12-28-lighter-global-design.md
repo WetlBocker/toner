@@ -165,6 +165,8 @@ Settled while planning part 1:
 
 - The old token's 7 days start when the new one is first used, not when it is handed out. A laptop that lost the answer and was then switched off for a week would otherwise be locked out.
 - Old tokens are replaced at most 10 a second. Every replacement writes the vault, which takes about 32 ms with 50,000 entries, and 50,000 agents asking at once would hold up everything else that reads a password.
+- A token is replaced only while it is still the one in the table, and not while its device is being moved. A report that arrives in the middle of a move, a revoke or a second report would otherwise lock the computer out, or let a revoked one back in.
+- Restoring an older copy of Toner's data turns away the computers that were given a new token since. That cannot be avoided when tokens change; the README says what to do.
 - An organization's number is never used again after it is removed. The next one created could otherwise be given tokens that name the old one.
 
 A trial with 99 organizations took 274 reports a second, against 1.1 today and 94 needed.

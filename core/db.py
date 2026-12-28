@@ -816,7 +816,11 @@ def _m19_agent_token_orgs(c):
     that left this one went to, by its token's hash."""
     _m3_agent_tokens(c)                                  # a file stamped past step 3 whose table was just created lacks its columns
     if "token_org" not in {r[1] for r in c.execute("PRAGMA table_info(agent_reports)")}:
-        c.execute("ALTER TABLE agent_reports ADD COLUMN token_org INTEGER")
+        try:
+            c.execute("ALTER TABLE agent_reports ADD COLUMN token_org INTEGER")
+        except sqlite3.OperationalError as e:                # the window and the service opened the file at the same moment: the other one did it
+            if "duplicate column" not in str(e):
+                raise
     c.executescript("""
     CREATE INDEX IF NOT EXISTS idx_agent_token ON agent_reports(token_hash);
     CREATE INDEX IF NOT EXISTS idx_agent_prev_token ON agent_reports(prev_hash);

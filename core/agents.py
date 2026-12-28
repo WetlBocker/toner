@@ -140,10 +140,14 @@ def org_in(token):
 
 
 def token_for(device, rotate=False):
-    """The device's token. One is made if there is none (or rotate=True, which stops the old agent working)."""
+    """The device's token. One is made if there is none (or rotate=True, which stops the old agent working). When the vault holds
+    another one than the table (a restored profile, a crash between the two), the table's keeps working too."""
     name = db.secret_name(device, "agent")
     import keyring
-    token = None if rotate else keyring.get_password(db.SERVICE, name)
+    with db.connect() as c:
+        row = c.execute("SELECT token_hash FROM agent_reports WHERE device=?", (device,)).fetchone()
+    revoked = row is not None and not row["token_hash"]        # never the token it had, should the vault still hold it
+    token = None if rotate or revoked else keyring.get_password(db.SERVICE, name)
     if not token:
         token = _new_token()
         db.set_secret(name, token)
@@ -151,36 +155,37 @@ def token_for(device, rotate=False):
             c.execute("INSERT INTO agent_reports(device, token_hash, token_org, issued_at) VALUES(?,?,?,?) "
                       "ON CONFLICT(device) DO UPDATE SET token_hash=excluded.token_hash, token_org=excluded.token_org, "
                       "issued_at=excluded.issued_at, prev_hash='', prev_until=''", (device, _hash(token), org_in(token), _now()))
-    else:
-        with db.connect() as c:                       # make sure the table knows the saved token (restored profile, etc.)
+    elif not row or row["token_hash"] != _hash(token):
+        with db.connect() as c:
             c.execute("INSERT INTO agent_reports(device, token_hash, token_org, issued_at) VALUES(?,?,?,?) "
-                      "ON CONFLICT(device) DO UPDATE SET token_hash=excluded.token_hash, token_org=excluded.token_org, "
-                      "issued_at=CASE WHEN issued_at='' THEN excluded.issued_at ELSE issued_at END",
-                      (device, _hash(token), org_in(token), _now()))
+                      "ON CONFLICT(device) DO UPDATE SET prev_hash=token_hash, prev_until=?, token_hash=excluded.token_hash, "
+                      "token_org=excluded.token_org, issued_at=CASE WHEN issued_at='' THEN excluded.issued_at ELSE issued_at END",
+                      (device, _hash(token), org_in(token), _now(), UNTAKEN))
     return token
 
 
-def replace_token(device, used=None):
-    """A new token for the device. The one its agent has keeps working until TOKEN_GRACE_DAYS after the new one is first used
-    (token_used), so an agent that never got the new one, or did not manage to save it, is not locked out. `used` is the token the
-    agent just reported with; without it, that is the one in the table, or the one before when nobody has used that one yet."""
+def replace_token(device, used):
+    """A new token for the device whose agent has the token with the hash `used`. That one keeps working until TOKEN_GRACE_DAYS after
+    the new one is first used (token_used), so an agent that never got the new one is not locked out. None, and nothing changes, when
+    the device does not have that token any more (it was revoked, deleted, renamed or moved a moment ago) or is being moved."""
     token = _new_token()
+    with db.connect() as c:                                     # the table first: were the vault first, a crash here would leave it alone with the new one
+        done = c.execute("UPDATE agent_reports SET token_hash=?, token_org=?, issued_at=?, prev_hash=?, prev_until=? "
+                         "WHERE device=? AND (token_hash=? OR (prev_hash=? AND prev_until>?)) "
+                         "AND NOT EXISTS (SELECT 1 FROM agent_moved m WHERE m.token_hash IN (agent_reports.token_hash, agent_reports.prev_hash))",
+                         (_hash(token), org_in(token), _now(), used, UNTAKEN, device, used, used, _now())).rowcount
+    if not done:
+        return None
     db.set_secret(db.secret_name(device, "agent"), token)
-    with db.connect() as c:
-        c.execute("INSERT INTO agent_reports(device, token_hash, token_org, issued_at) VALUES(?,?,?,?) "
-                  "ON CONFLICT(device) DO UPDATE SET token_hash=excluded.token_hash, token_org=excluded.token_org, issued_at=excluded.issued_at, "
-                  "prev_hash=COALESCE(?, CASE WHEN prev_until=? THEN prev_hash ELSE token_hash END), "
-                  "prev_until=CASE WHEN ? IS NOT NULL OR token_hash<>'' THEN ? ELSE '' END",
-                  (device, _hash(token), org_in(token), _now(), used and _hash(used), UNTAKEN, used, UNTAKEN))
     return token
 
 
-def token_used(device):
-    """The agent reported with its current token: the one before it works for TOKEN_GRACE_DAYS from now."""
+def token_used(device, token):
+    """The agent reported with this token. If it is the current one, the one before it works for TOKEN_GRACE_DAYS from now."""
     with db.connect() as c:
-        if c.execute("SELECT 1 FROM agent_reports WHERE device=? AND prev_until=?", (device, UNTAKEN)).fetchone():
+        if c.execute("SELECT 1 FROM agent_reports WHERE device=? AND token_hash=? AND prev_until=?", (device, _hash(token), UNTAKEN)).fetchone():
             until = (datetime.now(timezone.utc) + timedelta(days=TOKEN_GRACE_DAYS)).isoformat(timespec="seconds")
-            c.execute("UPDATE agent_reports SET prev_until=? WHERE device=?", (until, device))
+            c.execute("UPDATE agent_reports SET prev_until=? WHERE device=? AND token_hash=?", (until, device, _hash(token)))
 
 
 _renewing = threading.Lock()
@@ -193,22 +198,22 @@ def _renewal(device, org, token, old):
     due. Making one writes the whole vault, which holds up everything else that reads a password, so they are made one at a time and
     RENEWAL_GAP apart (after an update every agent wants one); the others are asked again at their next report."""
     import keyring
-    if old:
-        current = keyring.get_password(db.SERVICE, db.secret_name(device, "agent"))
-        with db.connect() as c:
-            row = c.execute("SELECT token_hash FROM agent_reports WHERE device=?", (device,)).fetchone()
-        if current and row and row["token_hash"] == _hash(current) and org_in(current) == org:
-            return current
-    elif org_in(token) == org and not token_due(device):
+    if not old and org_in(token) == org and not token_due(device):
         return None
-    if not _renewing.acquire(blocking=False):
+    if not _renewing.acquire(old, 1 if old else -1):                # (one that only needs the current token again waits for its turn)
         return None
     try:
+        used = _hash(token)
+        with db.connect() as c:
+            row = c.execute("SELECT token_hash FROM agent_reports WHERE device=?", (device,)).fetchone()
+        if row and row["token_hash"] != used:                       # (replaced since it was looked up, when two reports came at once)
+            current = keyring.get_password(db.SERVICE, db.secret_name(device, "agent"))
+            if current and row["token_hash"] == _hash(current) and org_in(current) == org:
+                return current
         if time.monotonic() - _last_renewal[0] < RENEWAL_GAP:
             return None
-        made = replace_token(device, used=token)
         _last_renewal[0] = time.monotonic()
-        return made
+        return replace_token(device, used)
     finally:
         _renewing.release()
 
@@ -368,6 +373,13 @@ def _find(token):
     return _in_every_file(_hash(token)) if org is None else _follow(_hash(token), org)
 
 
+def _find_again(token, org):
+    """_find for a token that was in that organization's file a moment ago."""
+    with db.within(org), db.connect() as c:
+        found = _here(c, _hash(token))
+    return (found[0], org, found[1]) if found else _find(token)
+
+
 def _orgs():
     return [db.GLOBAL] + [r["id"] for r in db.org_rows()]
 
@@ -381,12 +393,12 @@ def _here(c, want):
     return (r["device"], True) if r else None
 
 
-def _follow(want, org):
+def _follow(want, org, known=None):
     """Look in that organization's file, then where its notes say the device moved to (each organization once)."""
-    known, seen = _orgs(), set()
+    known, seen = known or _orgs(), set()
     while org not in seen:
         if org not in known:                          # removed, maybe after its devices moved: no file is left to say where to
-            return _in_every_file(want)
+            return _in_every_file(want, known)
         seen.add(org)
         with db.within(org), db.connect() as c:
             found = _here(c, want)
@@ -399,8 +411,8 @@ def _follow(want, org):
     return NOBODY
 
 
-def _in_every_file(want):
-    for org in _orgs():
+def _in_every_file(want, known=None):
+    for org in known or _orgs():
         with db.within(org), db.connect() as c:
             found = _here(c, want)
         if found:
@@ -409,29 +421,45 @@ def _in_every_file(want):
 
 
 # ---------------------------------------------------------------- devices that move to another organization (core/orgs.py)
-def _hashes(rows):
-    return [h for r in rows for h in (r["token_hash"], r["prev_hash"]) if h]
-
-
-def moved_out(c, rows, dst):
-    """Leave a note where the devices of these agent_reports rows went, in the file they are leaving (`c` is open on it)."""
-    c.executemany("INSERT OR REPLACE INTO agent_moved(token_hash, org) VALUES(?,?)", [(h, dst) for h in _hashes(rows)])
+def moving(device, dst):
+    """A device of the organization being written to is about to move: leave a note where it goes, before anything else. While its
+    row is still here the row is what counts, so a move that stops half-way locks nobody out, and the note keeps the row's token from
+    being replaced (replace_token) once it was copied."""
+    with db.connect() as c:
+        for col in ("token_hash", "prev_hash"):
+            c.execute(f"INSERT OR REPLACE INTO agent_moved(token_hash, org) SELECT {col}, ? FROM agent_reports WHERE device=? AND {col}<>''", (dst, device))
 
 
 def moved_in(c, rows):
-    """They are in this file from now on: a note from the last time they left it would be wrong."""
-    c.executemany("DELETE FROM agent_moved WHERE token_hash=?", [(h,) for h in _hashes(rows)])
+    """The devices of these agent_reports rows are in this file from now on (`c` is open on it): a note from the last time they left
+    it would be wrong."""
+    c.executemany("DELETE FROM agent_moved WHERE token_hash=?", [(h,) for r in rows for h in (r["token_hash"], r["prev_hash"]) if h])
 
 
 def drop_notes():
     """Forget the notes of the organization being written to that lead to no device any more: its agent has a token with the new
     number, or it was revoked or deleted there."""
-    with db.connect() as c:
-        notes = c.execute("SELECT token_hash, org FROM agent_moved").fetchall()
-    dead = [(n["token_hash"],) for n in notes if _follow(n["token_hash"], n["org"]) == NOBODY]
+    known = _orgs()
+    if db.target() not in known or len(known) < 2:              # the list of organizations could not be read: nothing can be said
+        return
+    with db.connect() as c:                                     # (one whose row is still here belongs to a move that is not done)
+        notes = c.execute("SELECT token_hash, org FROM agent_moved m WHERE NOT EXISTS "
+                          "(SELECT 1 FROM agent_reports r WHERE m.token_hash IN (r.token_hash, r.prev_hash))").fetchall()
+    dead = [(n["token_hash"], n["org"]) for n in notes if _follow(n["token_hash"], n["org"], known) == NOBODY]
     if dead:
         with db.connect() as c:
-            c.executemany("DELETE FROM agent_moved WHERE token_hash=?", dead)
+            c.executemany("DELETE FROM agent_moved WHERE token_hash=? AND org=?", dead)
+
+
+_last_sweep = {}                                     # organization -> when its notes were last looked through
+
+
+def _sweep(org):
+    """Look through an organization's notes once an hour, when one of its agents reports."""
+    if time.monotonic() - _last_sweep.get(org, -3600) >= 3600:
+        _last_sweep[org] = time.monotonic()
+        with db.within(org):
+            drop_notes()
 
 
 _last_purge = [0.0]
@@ -477,13 +505,10 @@ def store(device, report, source="", version=0):
                   (device, metric_time(report), report.get("cpu"), mem, worst, report.get("uptime_h")))
         c.execute("INSERT INTO agent_seen(device, first_seen, last_ip) VALUES(?,?,?) "
                   "ON CONFLICT(device) DO UPDATE SET last_ip=excluded.last_ip", (device, _now(), source))
-        purge = time.time() - _last_purge[0] > 3600
-        if purge:                                              # once an hour: keep as long as run history is kept
+        if time.time() - _last_purge[0] > 3600:                # once an hour: keep as long as run history is kept
             _last_purge[0] = time.time()
             cutoff = (datetime.now() - timedelta(days=int(db.get_setting("retention_days")))).strftime("%Y-%m-%d %H:%M:%S")
             c.execute("DELETE FROM agent_metrics WHERE at < ?", (cutoff,))
-    if purge:
-        drop_notes()
 
 
 def metric_time(report):
@@ -542,7 +567,7 @@ def latest(device):
 def overview():
     """[{device, received_at, source, age (minutes) or None, has_token, old_script, org}] for the Settings page; in Global, every
     organization's (device is then a key, see db.dkey). old_script: it is a script that cannot take a new token by itself, and the
-    one it reports with does not name its organization (see _find)."""
+    one it reports with names no organization, or the one its device was in before (see _find)."""
     out = []
 
     def here():
@@ -754,7 +779,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             n = -1
         auth = self.headers.get("Authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-        device, org, old = _find(token)
+        device, org, _ = _find(token)
         if not device:
             owner.rejected += 1
             self._drain()
@@ -770,12 +795,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             owner.rejected += 1
             return self._send(400, b'{"ok":false,"error":"not a report"}')
         self._deadline.cancel()                             # read in full: a busy database must not cut a known agent's answer
+        device, org, old = _find_again(token, org)          # it may have been revoked, renamed or moved while the report came in
+        if not device:
+            owner.rejected += 1
+            self.close_connection = True
+            return self._send(401, b'{"ok":false,"error":"unknown token"}')
         version = (self.headers.get("X-Toner-Agent") or "").strip()[:20]
         kind, _ = agent_kind(version)
         with db.within(org):                                # into the device's own organization's file
             store(device, report, self.client_address[0], version if kind != "none" else "")
-            if not old:
-                token_used(device)
+            token_used(device, token)
         owner.accepted += 1
         answer = {"ok": True}
         if kind != "none":                                  # only the package agent knows how to take these
@@ -791,6 +820,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 if db.get_setting("agent_push_minutes"):      # the interval chosen in the organization's Settings > Agents; the agent changes itself only if it differs
                     answer["minutes"] = max(1, min(60, int(db.get_setting("agent_minutes") or 5)))
         self._send(200, json.dumps(answer).encode())
+        try:
+            _sweep(org)
+        except Exception:                                   # (it is tried again in an hour)
+            quiet.ignored()
 
 
 class _Server(http.server.ThreadingHTTPServer):
@@ -997,11 +1030,15 @@ try {
 
 def script_for(device, minutes=5, host=None, port=None, rotate=False):
     """The agent script for a device (creates its token if it has none). When its token names no organization, or another one, the
-    script gets a new token, and the script that is installed now works until a week after the new one first reports."""
+    script gets a new token, and the agent that is installed now works until a week after the new one first reports."""
     minutes = max(1, min(60, int(minutes or 5)))
     with db.connect() as c:
-        row = c.execute("SELECT token_org FROM agent_reports WHERE device=? AND token_hash<>''", (device,)).fetchone()
-    token = replace_token(device) if row and not rotate and row["token_org"] != db.target() else token_for(device, rotate=rotate)
+        row = c.execute("SELECT token_hash, token_org, prev_until FROM agent_reports WHERE device=? AND token_hash<>''", (device,)).fetchone()
+    token = None
+    if row and not rotate and row["token_org"] != db.target() and row["prev_until"] != UNTAKEN:      # (one nobody has used yet will do)
+        with _renewing:
+            token = replace_token(device, row["token_hash"])
+    token = token or token_for(device, rotate=rotate)
     out = (SCRIPT.replace("@@COLLECTOR@@", winmon.COLLECTOR.strip("\n"))
            .replace("@@DEVICE@@", re.sub(r"[^\w .\-]", "", device))
            .replace("@@MADE@@", datetime.now().strftime("%Y-%m-%d %H:%M"))

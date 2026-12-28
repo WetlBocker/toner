@@ -140,6 +140,105 @@ code, ans = post(ov); nv2 = ans.get("token", "")
 check("the vault holds another token than the table: a new one is made, and the one in use goes on working",
       code == 200 and nv2 not in ("", nv, f"{beta}.somethingElse") and agents.token_owner(nv2) == ("vault-1", beta) and agents.token_owner(ov) == ("vault-1", beta))
 
+post(nv2); STORE[("netcheck", f"org{beta}/vault-1:agent")] = f"{beta}.fromAnOlderBackup"
+with db.within(beta): text = agents.script_for("vault-1", host="toner.example.com")
+check("an older vault was put back: a script made then does not turn the agent away", f"{beta}.fromAnOlderBackup" in text and agents.token_owner(nv2) == ("vault-1", beta))
+
+dev("due-1", acme)
+with db.within(acme): td = agents.token_for("due-1")
+db.set_setting("agent_token_days", 30)
+check("a token that is not old enough is not replaced", "token" not in post(td)[1])
+put("due-1", acme, issued_at=ago(days=45))
+nd = post(td)[1].get("token", "")
+check("one that is due is", agents.org_in(nd) == acme and nd != td)
+orgs.move_devices([device("due-1", acme)], beta)
+check("...and a move before the new one is used keeps both", agents.token_owner(td) == agents.token_owner(nd) == ("due-1", beta))
+check("...the one it had is answered with one of the new organization", agents.org_in(post(td)[1].get("token", "")) == beta)
+db.set_setting("agent_token_days", 0)
+
+print("== two reports at once")
+t2a = old_token("both", acme, "sentTwice")
+first = post(t2a)[1]["token"]
+with db.within(acme):
+    second = agents._renewal("both", acme, t2a, False)      # the second report was looked up before the first was answered
+    agents.token_used("both", t2a)
+check("both are given the same new token", second == first and agents.token_owner(first) == ("both", acme), second is None)
+check("...and the late one does not start the old token's week", row("both", acme)["prev_until"] == agents.UNTAKEN)
+tb2 = old_token("busy", acme, "whileAnotherIsMade")
+with db.within(acme):
+    check("a token is only replaced while it is the computer's own", agents.replace_token("busy", agents._hash("another")) is None and agents.token_owner(tb2) == ("busy", acme))
+with agents._renewing: code, ans = post(tb2)
+check("while another token is being made, the report is taken and the agent asked again later", code == 200 and "token" not in ans)
+
+print("== something changes while a report is coming in")
+import socket
+def during(token, change):
+    """Send the headers of a report, let `change` happen, then send the rest: (status, answer)."""
+    body = json.dumps({"computer": "PC", "cpu": 5}).encode()
+    s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), 10))
+    s.sendall((f"POST /report HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nX-Toner-Agent: {agents.AGENT_VERSION}\r\n"
+               f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body[:5])
+    time.sleep(0.3); change(); s.sendall(body[5:])
+    raw = b""
+    while chunk := s.recv(65536): raw += chunk
+    s.close()
+    head, _, rest = raw.partition(b"\r\n\r\n")
+    return int(head.split()[1]), json.loads(rest)
+t = old_token("rev", acme, "revokedMeanwhile")
+code, ans = during(t, lambda: agents.revoke(f"rev@@{acme}"))
+check("revoked: refused, and given nothing", code == 401 and "token" not in ans and row("rev", acme)["token_hash"] == "", (code, "token" in ans))
+t = old_token("del", acme, "deletedMeanwhile")
+code, ans = during(t, lambda: agents.forget(f"del@@{acme}"))
+check("deleted: refused, and no record comes back", code == 401 and "token" not in ans and row("del", acme) is None, (code, "token" in ans))
+t = old_token("mov", acme, "movedMeanwhile")
+code, ans = during(t, lambda: orgs.move_devices([device("mov", acme)], beta))
+check("moved: the report goes to the new organization, with a token for it", code == 200 and agents.org_in(ans.get("token", "")) == beta and row("mov", acme) is None
+      and row("mov", beta)["received_at"], (code, "token" in ans))
+t = old_token("ren", acme, "renamedMeanwhile")
+def rename():
+    with db.within(acme): db.move_device_secrets("ren", "ren2"); agents.rename("ren", "ren2")
+code, ans = during(t, rename)
+check("renamed: it goes on under the new name", code == 200 and row("ren", acme) is None and agents.token_owner(ans.get("token", "")) == ("ren2", acme))
+with db.within(acme):
+    agents.revoke("ren2"); db.set_secret(db.secret_name("ren2", "agent"), ans["token"])       # (a token written to the vault just after)
+    check("a new script for a revoked computer never brings back the token it had", ans["token"] not in agents.script_for("ren2", host="x") and agents.token_owner(ans["token"]) == ("", None))
+
+print("== a report in the middle of a move")
+for data in (True, False):
+    n = f"mid-{data}"; t = old_token(n, acme, n + "Token"); got = []
+    real_insert = orgs._insert
+    def spy(c, table, r):
+        out = real_insert(c, table, r)
+        if table == "agent_reports": got.append(post(t))       # copied, and the row is still there
+        return out
+    real_out = agents.moving
+    def after(*a):
+        real_out(*a); got.append(post(t))                   # the note is there, the rows have not gone yet
+    agents.moving = after; orgs._insert = spy
+    orgs.move_devices([device(n, acme)], beta, with_data=data)
+    agents.moving = real_out; orgs._insert = real_insert
+    check(f"{'with' if data else 'without'} its data: taken, with no new token until the move is done", len(got) == 2 and all(g == (200, {"ok": True}) for g in got), got)
+    check("...after which it gets one", agents.org_in(post(t)[1].get("token", "")) == beta)
+t = old_token("half", acme, "aMoveThatFails")
+def broken(*a, **k): raise RuntimeError("the disk is full")
+real_md = orgs._move_data
+def half(src, dst, name):
+    with db.within(src), db.connect() as c: rows = orgs._rows(c, "agent_reports", "device=?", (name,))
+    with db.within(dst), db.connect() as c:
+        for r in rows: orgs._insert(c, "agent_reports", r)
+    broken()
+orgs._move_data = half
+try: orgs.move_devices([device("half", acme)], beta)
+except RuntimeError: pass
+orgs._move_data = real_md
+with db.within(beta), db.connect() as c: c.execute("UPDATE agent_reports SET token_hash='notCopiedYet' WHERE device='half'")
+with db.within(acme): agents.drop_notes()
+with db.within(beta), db.connect() as c: c.execute("UPDATE agent_reports SET token_hash=? WHERE device='half'", (agents._hash(t),))
+check("the clean-up leaves the note of a move that is not done", notes(acme).get(agents._hash(t)) == beta)
+check("a move that stops half-way: the computer goes on reporting", post(t)[0] == 200)
+agents.forget(f"half@@{acme}")
+check("...also once the copy that was left behind is deleted", agents.token_owner(t) == ("half", beta))
+
 agents.RENEWAL_GAP = 60
 g1, g2 = old_token("gap-1", beta, "gapOne"), old_token("gap-2", beta, "gapTwo")
 agents._last_renewal[0] = 0
@@ -186,6 +285,10 @@ moved("twin", acme, beta)
 check("a note leads to that one computer: another organization's of the same name keeps its own", agents.token_owner(t) == ("twin", beta) and agents.token_owner(tc) == ("twin", corp))
 with db.within(acme): agents.drop_notes()
 check("a note still in use stays", notes(acme).get(agents._hash(t)) == beta)
+real_rows = db.org_rows; db.org_rows = lambda: []
+with db.within(acme): agents.drop_notes()
+db.org_rows = real_rows
+check("the list of organizations could not be read: no note is dropped", notes(acme).get(agents._hash(t)) == beta)
 agents.revoke(f"twin@@{beta}")
 check("revoked after the move: refused", agents.token_owner(t) == ("", None) and post(t)[0] == 401)
 with db.within(acme): agents.drop_notes()
@@ -195,8 +298,14 @@ with db.within(acme): t = agents.token_for("gone")
 moved("gone", acme, beta); db.delete_device(device("gone", beta)["key"])
 agents.forget(f"gone@@{beta}")
 check("deleted after the move: refused", post(t)[0] == 401)
-agents._last_purge[0] = 0; post(ta)
+agents._last_sweep.clear(); post(ta)
 check("...and the hourly clean-up takes the note away", agents._hash(t) not in notes(acme))
+
+real_drop = agents.drop_notes
+def fails(): raise RuntimeError("the file is busy")
+agents.drop_notes = fails; agents._last_sweep.clear()
+check("a clean-up that fails does not cost the report its answer", post(ta)[0] == 200)
+agents.drop_notes = real_drop
 
 print("== organizations that are removed")
 last = orgs.create("Last", "LAST")
@@ -218,6 +327,24 @@ with db.within(nx): t = agents.token_for("lost")
 orgs.remove(nx)
 check("removed with its computers: their agents are refused", post(t)[0] == 401 and not db.org_path(nx).exists())
 check("the last number stays with this computer", "org_last_id" in db.NOT_PORTABLE and "org_last_id" in db.GLOBAL_ONLY)
+
+print("== files from before, opened by several programs at once")
+import subprocess
+old = os.path.join(SP, "older"); os.makedirs(old)
+prog = ("import os,sys,time; sys.path.insert(0, %r); os.environ['NETCHECK_DB']=sys.argv[1]; os.environ['APPDATA']=sys.argv[1]+'.d'\n"
+        "from core import db\ntime.sleep(max(0, float(sys.argv[2])-time.time()))\ndb.init(); assert db.schema_version()==db.SCHEMA_VERSION" % _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+wrong = []
+for i in range(4):
+    p = os.path.join(old, f"f{i}.db"); os.environ["NETCHECK_DB"], keep = p, os.environ["NETCHECK_DB"]
+    db._wal_set.clear(); db.forget_orgs(); db.init()
+    with db.connect() as c:
+        for x in ("idx_agent_token", "idx_agent_prev_token"): c.execute(f"DROP INDEX {x}")
+        c.execute("ALTER TABLE agent_reports DROP COLUMN token_org"); c.execute("DROP TABLE agent_moved"); c.execute("PRAGMA user_version = 18")
+    db.release(0); os.environ["NETCHECK_DB"] = keep; db._wal_set.clear(); db.forget_orgs(); db._forget_settings()
+    at = str(time.time() + 1.5)
+    ps = [subprocess.Popen([_sys.executable, "-c", prog, p, at], stderr=subprocess.PIPE, text=True) for _ in range(3)]
+    wrong += [e.strip().splitlines()[-1] for q in ps for e in [q.communicate()[1]] if q.returncode]
+check("each of them opens it", not wrong, wrong[:3])
 
 print("== sign-up keys")
 with db.within(acme):
