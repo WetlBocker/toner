@@ -7,7 +7,7 @@ _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 if _sys.platform == "win32":          # the offscreen platform finds no fonts on Windows by itself
     _os.environ.setdefault("QT_QPA_FONTDIR", _os.path.join(_os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
-import os, time
+import os, threading, time
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "orgqueue%d.db" % int(time.time())); os.environ["APPDATA"] = os.path.join(SP, "roamingorgqueue%d" % int(time.time()))
 from core import db
 db.init()
@@ -38,7 +38,13 @@ def within(org, fn, *a, **k):
 def until(cond, seconds=30):
     end = time.monotonic() + seconds
     while not cond() and time.monotonic() < end: QTest.qWait(10)
+    if not cond():                                        # where it hangs: every other thread's last lines of ours
+        import traceback
+        for t, f in _sys._current_frames().items():
+            if t != threading.get_ident(): stuck.append(" < ".join(f"{_os.path.basename(x.filename)}:{x.lineno}" for x in reversed(traceback.extract_stack(f)[-6:])))
+        stuck.append(f"after {seconds} s")
     return bool(cond())
+stuck = []
 NOW = time.time()
 names = ["Down", "Failing", "Fine", "Warned", "New", "Busy", "Queued"]
 ids = {n: orgs.create(n, n[:3].upper()) for n in names}
@@ -77,6 +83,20 @@ for kind, word in (("backup", "Backing up 33%"), ("scan", "Scanning 33%")):
     b.look([ids["Busy"]]); until(lambda: not b.busy()); check(f"{kind}: {word}", row("Busy").text(6) == word, row("Busy").text(6))
 within(ids["Busy"], jobs.put, "scan", state=""); within(ids["Queued"], jobs.put, "checks", asked=0); b.look(list(ids.values())); until(lambda: not b.busy())
 check("afterwards the time is back", row("Busy").text(6) == "just now" and "Switch" in row("Busy").toolTip(6) and b._again.interval() == orgboard.LOOK_EVERY, row("Busy").text(6))
+print("== only what changed is read")
+real_read, read = orgsummary.read, []
+def counting(now=None): read.append(db.target()); return real_read(now)
+orgsummary.read = counting
+def look(): del read[:]; b.look([0, *ids.values()]); until(lambda: not b.busy()); return sorted(set(read))
+look(); check("nothing changed: no file is opened", look() == [], read)
+within(ids["Fine"], jobs.put, "checks", state="running", done=1, total=4)
+check("one's job moves on: that one", look() == [ids["Fine"]] and row("Fine").text(6) == "Checking 25%", (read, row("Fine").text(6)))
+within(ids["Fine"], jobs.put, "checks", state=""); look()
+db.set_setting("schedule_minutes", 30); check("the schedule changes: all of them, any can be Overdue now", look() == [0, *sorted(ids.values())], read)
+b.fill(); until(lambda: not b.busy()); keep, orgboard.AFRESH = orgboard.AFRESH, 0
+check("and all of them after a while", look() == [0, *sorted(ids.values())], read)
+orgboard.AFRESH, orgsummary.read = keep, real_read; db.set_setting("schedule_minutes", 60)
+check("no wait ran out", not stuck, stuck[-6:])
 b.shutdown(); b.close()
 
 print("== Check organizations")
