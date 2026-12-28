@@ -1,6 +1,7 @@
 """Organizations, on the Global Overview in place of Network at a glance (a map of every organization's devices is too many dots to
 read): one row per organization with its status and how many of its devices are down, failing or warned, the worst first. A row unfolds
 to its five worst problems. A click or Enter on a row switches Toner to that organization; a box above finds one by name or code.
+Archived organizations are listed last, once Show archived is ticked, and only to look at.
 
 The list reads only the short summary each organization keeps of itself (core/orgsummary.py), on a thread of its own, never the
 devices. One that no longer matches its organization's file is shown as it was until that thread has worked it out again. Beside it, the
@@ -11,12 +12,13 @@ import threading
 
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QHBoxLayout, QHeaderView, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from core import db, display, jobs, orgs, orgsummary
 from core.threads import Thread
 from ui import status as st
-from ui import theme
+from ui import theme, viewonly
 from ui.finder import SearchBox
 from ui.widgets import EmptyHint, StatusDelegate
 
@@ -26,6 +28,7 @@ SHOWN = 12                                    # rows on show before the list scr
 NUMBERS = (2, 3, 4, 5)                        # Down, Failing, Warnings, Devices: as wide as their heading, so the names have the room
 RANK = Qt.ItemDataRole.UserRole + 1           # what a column sorts by (worst first in Status; numbers as numbers)
 OID = Qt.ItemDataRole.UserRole + 2            # the organization a row stands for (0: Global's own devices)
+ARCHIVED = "archived"
 COUNTING = "Counting..."                      # its first summary is still being worked out
 TRIES = 3                                     # times one is worked out in a row while its organization keeps changing
 LOOK_EVERY, LOOK_BUSY = 15_000, 5_000         # ms between looks at what changed (by the queue, the service or the command line); while something runs
@@ -193,8 +196,13 @@ class OrgBoard(QWidget):
             QShortcut(QKeySequence(key), t, activated=lambda: self._open(t.currentItem()), context=Qt.ShortcutContext.WidgetShortcut)
         self.hint = EmptyHint(t, "No organizations match", wrap=True)
         self.hint.hide()
+        self.old = QCheckBox("Show archived")
+        self.old.setToolTip("List archived organizations too. Opening one lets you look at it: nothing in it can be changed or checked")
+        self.old.toggled.connect(lambda _on: self.fill())
+        self.old.hide()                      # (there are none)
         self.summary = ""
         self.listed = []                     # [(id, name, colour)], Global first
+        self.put_away = []                   # the archived ones, while they are shown: no part of the cards or the counts
         self.known = {}                      # organization -> the newest summary read
         self.jobs = {}                       # organization -> what its jobs are doing
         self.unfolded = set()
@@ -212,15 +220,21 @@ class OrgBoard(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
-        lay.addWidget(self.find)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(self.find, 1)
+        top.addWidget(self.old)
+        lay.addLayout(top)
         lay.addWidget(t, 1)
 
     # ---------------------------------------------------------------- reading
     def fill(self):
         """The organizations there are now, with what is known of each; then every summary is read again."""
-        self.listed = [(0, "Global", "")] + [(o["id"], o["name"] + (f" ({o['code']})" if o.get("code") else ""), o["colour"])
-                                             for o in orgs.list_orgs(archived=False)]
-        ids = [o for o, _n, _c in self.listed]
+        rows = [(o["id"], o["name"] + (f" ({o['code']})" if o.get("code") else ""), o["colour"], bool(o["archived"])) for o in orgs.list_orgs()]
+        self.old.setVisible(any(r[3] for r in rows))
+        self.listed = [(0, "Global", "")] + [r[:3] for r in rows if not r[3]]
+        self.put_away = [r[:3] for r in rows if r[3]] if self.old.isChecked() else []
+        ids = [o for o, _n, _c in self.listed + self.put_away]
         self.known, self.jobs = ({o: x for o, x in d.items() if o in ids} for d in (self.known, self.jobs))
         self._paint()
         self.look(ids)
@@ -289,6 +303,10 @@ class OrgBoard(QWidget):
             when = job_text(job) or (display.ago(s["last_run"]) if s and s["last_run"] else "never" if s else "")
             out.append((oid, name, colour, s, when, lines))
         out.sort(key=lambda r: (-orgsummary.RANK[r[3]["status"]], -r[3]["down"], -r[3]["failing"], -r[3]["warned"], r[1].lower()) if r[3] else (2, 0, 0, 0, r[1].lower()))
+        for oid, name, colour in sorted(self.put_away, key=lambda o: o[1].lower()):       # under all the others, whatever they need
+            s = self.known.get(oid)
+            out.append((oid, name, colour, {**(s or dict.fromkeys(("devices", "last_run"), "")), "status": ARCHIVED},
+                        display.ago(s["last_run"]) if s and s["last_run"] else "", []))
         return out
 
     def _paint(self, anyway=False):
@@ -317,12 +335,14 @@ class OrgBoard(QWidget):
         t.setSortingEnabled(False)
         t.clear()
         for oid, name, colour, s, when, lines in rows:
-            rank = orgsummary.RANK[s["status"]] if s else -2
+            old = s is not None and s["status"] == ARCHIVED
+            rank = -3 if old else orgsummary.RANK[s["status"]] if s else -2
             quiet = rank <= 1                                          # warnings only, OK or never checked: quiet
-            cells = [(name, None), (s["status"] if s else COUNTING, rank)] + [(str(s[k]) if s else "", s[k] if s else -1) for k in ("down", "failing", "warned", "devices")]
+            cells = [(name, None), (s["status"] if s else COUNTING, rank)] + [(str(s[k]), s[k]) if s and s.get(k, "") != "" and not (old and k != "devices") else ("", -2 if old else -1)
+                                                                                      for k in ("down", "failing", "warned", "devices")]
             cells.append((when, s["last_run"] if s else ""))
             item = _Item([text for text, _key in cells])
-            tip = f"Switch Toner to {name}" if oid else name
+            tip = f"Look at {name}. {viewonly.TIP}" if old else f"Switch Toner to {name}" if oid else name
             for j, (_text, key) in enumerate(cells):
                 item.setData(j, RANK, key)
                 item.setToolTip(j, tip)
@@ -356,6 +376,7 @@ class OrgBoard(QWidget):
         self._fit_numbers()
         self._filter()
         t.verticalScrollBar().setValue(scrolled)
+        rows = [r for r in rows if not (r[3] and r[3]["status"] == ARCHIVED)]
         known = [r[3] for r in rows if r[3]]
         need = sum(1 for s in known if orgsummary.RANK[s["status"]] > 0)
         parts = [f"{need} of {len(rows)} need attention"] if need else []

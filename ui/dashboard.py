@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QChe
 import html
 
 from core import acks, audit, backup, db, display, fleet, maintenance, notify, perms, scope, vendors
-from ui import icons, theme
+from ui import icons, theme, viewonly
 from ui.kit import CommandBar, heading
 from ui.theme import SPACE
 from ui.widgets import EmptyHint, FlowLayout, RefreshButton, SectionHeader, StatusDelegate, add_tools_menu, can_connect, filling
@@ -626,7 +626,7 @@ class DashboardTab(QWidget):
         kind = self._connect_kind(dev)
         down = glance.is_down(health) and bool(dev and dev.get("host"))
         connect = (("Ping", "ping") if perms.allowed("tool:ping") else ("", "")) if down else ({"rdp": "Remote Desktop", "ssh": "SSH"}.get(kind, ""), kind)
-        for key, caption, what in (("open", "Open", "open"), ("run", "" if down else "Run checks", "run"),
+        for key, caption, what in (("open", "Open", "open"), ("run", "" if down or viewonly.looking() else "Run checks", "run"),
                                    ("connect", *connect), ("more", "\u00b7\u00b7\u00b7", "more")):
             if not caption:
                 cell.buttons[key] = None
@@ -719,7 +719,7 @@ class DashboardTab(QWidget):
             if cell is not None:
                 self._paint_cell(cell, sel.isRowSelected(i))
         for b in (self.act_ack, self.act_snooze):
-            b.setEnabled(cur is not None)
+            viewonly.gate(b, cur is not None)
         self.act_ack.setText("Undo" if cur and cur[2] else "Acknowledge")
         self.act_ack.setToolTip("Bring this device back to the list" if cur and cur[2] else self.act_ack.toolTip())
 
@@ -773,7 +773,8 @@ class DashboardTab(QWidget):
             return None
         m = QMenu(self)
         m.addAction("Open device", lambda: self._device_act("open"))
-        m.addAction("Run checks on this device", lambda: self._device_act("run"))
+        if not viewonly.looking():
+            m.addAction("Run checks on this device", lambda: self._device_act("run"))
         dev = self._device(cur[0])
         kind = self._connect_kind(dev)
         if kind:
@@ -783,6 +784,8 @@ class DashboardTab(QWidget):
             if perms.allowed("tool:ping"):
                 m.addAction("Ping", lambda: ping_popup(self, dev["name"], dev["host"]))
             add_tools_menu(m, dev, self.tool_requested.emit)
+        if viewonly.looking():
+            return m
         m.addSeparator()
         if cur[2]:
             m.addAction("Undo (bring it back)", self._ack_clicked)
@@ -850,6 +853,8 @@ class DashboardTab(QWidget):
     def refresh(self, *_):
         devs = scope.keep(db.list_devices())
         self._devs = {d["key"]: d for d in devs}
+        for b in (self.run_btn, self.backup_btn):
+            viewonly.gate(b)
         enabled = [d for d in devs if d["enabled"]]
         health = db.device_health()
         known = {d["key"] for d in devs}

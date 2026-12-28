@@ -48,9 +48,10 @@ def current():
 
 
 def set_current(org):
+    """Show this organization. An archived one can be looked at, but the next start opens Global."""
     org = int(org or 0)
     with db.within(GLOBAL):
-        db.set_setting(SETTING, org)
+        db.set_setting(SETTING, GLOBAL if org in db.archived_ids() else org)
     db.set_home(org)
 
 

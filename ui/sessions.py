@@ -12,6 +12,7 @@ from ui.terminal import TerminalView
 from ui.kit import CommandBar, InlineMessage
 from ui.theme import SPACE
 from ui.widgets import remember_sizes
+from ui import viewonly
 
 KIND_TEXT = {k: label for k, label, _, _ in sessions.KINDS}
 ROLE = Qt.ItemDataRole.UserRole
@@ -956,9 +957,7 @@ class SessionsTab(QWidget):
 
     def editable(self, org):
         """Sessions of the organization being looked at can be changed here; Shared ones (from an organization) and archived ones cannot."""
-        if org in db.archived_ids():
-            return False
-        return org == db.home()
+        return org == db.home() and not viewonly.looking(org)
 
     def selected_org(self):
         found = {self.org_of(i) for i in self.tree.selectedItems()}
@@ -1155,6 +1154,7 @@ class SessionsTab(QWidget):
         self.delete_btn.setEnabled(can and bool(found or folders))
         self.folder_btn.setEnabled(can)
         self.link_btn.setEnabled(self.editable(db.home()))
+        viewonly.gate(self.new_btn)
 
     def link_devices(self):
         """More > Link sessions to devices...: every editable session with no inventory device gets the one at its address, or
@@ -1217,7 +1217,7 @@ class SessionsTab(QWidget):
                         move.addAction(path, lambda fid=fid: self.move_selected_to(fid))
                 m.addSeparator()
                 m.addAction("Delete folder..." if folders and not found else "Delete...", self.delete_selected)
-        else:
+        elif not viewonly.looking():
             m.addAction("New folder...", lambda: self.new_folder(None, use_selection=False))
             add = m.addMenu("New session")
             for k, label, _, _ in sessions.KINDS:
@@ -1338,6 +1338,8 @@ class SessionsTab(QWidget):
     # ---------------------------------------------------------------- creating, changing, removing
     def new_session(self, kind="ssh", prefill=None):
         from ui.orgfield import GLOBAL_ONLY_CHOICE
+        if viewonly.refused(self):
+            return
         pre = GLOBAL_ONLY_CHOICE if db.in_global() and self.tree.selectedItems() else None       # into the folder picked in Global's list
         dlg = SessionDialog(prefill, kind, self, folder_id=self.current_folder(), org=pre)
         dlg.exec()

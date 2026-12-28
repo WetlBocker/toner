@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QSplitter, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
 from core import agents, audit, bulk, db, display, findall, orgs, perms, profiles, scope, unifikids, vendors
-from ui import icons, motion, status as st, theme
+from ui import icons, motion, status as st, theme, viewonly
 from ui.agentfleet import AgentFleet
 from ui.columns import ColumnChooser
 from ui.devicedialog import BulkEditDialog, DeviceDialog
@@ -373,7 +373,7 @@ class InventoryTab(InventoryFiles, QWidget):
         return any(all(w in label.lower() for w in words) for label in unifikids.labels(d))
 
     def kind_of(self, item):
-        """('device', id), ('folder', id), ('org', organization) or ('group', text). Keys of items from another organization's file
+        """('device', id), ('folder', id), ('org', 0: the Shared devices' branch) or ('group', text). Keys of items from another file
         than the one being written to carry it: 'device:3:12' (see org_of)."""
         key = item.data(0, ROLE) or ""
         kind, _, ident = key.partition(":")
@@ -409,9 +409,7 @@ class InventoryTab(InventoryFiles, QWidget):
 
     def editable(self, org):
         """Items of the organization being looked at can be changed here; Shared ones (from an organization) and archived ones cannot."""
-        if org in db.archived_ids():
-            return False
-        return org == db.home()
+        return org == db.home() and not viewonly.looking(org)
 
     def _device_values(self, d):
         site = d["site"] if vendors.get(d["vendor"]).get("site") else ""              # blank where it does not apply, not "N/A"
@@ -804,7 +802,10 @@ class InventoryTab(InventoryFiles, QWidget):
         self.buttons["Details"].setEnabled(self.selected() is not None or self._kid_selected() is not None)
         self.buttons["Delete"].setEnabled(can and (bool(self.selected_devices()) or len(self.selected_folders()) == 1))
         self.buttons["New folder"].setEnabled(can)
-        tip = "" if can or org is None else ("Archived organizations can only be viewed." if org in db.archived_ids()
+        viewonly.gate(self.buttons["Add"])
+        for text in ("Import...", "Import PuTTY sessions on this computer..."):
+            self.more_actions[text].setEnabled(not viewonly.looking())
+        tip = "" if can or org is None else (viewonly.TIP if viewonly.looking(org)
                                              else "Shared devices are changed from Global.")
         for b in ("Edit", "Delete"):
             self.buttons[b].setToolTip(tip)
@@ -855,6 +856,8 @@ class InventoryTab(InventoryFiles, QWidget):
 
     def add(self, prefill=None):
         """Add device; `prefill` ({'name', 'host', 'vendor'}, from the topology map) fills the boxes in first."""
+        if viewonly.refused(self):
+            return
         pre = GLOBAL_ONLY_CHOICE if db.in_global() and self.table.selectedItems() else None       # into the folder picked in Global's list
         dlg = DeviceDialog(parent=self, folder_id=self.current_folder() if self.folders_mode() else None, org=pre)
         if prefill:
@@ -958,6 +961,8 @@ class InventoryTab(InventoryFiles, QWidget):
     def delete(self):
         """Delete the selected devices, or the selected folder (its contents move up, nothing else is lost)."""
         devs = self.selected_devices()
+        if not all(self.editable(d.get("org", db.target())) for d in devs):      # (the Delete key and the map's menu pass the button by)
+            return
         if devs:
             what = f"{len(devs)} devices" if len(devs) > 1 else devs[0]["name"]
             if QMessageBox.question(self, "Delete", f"Delete {what}?") != QMessageBox.StandardButton.Yes:
@@ -1104,8 +1109,8 @@ class InventoryTab(InventoryFiles, QWidget):
         menu = QMenu(self)
         if not devs and len(folders) <= 1 and can:          # an organization's branch, a folder, or empty space: a device goes there
             menu.addAction("Add Device", self.add)
-        if not devs and not folders and any(self.kind_of(i)[0] == "org" for i in self.table.selectedItems()):
-            menu.addAction("Scan for vulnerabilities", lambda: self.scan_vulns.emit(self.selected_keys()))     # an organization's branch
+        if not devs and not folders and any(self.kind_of(i)[0] == "org" for i in self.table.selectedItems()) and not viewonly.looking():
+            menu.addAction("Scan for vulnerabilities", lambda: self.scan_vulns.emit(self.selected_keys()))     # the Shared devices' branch
         if devs or folders:
             if len(devs) == 1 and not folders:
                 menu.addAction("Details...", self.show_details)
@@ -1116,7 +1121,7 @@ class InventoryTab(InventoryFiles, QWidget):
                         menu.addAction("Open Remote Desktop", self.open_rdp)
                 elif can_connect("ssh"):
                     menu.addAction("Open SSH session", self.open_in_ssh)
-            if devs and not folders:
+            if devs and not folders and not viewonly.looking():
                 menu.addAction("Run Checks", lambda: self.run_checks.emit([d.get("key") or d["name"] for d in self.selected_devices()]))
             if len(devs) == 1 and not folders and devs[0].get("host"):
                 if perms.allowed("tool:ping"):
@@ -1128,7 +1133,8 @@ class InventoryTab(InventoryFiles, QWidget):
             if len(folders) == 1 and not devs and can:
                 menu.addAction("New subfolder...", lambda: self.new_folder(folders[0], use_selection=False))
                 menu.addAction("Rename...", self.rename_folder)
-            menu.addAction("Scan for vulnerabilities", lambda: self.scan_vulns.emit(self.selected_keys()))
+            if not viewonly.looking():
+                menu.addAction("Scan for vulnerabilities", lambda: self.scan_vulns.emit(self.selected_keys()))
             if self.folders_mode() and can:
                 move = menu.addMenu("Move to folder")
                 with db.within(org):
@@ -1144,7 +1150,7 @@ class InventoryTab(InventoryFiles, QWidget):
                 menu.addSeparator()
                 menu.addAction("Delete folder..." if folders and not devs else "Delete...", self.delete)
         else:
-            if self.folders_mode():
+            if self.folders_mode() and can:
                 menu.addAction("New folder...", lambda: self.new_folder(None, use_selection=False))
         menu.addSeparator()
         menu.addAction("Expand all", self.expand_all)
@@ -1195,7 +1201,7 @@ class InventoryTab(InventoryFiles, QWidget):
     # ---------- bulk edit ----------
     def bulk_edit(self):
         devs = self.selected_devices()
-        if not devs:
+        if not devs or not all(self.editable(d.get("org", db.target())) for d in devs):
             return
         dlg = BulkEditDialog(len(devs), self)
         if dlg.exec():

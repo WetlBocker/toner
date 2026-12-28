@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QPlainTextEdit, QScrollArea,
                                QSpinBox, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 from core import agents, audit, checks, custom, db, maintenance, notify, perms, proxy, reports, roles, vault
-from ui import theme
+from ui import theme, viewonly
 from ui.kit import announce
 from ui.theme import SPACE
 from ui.nav import NAV_ITEM, PageDelegate, add_heading
@@ -49,6 +49,7 @@ GROUPS = [("Monitoring", ["General", "Thresholds", "Checks", "Monitoring profile
 
 
 LIST_WIDTH = 220
+SCOPE_NOTE = "Changes here only apply to this Organization."
 DIRTY = Qt.ItemDataRole.UserRole + 1          # on a list entry: the page has edits that are not saved yet
 
 # Pages about this computer or the whole program: an organization sees them, read-only, as "Managed by Global".
@@ -242,7 +243,7 @@ class SettingsTab(QWidget):
             hl.addWidget(p, 1)
             area.setWidget(holder)
             self.stack.addWidget(area)
-        self.scope_note = _banner("Changes here only apply to this Organization.")    # shown while an organization is picked
+        self.scope_note = _banner(SCOPE_NOTE)    # shown while an organization is picked
         self._fill_nav()
         from ui.nav import fold_button
         left = self.left = QWidget()
@@ -482,8 +483,9 @@ class SettingsTab(QWidget):
 
     def apply_org(self):
         """Global or an organization: the line at the top, read-only pages managed by Global, and the Organizations page."""
-        inside = db.home() != db.GLOBAL
+        inside, archived = db.home() != db.GLOBAL, viewonly.looking()
         self.scope_note.setVisible(inside)
+        self.scope_note.setText(viewonly.TIP if archived else SCOPE_NOTE)
         self.locked = {i for i in range(len(self.pages)) if self._role_locked(i)}
         for i, lab in self.role_lines.items():
             lab.setVisible(i in self.locked)
@@ -491,6 +493,9 @@ class SettingsTab(QWidget):
         for i, lab in self.managed.items():
             lab.setVisible(inside and i not in self.locked)
             self._set_changeable(self.pages[i], not inside and i not in self.locked)
+        if archived:                                          # looked at only (its own pages too)
+            for p in self.pages:
+                self._set_changeable(p, False)
         for p in self.pages:                                  # single settings about this computer on an organization's pages
             for w in p.findChildren(QWidget):
                 if w.property("globalOnly"):
@@ -521,7 +526,7 @@ class SettingsTab(QWidget):
         """In an organization: on each page, the settings it changes from Global, each with a Reset to Global link."""
         inside = db.home() != db.GLOBAL
         for i, lab in self.own_lines.items():
-            open_ = self.pages[i].title not in GLOBAL_PAGES and i not in self.locked    # a page the role may only view offers no reset
+            open_ = self.pages[i].title not in GLOBAL_PAGES and i not in self.locked and not viewonly.looking()    # a page the role may only view offers no reset
             keys = sorted(k for k in self.page_keys.get(i, ()) if inside and db.overridden(k)) if open_ else []
             lab.setText("<br>".join(f"<b>{KEY_LABELS.get(k, k.replace('_', ' ').capitalize())}</b> is set for this organization. "
                                     f"<a href='{k}'>Reset to Global</a>" for k in keys))
@@ -529,7 +534,7 @@ class SettingsTab(QWidget):
 
     def reset_to_global(self, i, key):
         """Forget the organization's own value of one setting: it follows Global again (right away)."""
-        if self._role_locked(i):                            # the link is a change to the page, like Save
+        if self._role_locked(i) or viewonly.looking():      # the link is a change to the page, like Save
             return
         db.follow_global(key)
         audit.log("setting reset to Global", KEY_LABELS.get(key, key))

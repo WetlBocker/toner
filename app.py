@@ -163,7 +163,7 @@ class Main(QMainWindow):
         self.results.check_done.connect(self.inventory.pane.check_done)
         self.results.run_finished.connect(self.inventory.pane.run_finished)
         self.results.run_finished.connect(self.dashboard.refresh)
-        self.dashboard.open_org.connect(lambda oid: self.tabs.org.setCurrentIndex(max(0, self.tabs.org.findData(oid))))   # (the switcher's own path)
+        self.dashboard.open_org.connect(self.set_org)
         self.dashboard.open_found.connect(lambda org, name: self.dashboard.finder.hide() if self.open_found(org, name, details=True) else None)
         self.dashboard.attention_count.connect(lambda n, failing, words: self.tabs.setBadge(self.results, n, "FAIL" if failing else "WARN", words))
         self.inventory.changed.connect(self.tools.refresh)
@@ -699,36 +699,50 @@ class Main(QMainWindow):
         from core import orgs
         was = db.home()
         db.set_home(orgs.current())
-        self.tabs.set_orgs([(o["id"], o["name"], o["colour"]) for o in orgs.list_orgs(archived=False)], db.home())
+        self.fill_switcher()
         if db.home() != was:
             self._show_org()
         else:
             self.set_titles()
             self._redraw_lists()                           # in Global, a removed or archived organization's rows must go
 
+    def fill_switcher(self):
+        """The organizations to pick from, and an archived one while it is on screen."""
+        from core import orgs
+        from ui import viewonly
+        here = db.home()
+        self.tabs.set_orgs([(o["id"], viewonly.named(o["id"]), o["colour"]) for o in orgs.list_orgs()
+                            if not o["archived"] or o["id"] == here], here)
+
     def set_titles(self):
         """Each section's title says where you are ('Inventory', 'Tools > Subnet Calculator'). The organization is in the sidebar's switcher;
-        while the sidebar is folded to icons it is named over the title instead, as the switcher can't be read then."""
-        from core import orgs
+        while the sidebar is folded to icons it is named over the title instead, as the switcher can't be read then. An archived one is
+        always named there."""
+        from ui import viewonly
         self.tabs.show_org(db.home())
-        named = self.tabs.org.isHidden() or self.tabs.names_organization()       # (hidden: there is only Global)
+        named = not viewonly.looking() and (self.tabs.org.isHidden() or self.tabs.names_organization())      # (hidden: there is only Global)
         for attr, title in self.HEADERS:
             section = getattr(self, attr)
             page = section.page_name() if hasattr(section, "page_name") else ""
             self.headers[attr].set_page(page)
         self._page_context()
         for h in (*self.headers.values(), self.dashboard.header, self.results.header, self.scanning.header):
-            h.set_org("" if named else orgs.name(db.home()))
+            h.set_org("" if named else viewonly.named(db.home()))
 
     def set_org(self, org):
-        """The switcher: every section shows that organization (Global: all of them). Unsaved settings belong to the one being left."""
+        """Every section shows that organization, or Global. Unsaved settings belong to the one being left. An archived one is only
+        looked at (ui/viewonly.py), and is in the switcher for as long."""
         from core import orgs
-        if org == db.home():
+        from ui import viewonly
+        if org == db.home() or (org and orgs.get(org) is None):
             return
         if not self.settings.confirm_leave("switching organization", reload=False):
-            self.tabs.set_orgs([(o["id"], o["name"], o["colour"]) for o in orgs.list_orgs(archived=False)], db.home())
+            self.fill_switcher()
             return
+        archived = viewonly.looking() or viewonly.looking(org)
         orgs.set_current(org)
+        if archived:
+            self.fill_switcher()
         self._show_org()
 
     def _show_org(self):
@@ -741,7 +755,7 @@ class Main(QMainWindow):
     def open_found(self, org, name="", details=False):
         """Go to an organization (as the switcher does: it may be refused over unsaved settings) and to a device there, by name.
         True when it is on screen."""
-        self.tabs.org.setCurrentIndex(max(0, self.tabs.org.findData(org)))
+        self.set_org(org)
         if db.home() != org:
             return False
         dev = db.find_device(name) if name else None

@@ -205,7 +205,7 @@ asked = []
 QMessageBox.question = staticmethod(lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.Yes)
 op.toggle_archive()
 check("Archive asks in the agreed words", asked and asked[-1] == ("Archive Initech? Its devices and history stay saved but are hidden, its schedules and alerts stop, "
-      "and it can only be viewed in the Global context. Restore it any time in Global from Settings > Organizations."), asked)
+      "and it can only be viewed, from the Overview in Global (Show archived). Restore it any time in Global from Settings > Organizations."), asked)
 check("...and archives it", orgs.get(init)["archived"] == 1 and op.archive_btn.text() == "Restore")
 op.toggle_archive()
 check("Restore brings it back", orgs.get(init)["archived"] == 0)

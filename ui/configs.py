@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDial
                                QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from core import audit, backup, db, display, scope
 from core.threads import Thread
-from ui import theme
+from ui import theme, viewonly
 from ui.kit import CommandBar
 from ui.widgets import EmptyHint, filling, remember_sizes
 from ui.panels import fit_rows
@@ -222,7 +222,13 @@ class ConfigsTab(QWidget):
         self.refresh()
 
     # ---------- the device list
+    def _gate(self, idle):
+        for b in (self.run_btn, self.one_btn):
+            viewonly.gate(b, idle)
+        viewonly.gate(self.prune_btn)
+
     def refresh(self):
+        self._gate(not self.running())
         keep = self.current_device()
         every = db.list_devices()
         devs = shown_devices(every, self.find, self.funnel)
@@ -332,7 +338,7 @@ class ConfigsTab(QWidget):
 
     def prune(self):
         name = self.current_device()
-        if name and len(self.versions) > 1 and QMessageBox.question(
+        if name and not viewonly.refused(self) and len(self.versions) > 1 and QMessageBox.question(
                 self, "Delete older versions",
                 f"Keep only the newest copy of {db.label(name)} and delete {len(self.versions) - 1} older version(s)?") \
                 == QMessageBox.StandardButton.Yes:
@@ -353,7 +359,7 @@ class ConfigsTab(QWidget):
             self._start(labels, scheduled=True)
 
     def _start(self, labels, scheduled, only=None, among=None):
-        if self.running():
+        if self.running() or (viewonly.looking() if scheduled else viewonly.refused(self)):
             return
         devices = [d for d in db.list_devices(enabled_only=True) if db.in_groups(d, labels) and (only is None or d["key"] == only)
                    and (among is None or d["key"] in among)]
@@ -382,8 +388,7 @@ class ConfigsTab(QWidget):
         self.status.setText(f"Backed up {self.done_count} of {self.total}...")
 
     def _done(self, results):
-        self.run_btn.setEnabled(True)
-        self.one_btn.setEnabled(True)
+        self._gate(True)
         n = lambda v: sum(1 for r in results if r.value == v)
         changed = sum(1 for r in results if r.status == "WARN")
         errors = sum(1 for r in results if r.status == "ERROR")

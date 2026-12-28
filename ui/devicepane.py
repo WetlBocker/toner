@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 from core import db, display, vendors
-from ui import brandicons, icons, theme
+from ui import brandicons, icons, theme, viewonly
 from ui.kit import CommandBar
 from ui.panels import ProgressLine
 from ui.theme import SPACE
@@ -126,6 +126,7 @@ class DetailsPane(QWidget):
         side = Qt.AlignmentFlag.AlignLeft if self.chosen else Qt.AlignmentFlag.AlignHCenter
         self.placeholder.setAlignment(side | Qt.AlignmentFlag.AlignVCenter)
         self.many_edit.setEnabled(editable)
+        viewonly.gate(self.many_run)
         if not self.chosen:
             self.placeholder.setText(self.PLACEHOLDER)
             return
@@ -158,6 +159,8 @@ class DetailsPane(QWidget):
         kind = "rdp" if dev["vendor"] == "windows" else "ssh" if vendors.ssh_reachable(dev["vendor"]) else ""
         self.buttons["connect"].setVisible(bool(kind) and can_connect(kind))
         self.buttons["connect"].setText({"rdp": "Remote Desktop", "ssh": "SSH"}.get(kind, "Connect"))
+        for key in ("run", "edit"):
+            viewonly.gate(self.buttons[key], org=dev.get("org"))
         self.summary.set_device(dev)
 
     # ---- the checks running on this device (Run checks here, or anywhere else)

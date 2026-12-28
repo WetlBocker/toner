@@ -12,7 +12,7 @@ from drivers.base import SEVERITY, Result, is_problem
 from ui.columns import ColumnChooser
 from ui import status as st
 from ui import motion
-from ui import theme
+from ui import theme, viewonly
 from ui.kit import CommandBar
 from ui.widgets import EmptyHint, RefreshButton, SectionHeader, StatChips, StatusChip, StatusDelegate
 from ui.panels import fit_rows
@@ -202,6 +202,7 @@ class ResultsTab(QWidget):
         """Another organization was picked: show its stored results (a run still going finishes and is kept where it belongs)."""
         if self.running():
             return
+        viewonly.gate(self.run_btn)
         self.results, self.stored = [], False
         self.load_stored()
 
@@ -550,7 +551,7 @@ class ResultsTab(QWidget):
             self._start(labels, scheduled=True)
 
     def _start(self, picked, scheduled, label=None, none_shown=False):
-        if self.running():
+        if self.running() or (viewonly.looking() if scheduled else viewonly.refused(self)):
             return
         label = label or ", ".join(picked) or db.ALL_DEVICES
         devices = [] if none_shown else [d for d in db.list_devices(enabled_only=True) if db.in_groups(d, picked)]
@@ -625,7 +626,7 @@ class ResultsTab(QWidget):
         self.chips.set_counts(self.visible_counts())             # what is shown: the client being looked at
         devices = len({device_of(r.device) for r in self.results})
         self.summary.setText(f"{devices} device{'s' if devices != 1 else ''}, {len(self.results)} checks")
-        self.run_btn.setEnabled(True)
+        viewonly.gate(self.run_btn)
         self.progress.emit(len(self.last_ran), len(self.last_ran))
         self.run_finished.emit()
 

@@ -78,7 +78,7 @@ orgs.set_current(beta)
 page.select_ids({acme, beta, con}); page.toggle_archive()
 check("asks once, in the agreed words", asked and asked[-1] == ("Archive organizations",
       "Archive 3 organizations? Acme, Beta and Contoso. Their devices and history stay saved but are hidden, their schedules and alerts stop, "
-      "and they can only be viewed in the Global context. Restore them any time in Global from Settings > Organizations."), asked[-1:])
+      "and they can only be viewed, from the Overview in Global (Show archived). Restore them any time in Global from Settings > Organizations."), asked[-1:])
 check("...and archives all three", all(orgs.get(o)["archived"] for o in (acme, beta, con)))
 check("the one picked in the sidebar switches to Global", db.home() == 0 and orgs.current() == 0)
 check("the window is told once", fired == [1], fired)

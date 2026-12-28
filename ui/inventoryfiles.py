@@ -2,6 +2,7 @@
 from core.sqldb import sqlite3
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from core import audit, db, importer, sessionimport, sessions
+from ui import viewonly
 from ui.toast import toast
 
 
@@ -25,6 +26,8 @@ class InventoryFiles:
                                 "SNMP communities are not included.")
 
     def import_file(self):
+        if viewonly.refused(self):
+            return
         both = "Device lists and sessions (*.yaml *.yml *.json *.csv " + " ".join("*" + e for e in sessionimport.EXTENSIONS) + ")"
         path, _ = QFileDialog.getOpenFileName(self, "Import devices", "", f"{both};;{importer.FILE_FILTER};;{sessionimport.SESSION_FILTER}")
         if not path:
@@ -102,6 +105,8 @@ class InventoryFiles:
             toast(self, orgassign.created_text(made))
 
     def import_putty_here(self):
+        if viewonly.refused(self):
+            return
         found = sessionimport.putty_here()
         if not found.items and not found.skipped:
             QMessageBox.information(self, "Import", "No PuTTY sessions were found on this computer.")
