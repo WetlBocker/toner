@@ -71,12 +71,17 @@ def problem_text(p):
 
 
 def job_text(job):
-    """'Waiting', 'Checking, 120 of 512' or ''."""
+    """'Waiting', 'Checking 23%' or '': short, so that the names keep their room. The row's tooltip has the numbers."""
     if not job or not job["state"]:
         return ""
     if job["state"] == "waiting":
         return "Waiting"
-    return DOING[job["kind"]] + (f", {job['done']} of {job['total']}" if job["total"] else "")
+    return DOING[job["kind"]] + (f" {job['done'] * 100 // job['total']}%" if job["total"] else "")
+
+
+def job_tip(job):
+    """'Checking: 120 of 512 devices', or ''."""
+    return f"{DOING[job['kind']]}: {job['done']} of {job['total']} devices" if job and job["state"] == "running" and job["total"] else ""
 
 
 class Reader(Thread):
@@ -295,8 +300,10 @@ class OrgBoard(QWidget):
             whens = {r[0]: r[4] for r in rows}
             for i in range(self.tree.topLevelItemCount()):
                 item = self.tree.topLevelItem(i)
-                if item.text(WHEN) != whens[item.data(0, OID)]:
-                    item.setText(WHEN, whens[item.data(0, OID)])
+                oid = item.data(0, OID)
+                if item.text(WHEN) != whens[oid]:
+                    item.setText(WHEN, whens[oid])
+                item.setToolTip(WHEN, job_tip(self.jobs.get(oid)) or item.toolTip(0))
             return
         self._shown = now
         self._lines = {r[0]: r[5] for r in rows}
@@ -328,6 +335,7 @@ class OrgBoard(QWidget):
                 item.setFont(1, f)
                 item.setToolTip(1, "Its scheduled checks are more than half an interval late")
             item.setData(0, OID, oid)
+            item.setToolTip(WHEN, job_tip(self.jobs.get(oid)) or tip)
             item.setIcon(0, dot(colour))
             f = item.font(0)
             f.setBold(not quiet)

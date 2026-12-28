@@ -71,12 +71,12 @@ check("the row says so in Last run", (row("Busy").text(6), row("Queued").text(6)
 check("...and the list looks more often", b._again.interval() == orgboard.LOOK_BUSY)
 same = row("Busy"); b.tree.setCurrentItem(row("Fine")); drawn = []; real_clear = b.tree.clear; b.tree.clear = lambda: (drawn.append(1), real_clear())
 within(ids["Busy"], jobs.put, "checks", done=120, total=512); b.look(list(ids.values())); until(lambda: not b.busy())
-check("how far along it is", same.text(6) == "Checking, 120 of 512" and not drawn, (same.text(6), drawn))
-for kind, word in (("backup", "Backing up, 3 of 9"), ("scan", "Scanning, 3 of 9")):
+check("how far along it is", same.text(6) == "Checking 23%" and same.toolTip(6) == "Checking: 120 of 512 devices" and not drawn, (same.text(6), same.toolTip(6), drawn))
+for kind, word in (("backup", "Backing up 33%"), ("scan", "Scanning 33%")):
     within(ids["Busy"], jobs.put, "checks", state=""); within(ids["Busy"], jobs.put, "backup", state=""); within(ids["Busy"], jobs.put, kind, state="running", done=3, total=9)
     b.look([ids["Busy"]]); until(lambda: not b.busy()); check(f"{kind}: {word}", row("Busy").text(6) == word, row("Busy").text(6))
 within(ids["Busy"], jobs.put, "scan", state=""); within(ids["Queued"], jobs.put, "checks", asked=0); b.look(list(ids.values())); until(lambda: not b.busy())
-check("afterwards the time is back", row("Busy").text(6) == "just now" and b._again.interval() == orgboard.LOOK_EVERY, row("Busy").text(6))
+check("afterwards the time is back", row("Busy").text(6) == "just now" and "Switch" in row("Busy").toolTip(6) and b._again.interval() == orgboard.LOOK_EVERY, row("Busy").text(6))
 b.shutdown(); b.close()
 
 print("== Check organizations")
