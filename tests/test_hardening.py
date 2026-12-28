@@ -55,6 +55,7 @@ enable secret 9 $9$abcd
 no ip source-route
 no ip http server
 ip http secure-server
+ip http access-class ipv4 MGMT
 ip ssh version 2
 no vstack
 banner motd ^C Authorised users only ^C
@@ -107,7 +108,7 @@ by = lambda text, plat="cisco_ios", off=(), vendor="cisco": {k: (s, m) for k, s,
 
 print("== every rule on a bad IOS configuration")
 f = by(BAD_IOS)
-check("every Cisco rule answers, in the list's order", [k for k, _s, _m in H.findings(BAD_IOS, "cisco_ios")] == [k for k, *_ in H.CISCO] and len(H.CISCO) == 32)
+check("every Cisco rule answers, in the list's order", [k for k, _s, _m in H.findings(BAD_IOS, "cisco_ios")] == [k for k, *_ in H.CISCO] and len(H.CISCO) == 33)
 check("telnet: FAIL, naming the lines", f["telnet"][0] == "FAIL" and f["telnet"][1] == "line vty 0 4: transport input telnet ssh; line vty 5 15: transport input all", f["telnet"])
 check("http server: FAIL", f["http"] == ("FAIL", "ip http server is on"))
 check("snmp: a read-write community fails first", f["snmp community"] == ("FAIL", "read-write community: snmp-server community <masked>"), f["snmp community"])
@@ -246,6 +247,9 @@ config system interface
         set role lan
     next
 end
+config vpn ssl settings
+    set source-interface "wan1"
+end
 config system admin
     edit "admin"
         set accprofile "super_admin"
@@ -345,6 +349,7 @@ end
 config system admin
     edit "netops"
         set trusthost1 10.0.0.0 255.255.255.0
+        set two-factor fortitoken
     next
 end
 config system snmp user
@@ -383,7 +388,7 @@ end
 """
 fg = by(BAD_FG, "", vendor="fortinet")
 from core import hardening_fortinet as FG
-check("every FortiGate rule answers, in order; all 25 find something", [k for k, *_ in H.findings(BAD_FG, "", vendor="fortinet")] == [k for k, *_ in FG.RULES] and len(FG.RULES) == 25
+check("every FortiGate rule answers, in order; all find something", [k for k, *_ in H.findings(BAD_FG, "", vendor="fortinet")] == [k for k, *_ in FG.RULES] and len(FG.RULES) == 27
       and all(v[0] in ("FAIL", "WARN") for v in fg.values()), {k: v for k, v in fg.items() if v[0] not in ("FAIL", "WARN")})
 check("admin access on the WAN interface: FAIL with the line", fg["fg wan admin"] == ("FAIL", "wan1: set allowaccess ping https ssh http"), fg["fg wan admin"])
 check("telnet or http: every interface and the global switch", fg["fg telnet http"] == ("FAIL", "wan1: set allowaccess ping https ssh http; internal: set allowaccess ping https ssh telnet; set admin-telnet enable"), fg["fg telnet http"])
@@ -470,7 +475,7 @@ GOOD_PA = """<config version="10.1.0">
 pa = by(BAD_PA, "", vendor="paloalto")
 from core import hardening_paloalto as PA
 check("every Palo Alto rule answers, in order; all find something but the three the older rules read from variants below (the masked hashes do not break the XML)", [k for k, *_ in H.findings(BAD_PA, "", vendor="paloalto")] == [k for k, *_ in PA.RULES]
-      and len(PA.RULES) == 21 and {k for k, v in pa.items() if v[0] == "OK"} == {"pa idle timeout", "pa password complexity", "pa ntp"}, {k: v for k, v in pa.items() if v[0] == "OK"})
+      and len(PA.RULES) == 22 and {k for k, v in pa.items() if v[0] == "OK"} == {"pa idle timeout", "pa password complexity", "pa ntp"}, {k: v for k, v in pa.items() if v[0] == "OK"})
 check("telnet on the MGT port and http in a profile", pa["pa telnet http"] == ("FAIL", "disable-telnet no; interface management profile allow-mgmt: http yes"), pa["pa telnet http"])
 check("the any-to-any allow rule, not the web one", pa["pa rule any"] == ("FAIL", "rule allow-all: any to any, allow"), pa["pa rule any"])
 check("no permitted IPs, on the MGT port and the profile", pa["pa permitted ip"] == ("WARN", "no permitted-ip on the management interface; interface management profile allow-mgmt allows https or ssh from anywhere"), pa["pa permitted ip"])
@@ -604,7 +609,7 @@ interfaces {
 from core import hardening_juniper as JN
 jn = by(BAD_JN, "", vendor="juniper")
 check("every Junos rule answers, in order; all find something but the NTP server", [k for k, *_ in H.findings(BAD_JN, "", vendor="juniper")] == [k for k, *_ in JN.RULES]
-      and len(JN.RULES) == 14 and {k for k, v in jn.items() if v[0] == "OK"} == {"jn ntp"}, {k: v for k, v in jn.items() if v[0] == "OK"})
+      and len(JN.RULES) == 16 and {k for k, v in jn.items() if v[0] == "OK"} == {"jn ntp"}, {k: v for k, v in jn.items() if v[0] == "OK"})
 check("telnet and web-management http, each named", jn["jn telnet http"] == ("FAIL", "telnet: delete system services telnet; web-management http: delete system services web-management http"), jn["jn telnet http"])
 check("a service set only by an applied group is found", jn["jn services"] == ("WARN", "ftp: delete system services ftp"), jn["jn services"])
 check("without the apply-groups line the group's setting does not count", by(BAD_JN.replace("apply-groups mgmt;", ""), "", vendor="juniper")["jn services"][0] == "OK")
@@ -622,7 +627,8 @@ check("syslog, NTP auth and lo0 filter", jn["jn syslog"] == ("WARN", "no syslog 
 check("no NTP server: the rule fails and NTP auth has nothing to check", by(BAD_JN.replace("server 10.0.0.1;", ""), "", vendor="juniper")["jn ntp"] == ("WARN", "no ntp server: set system ntp server")
       and by(BAD_JN.replace("server 10.0.0.1;", ""), "", vendor="juniper")["jn ntp auth"][0] == "OK")
 goodjn = by(GOOD_JN, "", vendor="juniper")
-check("a hardened Junos device: every rule OK (an inactive: telnet does not count)", all(v == ("OK", H.KEPT) for v in goodjn.values()), {k: v for k, v in goodjn.items() if v[0] != "OK"})
+SRX = {"jn policy any", "jn untrust services"}              # these two are for an SRX; the sample is a router
+check("a hardened Junos device: every rule OK (an inactive: telnet does not count)", all(v == (("N/A", H.NOT_HERE) if k in SRX else ("OK", H.KEPT)) for k, v in goodjn.items()), {k: v for k, v in goodjn.items() if v[0] != "OK"})
 check("a masked community name alone answers N/A; an unmasked read-write one still fails", by(BAD_JN.replace("community public", 'community "<masked>"').replace("read-write", "read-only"), "", vendor="juniper")["jn snmp community"]
       == ("N/A", "whether it is public or private cannot be told, the stored backup masks it (Settings > Config backups)")
       and by(BAD_JN.replace("community public", 'community "<masked>"'), "", vendor="juniper")["jn snmp community"][0] == "FAIL")
@@ -637,6 +643,7 @@ print("== Arista")
 BAD_AR = """! Command: show running-config
 ! device: sw1 (DCS-7050SX3-48YC8, EOS-4.28.3M)
 hostname sw1
+username ops privilege 1 nopassword
 snmp-server community public rw
 snmp-server community mon ro
 snmp-server user u1 g1 v3
@@ -679,7 +686,7 @@ management security
 from core import hardening_arista as AR
 ar = by(BAD_AR, "", vendor="arista")
 check("every Arista rule answers, in order; all find something but the NTP server", [k for k, *_ in H.findings(BAD_AR, "", vendor="arista")] == [k for k, *_ in AR.RULES]
-      and len(AR.RULES) == 14 and {k for k, v in ar.items() if v[0] == "OK"} == {"ar ntp"}, {k: v for k, v in ar.items() if v[0] == "OK"})
+      and len(AR.RULES) == 15 and {k for k, v in ar.items() if v[0] == "OK"} == {"ar ntp"}, {k: v for k, v in ar.items() if v[0] == "OK"})
 check("telnet and plain-HTTP eAPI", ar["ar telnet"] == ("FAIL", "management telnet is on: set shutdown under management telnet")
       and ar["ar http api"] == ("FAIL", "eAPI over HTTP: remove protocol http under management api http-commands"), ar)
 check("a public read-write community is quoted masked, as Cisco's rule does", ar["ar snmp community"] == ("FAIL", "snmp-server community <masked>: change the community and use ro (snmp-server community)"), ar["ar snmp community"])
@@ -802,8 +809,18 @@ set enabled=yes
 set enabled=yes
 /snmp community
 add name=private write-access=yes
+/ip dns
+set allow-remote-requests=yes
+/ipv6 address
+add address=2001:db8::1 interface=bridge
 """
 GOOD_MT = """# 2026-11-09 12:00:00 by RouterOS 7.14
+/ip dns
+set allow-remote-requests=yes
+/ipv6 address
+add address=2001:db8::1 interface=bridge
+/ipv6 firewall filter
+add action=drop chain=input in-interface-list=!LAN
 # model = RB4011iGS+
 /ip service
 set telnet disabled=yes
@@ -841,7 +858,7 @@ set enabled=yes
 from core import hardening_mikrotik as MT
 mk = by(BAD_MT, "mikrotik_routeros", vendor="mikrotik")
 check("every MikroTik rule answers, in order, and each finds something in a bare export", [k for k, *_ in H.findings(BAD_MT, "", vendor="mikrotik")] == [k for k, *_ in MT.RULES]
-      and len(MT.RULES) == 14 and all(k.startswith("mt ") for k, *_ in MT.RULES) and {v[0] for v in mk.values()} == {"FAIL", "WARN"}, mk)
+      and len(MT.RULES) == 16 and all(k.startswith("mt ") for k, *_ in MT.RULES) and {v[0] for v in mk.values()} == {"FAIL", "WARN"}, mk)
 check("services on by default", mk["mt telnet http"] == ("FAIL", "telnet,ftp,www not disabled: /ip service disable telnet,ftp,www")
       and mk["mt api"] == ("WARN", "api not disabled: /ip service disable api")
       and mk["mt service address"] == ("WARN", "ssh, winbox, api-ssl, www-ssl without a source address: set address (available-from on RouterOS 7.25 and later) under /ip service"), mk)
@@ -873,7 +890,7 @@ except ValueError:
     check("an IOS text is refused as RouterOS", True)
 
 print("== the masked backups a scan reads")
-check("a hardened Junos config through the masker: every rule still OK", all(v == ("OK", H.KEPT) for v in by(backup.mask_secrets(GOOD_JN), "", vendor="juniper").values()), {k: v for k, v in by(backup.mask_secrets(GOOD_JN), "", vendor="juniper").items() if v[0] != "OK"})
+check("a hardened Junos config through the masker: every rule still OK", all(v == ("OK", H.KEPT) for k, v in by(backup.mask_secrets(GOOD_JN), "", vendor="juniper").items() if k not in SRX), {k: v for k, v in by(backup.mask_secrets(GOOD_JN), "", vendor="juniper").items() if v[0] != "OK"})
 check("a hardened Arista config through the masker: every rule still OK", all(v == ("OK", H.KEPT) for v in by(backup.mask_secrets(GOOD_AR), "", vendor="arista").values()), {k: v for k, v in by(backup.mask_secrets(GOOD_AR), "", vendor="arista").items() if v[0] != "OK"})
 for name, text, plat, vendor in (("HPE AOS-CX", GOOD_CX, CX, "hpe"), ("HPE AOS-S", GOOD_OS, OSW, "hpe"), ("MikroTik", GOOD_MT, "mikrotik_routeros", "mikrotik")):
     now, was = by(backup.mask_secrets(text), plat, vendor=vendor), by(text, plat, vendor=vendor)
@@ -915,7 +932,7 @@ check("a FortiGate backup: one row per FortiGate rule", len(fg_rows) == len(FG.R
 jn1, ar1 = dev("jn1", "juniper"), dev("ar1", "arista")
 backup.store("jn1", BAD_JN, mask=True); backup.store("ar1", BAD_AR, mask=True)
 jn_rows, ar_rows = A.scan(jn1)[1:], A.scan(ar1)[1:]
-check("a Junos backup: one row per Junos rule, named 'Hardening: <rule>'", len(jn_rows) == len(JN.RULES) and jn_rows[0].check == "Hardening: Telnet or HTTP management on" and jn_rows[0].status == "FAIL", [(r.check, r.status) for r in jn_rows[:2]])
+check("a Junos backup: one row per Junos rule, named 'Hardening: <rule>', but for the two an SRX has", len(jn_rows) == len(JN.RULES) - len(SRX) and jn_rows[0].check == "Hardening: Telnet or HTTP management on" and jn_rows[0].status == "FAIL", [(r.check, r.status) for r in jn_rows[:2]])
 check("an Arista backup: one row per Arista rule", len(ar_rows) == len(AR.RULES) and ar_rows[0].check == "Hardening: Telnet on" and ar_rows[0].status == "FAIL", [(r.check, r.status) for r in ar_rows[:2]])
 backup.store("pan", BAD_IOS, mask=True)
 check("a backup that is not the vendor's format: one N/A row saying so", [(r.check, r.status, r.message) for r in A.scan(pan)[1:]] == [("Hardening", "N/A", "The backup could not be read as a PAN-OS configuration.")])
@@ -952,7 +969,8 @@ def W(**edits):
     return {k: (st, m) for k, st, m in H.findings(json.dumps(o), "", vendor="windows")}
 UNREAD = ("N/A", H.UNREAD_SETTING)
 good = W()
-check("a hardened Windows snapshot: every rule OK", len(good) == len(WIN.RULES) == 18 and all(v == ("OK", H.KEPT) for v in good.values()), {k: v for k, v in good.items() if v[0] != "OK"})
+DC = {"win ldap signing", "win spooler"}              # these two are for a domain controller; the sample is a member server
+check("a hardened Windows snapshot: every rule OK", len(good) == len(WIN.RULES) == 20 and all(v == (("N/A", H.NOT_HERE) if k in DC else ("OK", H.KEPT)) for k, v in good.items()), {k: v for k, v in good.items() if v[0] != "OK"})
 check("keys start win and the groups list Windows last", all(k.startswith("win ") for k, *_ in WIN.RULES) and H.GROUPS[-1][:3] == ("windows", "Windows", "Windows settings"))
 check("approved constants", H.NO_SETTINGS == "No Windows settings read yet. Run the health checks; an older agent needs updating." and H.UNREAD_SETTING == "Toner could not read this setting on this computer.")
 check("SMBv1: Start 3 fails with the approved message, mrxsmb10 absent (null) passes, Start unread is N/A", W(reg={"Smb1ClientStart": 3})["win smb1"] == ("FAIL", "SMBv1 is on: remove the FS-SMB1 feature, or set LanmanServer\\Parameters\\SMB1 to 0 and mrxsmb10\\Start to 4")
@@ -1013,7 +1031,7 @@ check("no snapshot yet: one N/A row saying so", [(r.check, r.status, r.message) 
 check("a Linux agent device gets no rules", [(r.check, r.status, r.message) for r in A.scan(wl)[1:]] == [("Hardening", "N/A", H.NO_RULES)])
 db.set_device_settings(wd, {**GOOD_WIN, "reg": {**GOOD_WIN["reg"], "EnableLUA": 0}}, when=__import__("datetime").datetime(2026, 11, 9, 10, 5, 59))
 wrows = {r.check: r for r in A.scan(wd)[1:]}
-check("a snapshot: one row per Windows rule, a finding ends (read date time)", len(wrows) == len(WIN.RULES) and wrows["Hardening: UAC off"].status == "FAIL"
+check("a snapshot: one row per Windows rule but for the two a domain controller has, a finding ends (read date time)", len(wrows) == len(WIN.RULES) - len(DC) and wrows["Hardening: UAC off"].status == "FAIL"
       and wrows["Hardening: UAC off"].message == "EnableLUA is 0: set User Account Control: Run all administrators in Admin Approval Mode to Enabled (read 2026-11-09 10:05)"
       and wrows["Hardening: SMBv1 on"].message == H.KEPT, [(r.check, r.message) for r in wrows.values()][:2])
 db.set_setting("hardening_off", ["win uac"])

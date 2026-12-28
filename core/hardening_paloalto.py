@@ -174,6 +174,14 @@ def syslog_udp(root, plat, masked):
     return "; ".join(bad) or None
 
 
+def snmp_public(root, plat, masked):
+    name = _text(root, ".//deviceconfig/system/snmp-setting/access-setting/version/v2c/snmp-community-string") or ""
+    if name == "<masked>":
+        from core.hardening import MASKED          # core.hardening imports this module, so not at the top
+        return ("na", f"whether it is public or private cannot be told, {MASKED}")
+    return f"community {name}: change it (Device > Setup > Operations > SNMP Setup)" if name.lower() in ("public", "private") else None
+
+
 RULES = [
     ("pa telnet http", "Telnet or HTTP management on", FAIL, telnet_http),
     ("pa rule any", "Rule allowing everything", FAIL, rule_any),
@@ -186,6 +194,7 @@ RULES = [
     ("pa log forwarding", "System logs not forwarded", WARN, log_forwarding),
     ("pa ntp", "No NTP server", WARN, ntp),
     ("pa snmp v2c", "SNMP v2c in use", WARN, snmp_v2c),
+    ("pa snmp public", "SNMP community public or private", FAIL, snmp_public),
     ("pa idle long", "Idle timeout over 10 minutes", WARN, idle_long),
     ("pa password length", "Password minimum under 15", WARN, password_length),
     ("pa password chars", "Password character rules off", WARN, password_chars),

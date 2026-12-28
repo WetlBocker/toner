@@ -114,9 +114,15 @@ def accounting(lines, plat, masked):
     return None if H._has(lines, r"aaa accounting ") else "no aaa accounting: set aaa accounting commands all default start-stop logging"
 
 
+def no_password(lines, plat, masked):
+    bad = [m.group(1) for l in lines for m in [re.match(r"username (\S+) (?:.* )?nopassword\b", l)] if m]
+    return "; ".join(f"username {n} nopassword: set a secret" for n in bad) or None
+
+
 RULES = [
     ("ar telnet", "Telnet on", FAIL, telnet),
     ("ar http api", "eAPI over plain HTTP", FAIL, http_api),
+    ("ar nopassword", "User without a password", FAIL, no_password),
     ("ar snmp community", "SNMP community public, private or read-write", FAIL, snmp_community),
     ("ar snmp v2c", "SNMP version 1 or 2c in use", WARN, snmp_v2c),
     ("ar snmp acl", "SNMP community without an access list", WARN, snmp_acl),

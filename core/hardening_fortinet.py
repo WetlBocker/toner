@@ -255,6 +255,20 @@ def ldap(doc, plat, masked):
     return "; ".join(bad) or None
 
 
+def ssl_vpn(doc, plat, masked):
+    # nothing set is any address, and it listens nowhere without an interface; `status` is on by default
+    own = [s for k, s in doc.get("vpn ssl settings", {}).items() if not isinstance(k, str)]         # the device's, and each VDOM's
+    on = [i for s in own if s.get("status", "enable") != "disable" and "all" in (s.get("source-address") or "all").split() and s.get("source-address-negate") != "enable"
+          for i in s.get("source-interface", "").split()]
+    return f"SSL VPN is on for {', '.join(dict.fromkeys(on))} from any address: limit source-address under config vpn ssl settings, or turn it off" if on else None
+
+
+def two_factor(doc, plat, masked):
+    admins = {n: s for n, s in _entries(doc, "system admin").items() if s.get("remote-auth") != "enable"}         # a remote server may ask for the second factor itself
+    bad = [n for n, s in admins.items() if s.get("two-factor", "disable") in ("disable", "")]
+    return f"{len(bad)} of {len(admins)} admins without two-factor: {', '.join(bad)}: set two-factor under config system admin" if bad else None
+
+
 RULES = [
     ("fg wan admin", "Admin access on a WAN interface", FAIL, wan_admin),
     ("fg telnet http", "Telnet or HTTP admin access", FAIL, telnet_http),
@@ -281,4 +295,6 @@ RULES = [
     ("fg event log", "Event logging off", WARN, event_log),
     ("fg tls version", "Old TLS on the web UI", WARN, tls_version),
     ("fg ldap", "LDAP without TLS", WARN, ldap),
+    ("fg ssl vpn", "SSL VPN open to any address", WARN, ssl_vpn),
+    ("fg two factor", "Admins without two-factor", WARN, two_factor),
 ]

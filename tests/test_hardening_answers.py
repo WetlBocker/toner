@@ -24,7 +24,7 @@ def check(name, cond, extra=""):
     else: bad += 1; print("  FAIL", name, extra)
 
 def ask(key, text, plat="", vendor="cisco"):
-    return {k: (s, m) for k, s, m in H.findings(text, plat, (), vendor)}[key]
+    return {k: (s, m) for k, s, m in H.findings(text, plat, (), vendor)}.get(key, ("no such rule", ""))
 IOS, XE, NX, ASA = H.IOS, H.XE, H.NXOS, H.ASA
 OK = ("OK", H.KEPT)
 NOT_HERE = ("N/A", H.NOT_HERE)
@@ -165,6 +165,68 @@ from core import hardening_windows as WIN
 check("...where Windows turns it on by itself, an unset value says so", win("win credential guard", W11, build="22621.1") == win("win credential guard", S25) == ("N/A", WIN.CG_DEFAULT), win("win credential guard", S25))
 check("...set to 0 there, or unset on an older Windows, it is a finding", win("win credential guard", S25, CredGuardPolicy=0)[0] == "WARN" and win("win credential guard", "Microsoft Windows Server 2022 Standard", build="20348.1")[0] == "WARN")
 check("LAN Manager level 3 (the default) and 4 warn, lower fails", win("win ntlm")[0] == "WARN" and win("win ntlm", LmCompatibilityLevel=4)[0] == "WARN" and win("win ntlm", LmCompatibilityLevel=2)[0] == "FAIL" and win("win ntlm", LmCompatibilityLevel=5) == OK)
+
+print("== the new rules: Cisco, FortiGate, Palo Alto")
+WEB = "ip http secure-server\n"
+check("the web UI over HTTPS with no access list", ask("web ui", WEB, XE) == ("FAIL", "ip http secure-server is on with no ip http access-class: add one, or set no ip http secure-server") and ask("web ui", WEB, IOS)[0] == "FAIL")
+check("...is fine with one, with its pages off, or off", all(ask("web ui", t, XE) == OK for t in (WEB + "ip http access-class ipv4 MGMT\n", WEB + "ip http access-class 10\n", WEB + "ip http secure-active-session-modules none\n", "no ip http secure-server\n")))
+check("...and not asked of NX-OS or an ASA", ask("web ui", WEB, NX) == NOT_HERE and ask("web ui", WEB, ASA) == NOT_HERE)
+VPN = 'config vpn ssl settings\n set source-interface "wan1" "wan2"\n{}end\n'
+check("SSL VPN open to any address, by default or by name", fg("fg ssl vpn", VPN.format("")) == fg("fg ssl vpn", VPN.format(' set source-address "all"\n'))
+      == ("WARN", "SSL VPN is on for wan1, wan2 from any address: limit source-address under config vpn ssl settings, or turn it off"), fg("fg ssl vpn", VPN.format("")))
+check("...not when limited, off, listening nowhere or not there", all(x == OK for x in (fg("fg ssl vpn", VPN.format(' set source-address "offices"\n')), fg("fg ssl vpn", VPN.format(' set source-address "all"\n set source-address-negate enable\n')), fg("fg ssl vpn", VPN.format(" set status disable\n")),
+      fg("fg ssl vpn", "config vpn ssl settings\n set status enable\n unset source-interface\nend\n"), fg("fg ssl vpn", ""))))
+check("...found in one VDOM of two", fg("fg ssl vpn", vdoms(VPN.format(""), VPN.format(' set source-address "offices"\n')))[0] == "WARN")
+ADM = 'config system admin\n edit "a"\n  set two-factor disable\n next\n edit "b"\n  set two-factor fortitoken\n next\n edit "c"\n next\n edit "r"\n  set remote-auth enable\n next\nend\n'
+check("admins without two-factor, but not those a remote server signs in", fg("fg two factor", ADM) == ("WARN", "2 of 3 admins without two-factor: a, c: set two-factor under config system admin") and fg("fg two factor", ADM.replace("disable", "email").replace('edit "c"', 'edit "r2"\n  set remote-auth enable')) == OK, fg("fg two factor", ADM))
+SNMP = "<config><devices><entry><deviceconfig><system><snmp-setting><access-setting><version><v2c><snmp-community-string>{}</snmp-community-string></v2c></version></access-setting></snmp-setting></system></deviceconfig></entry></devices></config>"
+ps = lambda name: ask("pa snmp public", SNMP.format(name), "", "paloalto")
+check("Palo Alto: community public or private fails, another passes, a masked one cannot be told", ps("public") == ("FAIL", "community public: change it (Device > Setup > Operations > SNMP Setup)") and ps("Private")[0] == "FAIL" and ps("x7f") == OK
+      and ps("<masked>") == ("N/A", f"whether it is public or private cannot be told, {H.MASKED}"), ps("public"))
+
+print("== the new rules: Juniper, Arista, MikroTik")
+def srx(frm="untrust", app="any", then="permit;", services="ping;"):
+    return ("security {\n policies {\n  from-zone " + frm + " to-zone trust {\n   policy p1 {\n    match {\n     source-address any;\n     destination-address any;\n     application " + app + ";\n    }\n    then {\n     " + then
+            + "\n    }\n   }\n  }\n }\n zones {\n  security-zone " + frm + " {\n   host-inbound-traffic {\n    system-services {\n     " + services + "\n    }\n   }\n  }\n }\n}\n")
+check("SRX: everything permitted from untrust", jn("jn policy any", "", srx()) == ("FAIL", "policy p1 from-zone untrust: any to any, permit"), jn("jn policy any", "", srx()))
+check("...not one application, a deny, or from trust", all(jn("jn policy any", "", t) == OK for t in (srx(app="junos-https"), srx(then="deny;"), srx(frm="trust"))))
+check("...a permit with settings of its own is one too, and so is a list of addresses that has any", jn("jn policy any", "", srx(then="permit {\n      application-services {\n       idp;\n      }\n     }"))[0] == "FAIL" and jn("jn policy any", "", srx().replace("source-address any;", "source-address [ any any-ipv6 ];"))[0] == "FAIL")
+GLB = "security {{\n policies {{\n  global {{\n   policy g1 {{\n    match {{\n     source-address any;\n     destination-address any;\n     application any;\n{}    }}\n    then {{\n     permit;\n    }}\n   }}\n  }}\n }}\n zones {{\n  security-zone trust;\n }}\n}}\n"
+check("...a global policy from untrust, or from every zone; not from trust, nor for one user or application", jn("jn policy any", "", GLB.format("     from-zone untrust;\n")) == ("FAIL", "policy g1 from-zone untrust: any to any, permit") and jn("jn policy any", "", GLB.format("")) == ("FAIL", "policy g1 from-zone any: any to any, permit")
+      and all(jn("jn policy any", "", GLB.format(t)) == OK for t in ("     from-zone trust;\n", "     dynamic-application junos:HTTP;\n", "     source-identity staff;\n")), jn("jn policy any", "", GLB.format("")))
+check("SRX: the untrust zone lets every service in", jn("jn untrust services", "", srx(services="all;")) == ("FAIL", "security-zone untrust: host-inbound-traffic system-services all: list only the services needed") and jn("jn untrust services", "", srx()) == OK
+      and jn("jn untrust services", "", srx(frm="trust", services="all;")) == OK, jn("jn untrust services", "", srx(services="all;")))
+IFL = "security {\n zones {\n  security-zone untrust {\n   interfaces {\n    ge-0/0/0.0 {\n     host-inbound-traffic {\n      system-services {\n       all;\n      }\n     }\n    }\n   }\n  }\n }\n}\n"
+check("...also when set on an interface of the zone", jn("jn untrust services", "", IFL)[0] == "FAIL")
+check("a switch or router without zones is not asked", jn("jn policy any") == NOT_HERE and jn("jn untrust services") == NOT_HERE)
+EOS = "! device: sw1 (DCS-7050, EOS-4.28)\nusername admin privilege 15 role network-admin {}\n"
+ar = lambda how: ask("ar nopassword", EOS.format(how), "", "arista")
+check("Arista: a user with nopassword", ar("nopassword") == ("FAIL", "username admin nopassword: set a secret") and ar("secret sha512 $6$x") == OK and ask("ar nopassword", backup.mask_secrets(EOS.format("nopassword")), "", "arista")[0] == "FAIL", ar("nopassword"))
+ros = lambda key, text: ask(key, "# by RouterOS 7.15\n/ip address\nadd address=10.0.0.1/24 interface=ether2\n" + text, "", "mikrotik")
+DNS, DROP = "/ip dns\nset allow-remote-requests=yes\n", "/ip firewall filter\nadd action=drop chain=input in-interface-list=!LAN\n"
+check("MikroTik: DNS open to remote requests", ros("mt dns", DNS) == ("WARN", "allow-remote-requests is on with no drop rule in chain=input: add one, or set allow-remote-requests=no under /ip dns"))
+check("...not behind a drop rule, one for port 53, or when off", all(ros("mt dns", t) == OK for t in (DNS + DROP, DNS + "/ip firewall filter\nadd action=drop chain=input in-interface=ether1 protocol=udp dst-port=53\n", DNS.replace("yes", "no"), "")))
+V6 = "/ipv6 address\nadd from-pool=isp interface=bridge\n"
+check("MikroTik: IPv6 in use with no input drop rule", ros("mt ipv6 firewall", V6) == ("WARN", "no drop rule in chain=input: add one under /ipv6 firewall filter, or set disable-ipv6=yes under /ipv6 settings") and ros("mt ipv6 firewall", "/ipv6 dhcp-client\nadd interface=ether1 request=prefix\n")[0] == "WARN"
+      and ros("mt ipv6 firewall", V6 + DROP)[0] == "WARN")
+check("...not with one, with IPv6 off, or with no IPv6 address at all", all(ros("mt ipv6 firewall", t) == OK for t in (V6 + DROP.replace("/ip ", "/ipv6 "), V6 + "/ipv6 settings\nset disable-ipv6=yes\n", "")))
+
+print("== the new rules: Windows domain controllers")
+def dc(key, build="20348.1", on=True, **reg):
+    o = {"v": 1, "build": build, "joined": True, "reg": reg}
+    if on is not None: o["dc"] = on
+    return ask(key, json.dumps(o), "", "windows")
+LDAP = "set Domain controller: LDAP server signing requirements to Require signing"
+check("LDAP signing: not set or 1 is not required before Server 2025, 2 is", dc("win ldap signing", LdapServerIntegrity=None) == ("WARN", f"LDAPServerIntegrity is not set: {LDAP}") and dc("win ldap signing", LdapServerIntegrity=1) == ("WARN", f"LDAPServerIntegrity is 1: {LDAP}")
+      and dc("win ldap signing", LdapServerIntegrity=2) == OK, dc("win ldap signing", LdapServerIntegrity=None))
+Y25, OFF = "26100.1", ("WARN", f"LDAPServerIntegrity is 1: {LDAP}")
+check("...Server 2025 requires it when nothing is set, or when its enforcement setting is on", dc("win ldap signing", Y25, LdapServerIntegrity=None, LdapServerEnforce=None) == OK and dc("win ldap signing", Y25, LdapServerIntegrity=1, LdapServerEnforce=1) == OK)
+check("...but not when that is off, or an upgraded domain kept None (1)", dc("win ldap signing", Y25, LdapServerIntegrity=1, LdapServerEnforce=0) == OFF and dc("win ldap signing", Y25, LdapServerIntegrity=1, LdapServerEnforce=None) == OFF and dc("win ldap signing", Y25, LdapServerIntegrity=None, LdapServerEnforce=0)[0] == "WARN")
+check("...the enforcement setting means nothing before Server 2025, and N/A when it or the build is not known", dc("win ldap signing", LdapServerIntegrity=1, LdapServerEnforce=1) == OFF and dc("win ldap signing", Y25, LdapServerIntegrity=1)[0] == "N/A" and dc("win ldap signing", "", LdapServerIntegrity=1)[0] == "N/A")
+check("Print Spooler: any start type but Disabled; a computer without the service is fine", dc("win spooler", SpoolerStart=2) == ("WARN", "The Print Spooler service is on: set it to Disabled on domain controllers") and dc("win spooler", SpoolerStart=3)[0] == "WARN"
+      and dc("win spooler", SpoolerStart=4) == OK and dc("win spooler", SpoolerStart=None) == OK)
+for key, name in (("win ldap signing", "LdapServerIntegrity"), ("win spooler", "SpoolerStart")):
+    check(f"{key}: an agent too old to send it is N/A; not a domain controller, not asked; not known which, N/A", dc(key) == ("N/A", H.UNREAD_SETTING) and dc(key, on=False, **{name: 1}) == NOT_HERE and dc(key, on=None, **{name: 1}) == ("N/A", H.UNREAD_SETTING))
 
 print("== the rows a scan adds")
 def dev(name, vendor, platform="", version=""):

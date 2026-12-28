@@ -2,6 +2,7 @@
 active statement, with applied groups merged in (`show configuration` does not merge them). Rules get that list."""
 import re
 
+from core.hardening_paloalto import OUTSIDE
 from drivers.base import FAIL, WARN
 
 BUILT_IN = ("super-user", "superuser", "operator", "read-only")
@@ -152,6 +153,52 @@ def lo0_filter(doc, plat, masked):
     return None if ok else "lo0 unit 0: no family inet filter input: set interfaces lo0 unit 0 family inet filter input"
 
 
+def _no_zones(doc):
+    """The N/A answer for a switch or router: only an SRX has security zones."""
+    from core.hardening import NOT_HERE        # core.hardening imports this module, so not at the top
+    return None if _has(doc, "security", "zones") else ("na", NOT_HERE)
+
+
+def policy_any(doc, plat, masked):
+    if _no_zones(doc):
+        return _no_zones(doc)
+    rules = {}                                  # {(zone or None, to-zone, name): {match condition: its words, "permit": True}}, in one pass: an SRX can have thousands
+    for p in doc:
+        if p[:2] != ("security", "policies"):
+            continue
+        if p[2:3] == ("from-zone",) and p[4:5] == ("to-zone",) and p[6:7] == ("policy",):
+            key, rest = (p[3], p[5], p[7:8]), p[8:]
+        elif p[2:4] == ("global", "policy"):
+            key, rest = (None, None, p[4:5]), p[5:]
+        else:
+            continue
+        r = rules.setdefault(key, {})
+        if rest[:1] == ("match",) and len(rest) > 1:
+            r.setdefault(rest[1], set()).update(rest[2:])
+        elif rest[:2] == ("then", "permit"):
+            r["permit"] = True
+    bad = []
+    for (zone, _to, name), r in rules.items():
+        zones = [zone] if zone else sorted(r.get("from-zone") or {"any"})           # a global policy without zones is for every zone
+        out = [z for z in zones if z == "any" or OUTSIDE.search(z)]
+        wide = all("any" in r.get(k, ()) for k in ("source-address", "destination-address", "application")) \
+            and all("any" in (r.get(k) or {"any"}) for k in ("dynamic-application", "source-identity", "url-category"))
+        if out and wide and "permit" in r:
+            bad.append(f"policy {''.join(name)} from-zone {', '.join(out)}: any to any, permit")
+    return "; ".join(bad) or None
+
+
+def zone_services(doc, plat, masked):
+    if _no_zones(doc):
+        return _no_zones(doc)
+    bad = []
+    for z in _kids(doc, "security", "zones", "security-zone"):
+        zone, every = ("security", "zones", "security-zone", z), ("host-inbound-traffic", "system-services", "all")
+        if OUTSIDE.search(z) and (_has(doc, *zone, *every) or any(_has(doc, *zone, "interfaces", i, *every) for i in _kids(doc, *zone, "interfaces"))):
+            bad.append(f"security-zone {z}: host-inbound-traffic system-services all: list only the services needed")
+    return "; ".join(bad) or None
+
+
 RULES = [
     ("jn telnet http", "Telnet or HTTP management on", FAIL, telnet_http),
     ("jn services", "Legacy services on", WARN, services),
@@ -167,4 +214,6 @@ RULES = [
     ("jn ntp", "No NTP server", WARN, ntp),
     ("jn ntp auth", "NTP not authenticated", WARN, ntp_auth),
     ("jn lo0 filter", "No filter on lo0", WARN, lo0_filter),
+    ("jn policy any", "Policy permitting everything from untrust", FAIL, policy_any),
+    ("jn untrust services", "Untrust zone allows all services in", FAIL, zone_services),
 ]
