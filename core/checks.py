@@ -130,3 +130,58 @@ for _vendor in list(CATALOG):
 
 def key(vendor, check):
     return f"{vendor}:{check}"
+
+
+# checks the vendor's driver runs on some of its platforms only: (vendor, platform) -> the ones it skips there
+NOT_ON = {("cisco", "cisco_ios"): {"failover"}, ("cisco", "cisco_xe"): {"failover"},
+          ("cisco", "cisco_nxos"): {"ntp", "unsaved config", "stack", "failover"},
+          ("cisco", "cisco_asa"): {"unsaved config", "stack", "hsrp", "port-channels"},
+          ("hpe", "aruba_osswitch"): {"ntp"}}
+
+
+def listed(vendor, platform=""):
+    """[(key, label)] of the checks that fit one kind of device: its vendor's, without the ones its platform never runs. No platform
+    (a monitoring profile, which covers them all): every check of the vendor. A key is listed once, by the vendor's own label."""
+    skip, out = NOT_ON.get((vendor, platform), ()), {}
+    for k, label in CATALOG.get(vendor, []):
+        if k not in skip:
+            out.setdefault(k, label)
+    return list(out.items())
+
+
+# the limits (db.DEFAULT_THRESHOLDS) each check is graded by: what a check of this name reads on any vendor, then what one vendor's reads
+LIMITS = {"cpu": ("cpu",), "memory": ("memory",), "resources": ("cpu", "memory"), "uptime": ("uptime",), "wan usage": ("wan_usage",),
+          "storage": ("disk",), "disk": ("disk",), "flash": ("disk",), "temperature": ("temperature",), "load": ("load_per_core",),
+          "bandwidth": ("utilization",)}
+VENDOR_LIMITS = {
+    "fortinet": {"certificates": ("cert_days",), "log disk": ("disk",)},
+    "paloalto": {"sessions": ("sessions",), "content": ("content_age",)},
+    "mikrotik": {"health": ("temperature",)},
+    "meraki": {"uplink quality": ("isp_latency", "isp_loss")},
+    "proxmox": {"nodes": ("cpu", "memory")},
+    "truenas": {"pools": ("disk",), "datasets": ("disk",), "disks": ("temperature",)},
+    "vmware": {"datastores": ("disk",)},
+    "snmp": {"ups": ("ups_battery", "ups_runtime", "ups_load"), "printer": ("toner",), "nas": ("temperature",)},
+    "unifi": {"port errors": ("port_errors",), "channel util": ("channel_util",)},
+    "unifi_network": {"retries": ("tx_retries",)},
+    "unifi_protect": {"battery": ("sensor_battery",)},
+    "unifi_cloud": {"consoles": ("backup_days",), "sites": ("wan_uptime",), "isp latency": ("isp_latency",), "isp loss": ("isp_loss",)},
+    "wifi": {"signal": ("wifi_signal",)},
+    "windows": {"reachability": ("agent_silent",), "disks": ("disk",), "events": ("win_events",), "certificates": ("cert_days",),
+                "patches": ("patch_days",), "antivirus": ("av_age",), "clock": ("clock_offset",), "logons": ("failed_logons", "lockouts"),
+                "sessions": ("rdp_disconnected",), "backup": ("backup_days",)},
+}
+
+
+def limits(vendor, platform=""):
+    """The limits (keys of db.DEFAULT_THRESHOLDS) that the checks of one kind of device are graded by; none for no vendor. The
+    certificate check of every device (tls_sweep) is not a vendor's own, so its limit is not among them."""
+    if vendor not in vendors.VENDORS:
+        return set()
+    own = VENDOR_LIMITS.get(vendor, {})
+    out = {"support_days"}                                    # the dates in any device's custom fields
+    for k, _label in listed(vendor, platform):
+        out.update(own.get(k, LIMITS.get(k, ())))
+    if vendor == "windows" and platform and platform != "agent":
+        out.discard("agent_silent")                           # nothing reports by itself: Toner asks
+    return out

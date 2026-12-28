@@ -162,7 +162,7 @@ dlg.vendor.setCurrentIndex(dlg.vendor.findData("fortinet")); app.processEvents()
 check("changed to another vendor the line goes: the profile is for one vendor", not tab.follows.isVisibleTo(tab))
 dlg.close()
 other = I.DeviceDialog(core_); other.show(); app.processEvents()
-check("a device no profile applies to has no such line, and shows the global list", not other.checks_tab.follows.isVisibleTo(other.checks_tab) and ticked(other.checks_tab) == [k for k in CISCO if k != "memory"])
+check("a device no profile applies to has no such line, and shows the global list", not other.checks_tab.follows.isVisibleTo(other.checks_tab) and ticked(other.checks_tab) == [k for k in CISCO if k not in ("memory", "failover")])      # (failover: an ASA's)
 other.close()
 new = I.DeviceDialog(); new.show(); app.processEvents()
 check("nor has a new device", not new.checks_tab.follows.isVisibleTo(new.checks_tab))
@@ -182,7 +182,8 @@ from ui.devicechecks import DeviceChecks
 def limits_fit(w, label, top=None, width=640):
     (top or w).resize(width, 760); w.show(); app.processEvents(); app.processEvents()
     t = w.limits; h = t.horizontalHeader(); bad_rows = []
-    for r in range(t.rowCount()):
+    shown = [r for r in range(t.rowCount()) if not t.isRowHidden(r)]        # the limits that fit the vendor
+    for r in shown:
         for c in (2, 3):
             box = t.cellWidget(r, c); cell = t.visualRect(t.model().index(r, c))
             if t.rowHeight(r) < box.sizeHint().height() or not cell.contains(box.geometry()): bad_rows.append((r, c, t.rowHeight(r), box.sizeHint().height(), box.geometry(), cell))
@@ -192,16 +193,18 @@ def limits_fit(w, label, top=None, width=640):
     fm = t.fontMetrics()
     # at 640 every label fits; at 560 the long Windows/UniFi ones cannot (two boxes with arrows take most of the width), so the ones people read most are named
     named = ["CPU %", "Memory %", "Channel utilization %", "Temperature C", "Port errors (count)", "Uptime below (hours)", "Session table used %", "Disk used %"]
-    wrapped = [t.item(r, 1).text() for r in range(t.rowCount()) if (width >= 640 or t.item(r, 1).text() in named) and fm.horizontalAdvance(t.item(r, 1).text()) > h.sectionSize(1) - 12]
+    wrapped = [t.item(r, 1).text() for r in shown if (width >= 640 or t.item(r, 1).text() in named) and fm.horizontalAdvance(t.item(r, 1).text()) > h.sectionSize(1) - 12]
     if sys.platform == "win32":                 # these widths are the Windows font's; other fonts are wider and a name may wrap
         check(label + ": no Check label wraps", not wrapped, (wrapped, h.sectionSize(1)))
-    cut = [(t.item(r, 1).text(), t.rowHeight(r)) for r in range(t.rowCount())
+    cut = [(t.item(r, 1).text(), t.rowHeight(r)) for r in shown
            if fm.boundingRect(0, 0, h.sectionSize(1) - 12, 10000, int(Qt.TextFlag.TextWordWrap), t.item(r, 1).text()).height() > t.rowHeight(r)]
     check(label + ": a Check label that wraps still fits its row", not cut, (cut[:3], h.sectionSize(1)))
     check(label + ": the Check column takes the slack", h.sectionResizeMode(1) == h.ResizeMode.Stretch and h.sectionSize(1) > 0)
 pd = M.MonitoringProfileDialog(); pd.show(); app.processEvents()
 limits_fit(pd.checks, "profile window", pd)
 ed = DeviceChecks(); ed.set_vendor("cisco"); limits_fit(ed, "edit device", None, 560)
+for v in ("windows", "unifi_cloud", "snmp"):                    # the longest names
+    w = DeviceChecks(); w.set_vendor(v); limits_fit(w, f"edit device, {v}", None, 560)
 check("the reset button says Use Global Settings", [b.text() for b in ed.findChildren(QPushButton) if "Global" in b.text()] == ["Use Global Settings"])
 
 print(f"\n{ok} passed, {bad} failed")

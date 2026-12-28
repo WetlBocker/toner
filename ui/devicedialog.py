@@ -293,8 +293,8 @@ class DeviceDialog(QDialog):
         self.snmp.set_stored(snmp_have)
         self.use_snmp.toggled.connect(lambda on: self.snmp.setEnabled(on))
         self.vendor.currentIndexChanged.connect(lambda _: self.adapt(self.vendor.currentData()))
-        self.platform.currentIndexChanged.connect(lambda _: self._apply_type() if vendors.modes(self.vendor.currentData()) else self._windows_rows())
-        self.sub_platform.currentIndexChanged.connect(lambda _: self._windows_rows())
+        self.platform.currentIndexChanged.connect(lambda _: self._apply_type() if vendors.modes(self.vendor.currentData()) else self._platform_changed())
+        self.sub_platform.currentIndexChanged.connect(lambda _: self._platform_changed())
         self.adapt(self.vendor.currentData())
         self._start = self._snapshot()                           # how it was when it opened, to notice unsaved edits
 
@@ -329,6 +329,17 @@ class DeviceDialog(QDialog):
         """The type of device the dialog is describing: the vendor, or for a vendor with several ways to monitor it (UniFi) the way chosen."""
         v = self.vendor.currentData()
         return (self.platform.currentData() or v) if vendors.modes(v) else v
+
+    def _platform(self):
+        """The platform chosen for it ('' for a vendor without platforms)."""
+        v = self._vendor()
+        if vendors.modes(v):
+            return (self.sub_platform.currentData() or "") if vendors.sub_platforms(v) else ""
+        return self.platform.currentData() or ""
+
+    def _platform_changed(self):
+        self.checks_tab.set_vendor(self._vendor(), self._platform())
+        self._windows_rows()
 
     def _other_secret(self):
         """(what the stored secret is, what the chosen type signs in with) when they differ: a device saved with an API key whose type is
@@ -411,9 +422,9 @@ class DeviceDialog(QDialog):
     def _apply_type(self):
         """Show what the chosen kind of device needs: its labels, which boxes apply, its checks."""
         vendor = self._vendor()
-        self.checks_tab.set_vendor(vendor)
         info = vendors.get(vendor)
         self._sub_platforms(vendor)
+        self.checks_tab.set_vendor(vendor, self._platform())
         snmp_only = vendors.is_snmp(vendor)
         cli = vendor in vendors.CLI_TYPES
         shared = vendors.shared_login(vendor)                                # ISE, FMC, SD-WAN Manager: one account for the API and SSH
@@ -571,7 +582,7 @@ class DeviceDialog(QDialog):
                 "folder_id": self.folder.currentData(),
                 "details": self.details.text().strip(),
                 "host": self.host.text().strip(), "port": self.port.value(),
-                "platform": (self.sub_platform.currentData() or "" if vendors.sub_platforms(v) else "") if vendors.modes(v) else (self.platform.currentData() or ""),
+                "platform": self._platform(),
                 "username": self.username.text().strip(), "site": self.site.text().strip() or "default",
                 "verify_ssl": int(self.verify.isChecked()), "ha_expected": int(self.ha.isChecked()),
                 "enabled": int(self.enabled.isChecked()),

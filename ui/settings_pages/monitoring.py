@@ -102,14 +102,14 @@ class MonitoringProfilesPage(Page):
 
     @staticmethod
     def _check_names(p):
-        known = dict(checks.CATALOG.get(p["vendor"], []))
+        known = dict(checks.listed(p["vendor"]))
         return [known[k] for k in p["checks"] if k in known]
 
     def _show(self, select=None):
         self.table.setRowCount(len(self.items))
         for r, p in enumerate(self.items):
             for c, text in enumerate([p["name"], display.type_name(p["vendor"]), ", ".join(p["scopes"]),
-                                      f"{len(self._check_names(p))} of {len(checks.CATALOG.get(p['vendor'], []))}"]):
+                                      f"{len(self._check_names(p))} of {len(checks.listed(p['vendor']))}"]):
                 self.table.setItem(r, c, QTableWidgetItem(text))
         self.table.resizeColumnsToContents()
         if select is not None:

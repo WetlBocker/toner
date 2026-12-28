@@ -29,13 +29,13 @@ DEFAULT_THRESHOLDS = {
     "wifi_signal":  {"warn": 50, "fail": 30},       # this PC's Wi-Fi signal, %; LOWER is worse
     "win_events":   {"warn": 25, "fail": 250},      # Windows: Critical and Error events in the last 24 hours
     "patch_days":   {"warn": 45, "fail": 90},       # Windows: days since an update was last installed
-    "cert_days":    {"warn": 30, "fail": 7},        # Windows: days until a certificate expires; LOWER is worse
+    "cert_days":    {"warn": 30, "fail": 7},        # Windows and Fortinet, and the certificate check of every device: days until a certificate expires; LOWER is worse
     "agent_silent": {"warn": 15, "fail": 60},       # Windows agent: minutes without a report
     "tx_retries":   {"warn": 15, "fail": 30},       # UniFi Network API: Wi-Fi transmit retries, % per radio
     "sensor_battery": {"warn": 25, "fail": 10},     # UniFi Protect sensors: battery %; LOWER is worse
     "wan_uptime":   {"warn": 99, "fail": 95},       # UniFi Site Manager: WAN uptime %; LOWER is worse
-    "isp_latency":  {"warn": 100, "fail": 250},     # UniFi Site Manager: ISP latency, milliseconds
-    "isp_loss":     {"warn": 1, "fail": 5},         # UniFi Site Manager: ISP packet loss, %
+    "isp_latency":  {"warn": 100, "fail": 250},     # UniFi Site Manager and Meraki: ISP latency, milliseconds
+    "isp_loss":     {"warn": 1, "fail": 5},         # UniFi Site Manager and Meraki: ISP packet loss, %
     "load_per_core": {"warn": 1.5, "fail": 3},      # SNMP: 5-minute load average per processor core
     "ups_battery":  {"warn": 50, "fail": 20},       # SNMP UPS: battery charge, %; LOWER is worse
     "ups_runtime":  {"warn": 15, "fail": 5},        # SNMP UPS: minutes of runtime left; LOWER is worse
@@ -45,7 +45,7 @@ DEFAULT_THRESHOLDS = {
     "failed_logons": {"warn": 50, "fail": 500},     # Windows: failed sign-ins in the last 24 hours
     "lockouts":     {"warn": 1, "fail": 5},         # Windows: account lockouts in the last 24 hours
     "av_age":       {"warn": 3, "fail": 7},         # Windows: days since Defender's signatures were updated
-    "backup_days":  {"warn": 2, "fail": 7},         # Windows: days since the last good Windows Server Backup
+    "backup_days":  {"warn": 2, "fail": 7},         # Windows and UniFi Site Manager: days since the last good Windows Server Backup or console backup
     "rdp_disconnected": {"warn": 5, "fail": 20},    # Windows: Remote Desktop sessions left disconnected
     "content_age":  {"warn": 14, "fail": 45},       # Palo Alto: days since the newest application / threat / antivirus content
     "support_days": {"warn": 90, "fail": 30},       # any device: days until a support / warranty / licence date in its fields; LOWER is worse
@@ -56,15 +56,15 @@ THRESHOLD_LABELS = {"cpu": "CPU %", "memory": "Memory %", "channel_util": "Chann
                     "uptime": "Uptime below (hours)", "sessions": "Session table used %",
                     "disk": "Disk used %", "utilization": "Interface utilization %",
                     "wifi_signal": "Wi-Fi signal below %", "win_events": "Windows error events (24 h)",
-                    "patch_days": "Windows days since last update", "cert_days": "Windows certificate days left",
+                    "patch_days": "Windows days since last update", "cert_days": "Certificate days left",
                     "agent_silent": "Windows agent silent (minutes)", "tx_retries": "UniFi Wi-Fi retries %",
                     "sensor_battery": "UniFi sensor battery below %", "wan_uptime": "UniFi WAN uptime below %",
-                    "isp_latency": "UniFi ISP latency (ms)", "isp_loss": "UniFi ISP packet loss %",
+                    "isp_latency": "ISP latency (ms)", "isp_loss": "ISP packet loss %",
                     "load_per_core": "Load average per core", "ups_battery": "UPS battery below %", "ups_runtime": "UPS runtime below (minutes)",
                     "ups_load": "UPS load %", "toner": "Printer supplies below %",
                     "support_days": "Support, warranty and licence days left", "clock_offset": "Windows clock difference (seconds)",
                     "failed_logons": "Windows failed sign-ins (24 h)", "lockouts": "Windows account lockouts (24 h)",
-                    "av_age": "Windows antivirus signatures (days old)", "backup_days": "Windows Server Backup (days old)",
+                    "av_age": "Windows antivirus signatures (days old)", "backup_days": "Backup (days old)",
                     "rdp_disconnected": "Windows disconnected sessions", "content_age": "Palo Alto content (days old)",
                     "wan_usage": "WAN usage %"}
 THRESHOLD_GROUPS = [("Network devices", ["cpu", "memory", "temperature", "uptime", "disk", "utilization", "port_errors", "sessions", "channel_util", "wifi_signal", "wan_usage"]),
