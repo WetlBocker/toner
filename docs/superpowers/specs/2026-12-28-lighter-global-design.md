@@ -185,8 +185,10 @@ The Assistant's web search must keep blocking searches that contain a device nam
 Settled while planning part 5:
 
 - The person picks the organization the Assistant looks into. It can't pick one itself: a conversation belongs to one organization's file, so nothing read in one ends up in another's.
-- An organization with nothing to report on gets no report in Global's round: no run in the period, or never scanned.
-- A round that Toner's closing cut short is finished after the next start, and no organization gets its report twice. A report that fails is tried again after half an hour.
+- An organization with nothing to report on gets no report in Global's round: no checks in the period, or never scanned.
+- A round that Toner's closing cut short is finished after the next start, and no organization gets its report twice. A report that fails is tried again about half an hour later. An organization added or restored after a round waits for the next one.
+- An organization's page in Settings > Reports says **As Global** when it has no schedule of its own, and shows only its own addresses. Before, it showed Global's as if they were its own. An organization with its own schedule and no address is no longer emailed to Global's.
+- An organization that can't be read keeps its row in Global's report, and the report says so at the top.
 - The reports are made on a thread of their own, one at a time. They used to be made in the window, which a report per organization would have held up for minutes.
 - A trend report names its organization in the file, the subject and the text of the email. Two organizations' reports could not be told apart before.
 - `run` and `backup` on the command line name each device's organization, as `status` did. An organization that can't be done makes the exit code 1.

@@ -259,9 +259,11 @@ Which device has what is in the organization's own report, never in Global's. **
 three has, makes those in the same round: they are saved in the same folder with the organization's code in the name, and emailed only to an
 address set in that organization, never to Global's. **Send now** sends the summary alone.
 
-An organization can have a schedule of its own (pick it, then Settings > Reports). It is followed whichever organization is picked, and
-Global's round leaves that organization out; *Off* counts too. If Toner closes in the middle of a round, the rest are made after the next start. A report
-that fails is tried again half an hour later and holds up no other.
+With an organization picked, Settings > Reports starts with **As Global (Weekly)**, which says what Global makes for it. Pick a schedule there and the
+organization has its own: it is followed whichever organization is picked, and Global's round leaves that organization out. *Off* counts too. The
+addresses there are the organization's own; without one its reports are saved and not emailed. If Toner closes in the middle of a round, the rest are made
+after the next start. A report that fails is tried again about half an hour later and holds up no other. An organization that could not be read says so in
+Global's report.
 
 **Acknowledge and snooze.** On the Overview, *Acknowledge* puts a device's problems aside while they stay the same or get better; a new
 problem, or one getting worse, brings it back. *Snooze* puts them aside for 1 hour to 7 days (sooner if something gets worse). Put-aside

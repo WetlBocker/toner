@@ -97,7 +97,19 @@ def breaks(a, b):
     if db.target() == acme: raise OSError("the disk is gone")
     return real(a, b)
 db.own_availability = breaks
-check("one that can't be read is left out, the others are there", [r["name"] for r in G.gather("trend", 7, NOW)] == ["Global", "Bolt", "Cold"])
+rows = G.gather("trend", 7, NOW)
+check("one that can't be read keeps its row, without numbers", [(r["name"], bool(r.get("unread"))) for r in rows] == [("Global", False), ("Acme", True), ("Bolt", False), ("Cold", False)], rows)
+G.save(G.report("trend", 7, NOW), out := os.path.join(SP, "unread.html")); words = open(out, encoding="utf-8").read()
+check("...and the answer and the row say so", "1 organization could not be read." in words and "Could not be read" in words)
+real_scan = db.own_scan
+def breaks2():
+    if db.target() == acme: raise OSError("the disk is gone")
+    return real_scan()
+db.own_scan = breaks2
+for r in ("vuln_report", "hardening_report"):
+    G.save(G.report(r, 7, NOW), out); words = open(out, encoding="utf-8").read()
+    check(f"...in the {r} too", "1 organization could not be read." in words and "Could not be read" in words)
+db.own_scan = real_scan
 db.own_availability = real
 seen = []
 try: G.gather("trend", 7, NOW, stop=lambda: seen.append(1) or len(seen) > 2); check("it stops between two organizations when Toner closes", False)

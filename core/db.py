@@ -136,7 +136,7 @@ DEFAULT_SETTINGS = {
     "ssh_tunnel": {"enabled": False, "host": "", "port": 22, "username": "", "key_file": "", "otp": "", "local_port": 1080,
                    "autostart": False},
     # Windows agents (see core/agents.py): Toner listens for their reports while this is on
-    "agent_cert_warned": "", "trend_schedule": "", "trend_per_org": False, "vuln_report_per_org": False, "hardening_report_per_org": False, "trend_round": "", "vuln_report_round": "", "hardening_report_round": "", "trend_last": "", "scan_schedule": "", "scan_groups": [], "scan_last": "", "cve_update": "daily", "cve_checked": "", "cve_sequence": 0, "cve_error": "", "trend_email": "", "vuln_report_schedule": "", "vuln_report_email": "", "vuln_report_last": "", "hardening_report_schedule": "", "hardening_report_email": "", "hardening_report_last": "", "monitoring_profiles": [], "tls_sweep": False, "tls_sweep_ports": "443", "agent_enabled": False, "agent_enroll": False, "agent_token_days": 0, "agent_port": 8750, "agent_minutes": 5, "agent_push_minutes": False, "agent_bind": "0.0.0.0", "agent_address": "",
+    "agent_cert_warned": "", "trend_schedule": "", "trend_per_org": False, "vuln_report_per_org": False, "hardening_report_per_org": False, "trend_round": [], "vuln_report_round": [], "hardening_report_round": [], "trend_last": "", "scan_schedule": "", "scan_groups": [], "scan_last": "", "cve_update": "daily", "cve_checked": "", "cve_sequence": 0, "cve_error": "", "trend_email": "", "vuln_report_schedule": "", "vuln_report_email": "", "vuln_report_last": "", "hardening_report_schedule": "", "hardening_report_email": "", "hardening_report_last": "", "monitoring_profiles": [], "tls_sweep": False, "tls_sweep_ports": "443", "agent_enabled": False, "agent_enroll": False, "agent_token_days": 0, "agent_port": 8750, "agent_minutes": 5, "agent_push_minutes": False, "agent_bind": "0.0.0.0", "agent_address": "",
     "vault_provider": "toner", "vault_config": {}, "vault_collections_migrated": {}, "vault_direct": False, "update_direct": False, "vault_keep_copies": True,   # (the last two: ignore the proxy)             # where passwords are kept: Toner's vault, or a password manager (core/extstore.py)
     # Demarc (see core/demarc.py): this install's permanent ID, and the Demarc it sends to (its token is in the vault)
     "install_uid": "", "demarc": {"address": "", "pin": "", "trusted": False, "enabled": False, "history": "all"},
@@ -152,7 +152,7 @@ DEFAULT_SETTINGS = {
 }
 # Per-machine state that must not travel in an exported settings file (channel secrets stay in
 # the vault, so an imported channel would be broken).
-NOT_PORTABLE = {"vault_provider", "vault_config", "vault_collections_migrated", "org_current", "org_last_id", "window_geometry", "splitters", "inventory_details_hidden", "ansible_distro", "ansible_playbooks", "ansible_server", "ansible_server_device", "sidebar_collapsed", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "acks", "client_scope", "onboarding_done", "inventory_columns", "results_columns", "scanning_columns", "topology_last", "topology_prev", "topology_positions", "topology_top", "topology_history", "topology_schedule_last", "notify_channels", "notify_snooze_until", "inventory_expanded", "snippets", "fileserver", "iperf_path", "openssl_path",
+NOT_PORTABLE = {"trend_round", "vuln_report_round", "hardening_report_round", "vault_provider", "vault_config", "vault_collections_migrated", "org_current", "org_last_id", "window_geometry", "splitters", "inventory_details_hidden", "ansible_distro", "ansible_playbooks", "ansible_server", "ansible_server_device", "sidebar_collapsed", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "acks", "client_scope", "onboarding_done", "inventory_columns", "results_columns", "scanning_columns", "topology_last", "topology_prev", "topology_positions", "topology_top", "topology_history", "topology_schedule_last", "notify_channels", "notify_snooze_until", "inventory_expanded", "snippets", "fileserver", "iperf_path", "openssl_path",
                 "update_last_check", "update_skip", "update_pending", "sessions_expanded", "agent_enabled", "agent_enroll", "agent_bind",
                 "agent_address", "install_uid", "demarc", "assistant_button", "credential_manager_carried", "rules_key", "rules_signed",
                 "signin_session_hours", "signin_idle_minutes", "helper_off_notice"}
@@ -1658,11 +1658,11 @@ def import_settings(data):
             skipped.append(key)
     return applied, skipped
 
-def set_setting(key, value):
+def set_setting(key, value, own=False):
     """Save a setting. In an organization, a value that is the same as Global's is not kept as the organization's own: it then
-    follows Global, including later changes there."""
+    follows Global, including later changes there. own=True keeps it as its own all the same."""
     org = _home_of(key)
-    if org and key not in ORG_LOCAL:
+    if org and key not in ORG_LOCAL and not own:
         with within(GLOBAL):
             try:
                 same = (get_thresholds() if key == "thresholds" else get_setting(key)) == json.loads(json.dumps(value))
@@ -2113,6 +2113,21 @@ def forget_history():
     """Read the newest results afresh (moving devices between organizations takes results out of a file without a new run)."""
     with _remember_lock:
         _remember.clear()
+
+
+@contextmanager
+def passing_through():
+    """What is read of the newest results and availability of the organization being written to is not kept afterwards, unless it was
+    before: for work that goes through every organization once and would leave all of them in memory."""
+    path = str(db_path())
+    with _remember_lock:
+        before = set(_remember)
+    try:
+        yield
+    finally:
+        with _remember_lock:                              # (availability is kept by its times, Global's Shared devices' too)
+            for key in [k for k in _remember if k not in before and (k[0] == path or k[1] == _availability_between.__name__)]:
+                del _remember[key]
 
 
 def _remembered(fn, copy):

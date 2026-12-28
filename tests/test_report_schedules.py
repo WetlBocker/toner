@@ -76,24 +76,28 @@ check("...an organization that was never scanned has none, and is not looked at 
 for r in ("vuln_report", "hardening_report"): put(0, **{f"{r}_schedule": ""})
 
 print("== a schedule of its own")
-put(bolt, trend_schedule="monthly", trend_last="")
+with db.within(bolt): db.set_setting("trend_schedule", "monthly", own=True)
 for home in (0, acme, bolt):
     db.set_home(home); put(bolt, trend_last="")
     made, sent = look(WEEK)
     check(f"it is followed with {db.org_name(home)} picked", made == [("Trend report", f"Toner-trend-BOLT-{W}.html")], made)
-check("...and goes to the address its page shows, Global's here", [(m[0], m[4]) for m in sent] == [("noc@msp.example", bolt)] and "The monthly trend report for Bolt" in sent[0][2], sent)
+check("...and goes to no address of Global's", sent == [], sent)
+put(bolt, trend_email="it@bolt.example", trend_last=""); made, sent = look(WEEK)
+check("...but to its own", [(m[0], m[4]) for m in sent] == [("it@bolt.example", bolt)] and "The monthly trend report for Bolt" in sent[0][2], sent)
+with db.within(bolt): db.follow_global("trend_email")
 db.set_home(0)
 NEXT = WEEK + timedelta(days=7); N = f"{NEXT:%Y-%m-%d}"
 made, _s = look(NEXT)
-check("Global's next round leaves it out", [f for _l, f in made] == [f"Toner-trend-{N}.html"] or f"Toner-trend-BOLT-{N}.html" not in [f for _l, f in made], made)
+check("Global's next round leaves it out", f"Toner-trend-{N}.html" in [f for _l, f in made] and f"Toner-trend-BOLT-{N}.html" not in [f for _l, f in made], made)
 put(bolt, trend_schedule="")
-check("Off is its own too: none in the round, none later", db.overridden("trend_schedule") is False and (put(0, trend_last=""), look(NEXT + timedelta(days=60)))[1][0] and f"Toner-trend-BOLT-{NEXT + timedelta(days=60):%Y-%m-%d}.html" not in files(), files())
+check("Off is its own too: none in the round, none later", (put(0, trend_last=""), look(NEXT + timedelta(days=60)))[1][0] and f"Toner-trend-BOLT-{NEXT + timedelta(days=60):%Y-%m-%d}.html" not in files(), files())
 with db.within(bolt): db.follow_global("trend_schedule")
 
 print("== cut short, and failures")
 logging.getLogger("toner").addHandler(logging.NullHandler()); logging.getLogger("toner").propagate = False
 LATER = datetime.now().replace(microsecond=0) + timedelta(minutes=2); L = f"{LATER:%Y-%m-%d}"
-for o in (0, acme, bolt, cold): put(o, trend_last="2020-01-01 00:00:00")
+LONG = "2020-01-01 00:00:00"
+put(0, trend_last=LONG)
 real = trends.make
 def closes(folder_, kind, now, stop=None):
     path = real(folder_, kind, now, stop)
@@ -105,21 +109,53 @@ check("Toner closes after the first organization: Global's and that one are ther
 trends.make = real; S._stopping.clear()
 made, sent = look(LATER + timedelta(minutes=5))
 check("the next start makes the rest of the round, and none twice", [f for _l, f in made] == [f"Toner-trend-BOLT-{L}.html"], made)
-for o in (0, acme, bolt): put(o, trend_last="2020-01-01 00:00:00")
+put(0, trend_last=LONG)
 def fails(folder_, kind, now, stop=None):
     if db.target() == acme: raise OSError("the disk is full")
     return real(folder_, kind, now, stop)
 trends.make = fails; told = []
 S.run(LATER, said=told.append)
-check("one that fails is told and stops no other", any("trend report failed: OSError: the disk is full" in t for t in told) and f"Toner-trend-BOLT-{L}.html" in files() and last(acme) == "2020-01-01 00:00:00", (told, files()))
+check("one that fails is told and stops no other", any("trend report failed: OSError: the disk is full" in t for t in told) and f"Toner-trend-BOLT-{L}.html" in files() and S._left("trend") == [acme], (told, files()))
 trends.make = real
 check("...it is not tried again at once", look(LATER) == ([], []))
 real_time, S.time.monotonic = S.time.monotonic, lambda t=time.monotonic: t() + S.AGAIN + 1
 made, _s = look(LATER); S.time.monotonic = real_time
 check("...but half an hour later", [f for _l, f in made] == [f"Toner-trend-ACME-{L}.html"], made)
 
+def slow_mail(to, *a): raise SystemExit                    # (the thread ends inside the mail, as when the program does)
+def cut(org):
+    keep = notify.mail_files
+    notify.mail_files = lambda to, *a: slow_mail(to) if db.target() == org else keep(to, *a)
+    try: S.run(LATER, said=lambda t: None)
+    except SystemExit: pass
+    notify.mail_files = keep
+put(0, trend_last=LONG); cut(0); had = files()
+made, _s = look(LATER)
+check("Toner closes while Global's report is being mailed: the organizations still get theirs", f"Toner-trend-{L}.html" in had and [f for _l, f in made] == [f"Toner-trend-ACME-{L}.html", f"Toner-trend-BOLT-{L}.html"], (had, made))
+put(0, trend_last=LONG); S._stopping.clear()
+trends.make = closes; look(LATER); trends.make = real; S._stopping.clear()      # Global's and Acme's are made; then the clock goes back an hour
+back = LATER - timedelta(hours=1)
+made, sent = look(back); again = [look(back + timedelta(minutes=n)) for n in range(1, 4)]
+check("a clock that goes back makes none twice", [f for _l, f in made] == [f"Toner-trend-BOLT-{back:%Y-%m-%d}.html"] and again == [([], [])] * 3, (made, again))
+new = orgs.create("Newcomer", "NEW")
+with db.within(new): dev("n-one"); db.save_run([Result("n-one", "cpu", "OK", "5%")])
+check("an organization added after a round waits for the next one", look(LATER) == ([], []))
+with db.within(new):
+    with db.connect() as c: c.execute("DELETE FROM results"); c.execute("DELETE FROM runs")
+    db.save_run([Result("n-one", "config backup", "OK", "unchanged")])
+put(0, trend_last=LONG)
+def archives(folder_, kind, now, stop=None):
+    if db.target() == acme: orgs.set_archived(bolt, True)
+    return real(folder_, kind, now, stop)
+trends.make = archives; made, sent = look(LATER); trends.make = real; orgs.set_archived(bolt, False)
+check("one archived during the round gets none, nor one that only had backups", [f for _l, f in made] == [f"Toner-trend-{L}.html", f"Toner-trend-ACME-{L}.html"], made)
+check("...and restored it waits for the next round" , look(LATER) == ([], []))
+orgs.remove(new); kept = set(db._remember)
+put(0, trend_last=LONG); look(LATER)
+check("a round leaves no organization's results in memory", set(db._remember) <= kept, len(set(db._remember) - kept))
+
 print("== who makes them, and where")
-for o in (0, acme, bolt): put(o, trend_last="2020-01-01 00:00:00")
+put(0, trend_last=LONG)
 owns, service.owns_schedule = service.owns_schedule, lambda: False
 check("nothing while another program has the schedules", look(LATER) == ([], []))
 service.owns_schedule = owns
@@ -128,7 +164,7 @@ made, _s = look(LATER, scans=lambda: False)
 check("while a scan is due or running its reports wait, the trend's does not", made and all(l == "Trend report" for l, _f in made) and last(0, "vuln_report") == "", made)
 made, _s = look(LATER)
 check("...and come after it", made == [("Vulnerability report", f"Toner-vulnerability-{L}.html")], made)
-for o in (0, acme, bolt): put(o, trend_last="2020-01-01 00:00:00")
+put(0, trend_last=LONG)
 gate, inside, main = threading.Event(), threading.Event(), threading.get_ident()
 where = []
 def slow(folder_, kind, now, stop=None):
@@ -140,10 +176,10 @@ inside.wait(5); S.start(now=LATER)
 check("the window only starts them, on another thread", took < .2 and where == [where[0]] and where[0] != main, (took, where))
 check("a second look meanwhile makes nothing", S.run(LATER) == [])
 gate.set(); check("...and it finishes", S.wait(20) and len(where) == 3, where)
-for o in (0, acme, bolt): put(o, trend_last="2020-01-01 00:00:00")
+put(0, trend_last=LONG)
 gate.clear(); inside.clear(); S.start(now=LATER); inside.wait(5)
 threading.Timer(.3, gate.set).start()
-check("closing Toner ends it, and Global's report cut short is still due", S.stop(10) and last(0) == last(acme) == "2020-01-01 00:00:00", (last(0), last(acme)))
+check("closing Toner ends it, and Global's report cut short is still due", S.stop(10) and last(0) == LONG and S._left("trend") == [], (last(0), last(acme)))
 trends.make = real; S._stopping.clear()
 real_gather = globalreports.gather
 def removed(*a, **k):
@@ -169,5 +205,24 @@ page.per_org["hardening_report"].setChecked(False); page.per_org["vuln_report"].
 check("...that is kept", db.get_setting("vuln_report_per_org") is True and db.get_setting("hardening_report_per_org") is False)
 db.set_home(acme); page.load()
 check("...and none in an organization, whose saving changes nothing of it", shown() == [False] * 3 and (page.per_org["trend"].setChecked(False), page.save(), db.set_home(0))[0] is None and db.get_setting("trend_per_org") is True)
+db.set_home(bolt)
+with db.within(bolt): [db.follow_global(f"{r}_{k}") for r in S.LABELS for k in ("schedule", "email")]
+put(0, trend_per_org=True, trend_schedule="weekly", trend_email="noc@msp.example", vuln_report_schedule="weekly", vuln_report_per_org=False)
+notify.email_channel = lambda: {"type": "email"}
+page.load(); box, to = page.schedule["trend"], page.email["trend"]
+check("an organization without a schedule of its own: As Global, with what Global makes for it, and no address of Global's", (box.currentText(), page.schedule["vuln_report"].currentText(), to.text()) == ("As Global (Weekly)", "As Global (Off)", ""), (box.currentText(), to.text()))
+page.save()
+own = lambda: {k for r in S.LABELS for k in (f"{r}_schedule", f"{r}_email") if db.overridden(k)}
+check("...saving leaves it so", own() == set() and page.validate() == [], own())
+box.setCurrentIndex(box.findData("weekly")); to.setText("noc@msp.example"); page.save(); page.load()
+check("its own is kept when Global has the same, the address too", own() == {"trend_schedule", "trend_email"} and box.currentText() == "Weekly" and to.text() == "noc@msp.example", own())
+put(bolt, trend_last=""); made, sent = look(LATER + timedelta(hours=2))
+check("...and followed", [m[0] for m in sent] == ["noc@msp.example"] and len(made) == 1, (made, sent))
+box.setCurrentIndex(box.findData("")); page.save(); page.load()
+check("Off of its own is not As Global", box.currentText() == "Off" and own() == {"trend_schedule", "trend_email"})
+box.setCurrentIndex(0); to.setText(""); page.save()
+check("As Global again", own() == set())
+db.set_home(0); page.load()
+check("in Global the box has no As Global", page.schedule["trend"].itemText(0) == "Off" and page.schedule["trend"].currentText() == "Weekly" and to.text() == "noc@msp.example")
 print(f"\n{ok} passed, {bad} failed")
 _sys.stdout.flush(); os._exit(1 if bad else 0)

@@ -49,9 +49,10 @@ def due(report, now=None):
     return periods.is_due(db.get_setting(f"{report}_schedule"), db.get_setting(f"{report}_last"), now)
 
 
-def generate_scheduled(report, now=None, to=None, stop=None):
+def generate_scheduled(report, now=None, to=None, stop=None, made_it=None):
     """Make the report into the default folder and mail it to its addresses, as the trend report is. Returns the path, or '' when there is
-    nowhere to put it or no scan yet (then the time is not stored, so it is made once there is one)."""
+    nowhere to put it or no scan yet (then the time is not stored, so it is made once there is one). made_it() is called once the file is
+    there, before it is mailed."""
     folder = db.get_setting("report_folder")
     if not folder or not os.path.isdir(folder):
         return ""
@@ -59,6 +60,8 @@ def generate_scheduled(report, now=None, to=None, stop=None):
     path = make(report, folder, now, stop)
     if not path:
         return ""
+    if made_it:
+        made_it()
     db.set_setting(f"{report}_last", now.strftime(FMT))        # (before the mail: a server that refuses must not make it again each minute)
     to = db.get_setting(f"{report}_email") if to is None else to
     if to:

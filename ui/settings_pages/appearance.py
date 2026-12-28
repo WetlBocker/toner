@@ -192,6 +192,7 @@ class TerminalPage(Page):
 # ------------------------------------------------------------------ Reports
 PER_ORG = ("Global's own report has a row for each organization. These have the organization's devices, are saved with its code in the name, and are emailed "
            "only to an address set in that organization. One with a schedule of its own follows that instead.")
+AS_GLOBAL = "global"                     # an organization's schedule box: it has none of its own
 TREND = "Saved into the default folder (a PDF from the window, HTML from the background service) while Toner is running."
 
 
@@ -254,6 +255,7 @@ class ReportsPage(Page):
             self.result[report].setText(" ".join(problems))
             return
         to, kind, org = self.email[report].text().strip(), self.schedule[report].currentData(), db.home()
+        kind = db.get_setting(f"{report}_schedule") if kind == AS_GLOBAL else kind
         self._sending.add(report)
         self._enable(report)
         self.result[report].setText("")
@@ -317,9 +319,19 @@ class ReportsPage(Page):
         self.org.setText(db.get_setting("report_org"))
         self.folder.setText(db.get_setting("report_folder"))
         self.include_all.setChecked(bool(db.get_setting("report_include_all")))
+        inside = db.home() != db.GLOBAL
         for report, box in self.schedule.items():
-            box.setCurrentIndex(max(0, box.findData(db.get_setting(f"{report}_schedule"))))
-            self.email[report].setText(db.get_setting(f"{report}_email"))
+            kind, to = db.get_setting(f"{report}_schedule"), db.get_setting(f"{report}_email")
+            if box.itemData(0) == AS_GLOBAL:
+                box.removeItem(0)
+            if inside:                                   # what Global makes for it, and its own schedule and addresses alone
+                with db.within(db.GLOBAL):
+                    theirs = db.get_setting(f"{report}_schedule") if db.get_setting(f"{report}_per_org") else ""
+                box.insertItem(0, f"As Global ({box.itemText(max(0, box.findData(theirs)))})", AS_GLOBAL)
+                kind = kind if db.overridden(f"{report}_schedule") else AS_GLOBAL
+                to = to if db.overridden(f"{report}_email") else ""
+            box.setCurrentIndex(max(0, box.findData(kind)))
+            self.email[report].setText(to)
             self.result[report].setText("")
         several = db.home() == db.GLOBAL and bool(db.org_rows())
         for report, box in self.per_org.items():
@@ -346,7 +358,7 @@ class ReportsPage(Page):
         if f and not os.path.isdir(f):
             return [f"Reports: the folder '{f}' does not exist."]
         for report, box in self.schedule.items():
-            if box.currentData() and not f:
+            if box.currentData() not in ("", AS_GLOBAL) and not f:
                 return [f"Reports: choose a default folder to save the scheduled {self._name(report)} into."]
             problems = self._address_problems(report)
             if problems:
@@ -361,7 +373,14 @@ class ReportsPage(Page):
         db.set_setting("report_folder", self.folder.text().strip())
         db.set_setting("report_include_all", self.include_all.isChecked())
         for report, box in self.schedule.items():
-            db.set_setting(f"{report}_schedule", box.currentData())
-            db.set_setting(f"{report}_email", self.email[report].text().strip())
+            kind, to = box.currentData(), self.email[report].text().strip()
             if db.home() == db.GLOBAL:
+                db.set_setting(f"{report}_schedule", kind)
+                db.set_setting(f"{report}_email", to)
                 db.set_setting(f"{report}_per_org", self.per_org[report].isChecked())
+                continue
+            for key, value, own in ((f"{report}_schedule", kind, kind != AS_GLOBAL), (f"{report}_email", to, bool(to))):
+                if own:                                  # its own, also when Global has the same today
+                    db.set_setting(key, value, own=True)
+                else:
+                    db.follow_global(key)

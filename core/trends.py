@@ -289,15 +289,18 @@ def mail(label, kind, to, files, now):
     return sent, detail
 
 
-def generate_scheduled(now=None, to=None, stop=None):
+def generate_scheduled(now=None, to=None, stop=None, made_it=None):
     """Make the report into the reports folder (Settings > Reports), remember when, and mail it to its addresses, or to `to`. PDF when
-    the program has a Qt application, else HTML (a service has no window system). Returns the path, or '' when there is nowhere to put it."""
+    the program has a Qt application, else HTML (a service has no window system). made_it() is called once the file is there, before it is
+    mailed. Returns the path, or '' when there is nowhere to put it."""
     folder = db.get_setting("report_folder")
     if not folder or not os.path.isdir(folder):
         return ""
     now = now or datetime.now()
     kind = db.get_setting("trend_schedule")
     made = make(folder, kind, now, stop)
+    if made_it:
+        made_it()
     db.set_setting("trend_last", now.strftime(FMT))             # (before the mail: a server that refuses must not make it again each minute)
     to = db.get_setting("trend_email") if to is None else to
     if to:                                                      # Settings > Reports, "Email it to": its own list of addresses

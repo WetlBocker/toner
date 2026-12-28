@@ -63,6 +63,8 @@ def gather(report, days, now, stop=None):
         except Exception:
             if org in db.each_org():                         # (not one that was just removed)
                 log.exception("Global's report: organization %s could not be read", org)
+                out.append({"org": org, "name": db.org_name(org), "unread": True, **(dict.fromkeys(("devices", "runs", "healthy", "reachable", "runs_before", "healthy_before"), 0)
+                            if report == "trend" else {"count": dict.fromkeys(ORDER, 0), "devices": 0, "last": "", "serious_on": 0, "serious": 0, "moderate": 0})})
     return out
 
 
@@ -74,6 +76,12 @@ def report(report, days, now=None, stop=None):
     if report != "trend" and not any(r["devices"] for r in rows):
         return None
     return reports.branded({"trend": _trend_doc, "vuln_report": _vuln_doc, "hardening_report": _hard_doc}[report](rows, days, now))
+
+
+def _unread(rows):
+    """' 1 organization could not be read.', so that the answer is not taken for everybody's."""
+    n = sum(bool(r.get("unread")) for r in rows)
+    return f" {_n(n, 'organization')} could not be read." if n else ""
 
 
 def _doc(title, facts, now, verdict, detail, parts):
@@ -104,18 +112,18 @@ def _trend_doc(rows, days, now):
     all_ = {k: sum(r[k] for r in rows) for k in ("devices", "runs", "healthy", "reachable", "runs_before", "healthy_before")}
     healthy, before = _pct(all_["healthy"], all_["runs"]), _pct(all_["healthy_before"], all_["runs_before"])
     if healthy is None:
-        verdict, detail = "No runs in this period", ""
+        verdict, detail = "No runs in this period", _unread(rows).strip()
     else:
         d = None if before is None else healthy - before
         verdict = f"Healthy in {_share(healthy)} of runs" + ("" if d is None else f", {'up' if d > 0 else 'down'} {abs(d):.1f} points on the {days} days before" if abs(d) > 0.05
                                                              else f", the same as the {days} days before")
-        detail = f"Reachable in {_share(_pct(all_['reachable'], all_['runs']))}. Counted over {_n(all_['devices'], 'device')} of {_orgs(rows, 'runs')}."
+        detail = f"Reachable in {_share(_pct(all_['reachable'], all_['runs']))}. Counted over {_n(all_['devices'], 'device')} of {_orgs(rows, 'runs')}." + _unread(rows)
     table = []
     for r in sorted(rows, key=lambda r: (not r["runs"], _pct(r["healthy"], r["runs"]) or 0, r["name"].lower())):
         h, was = _pct(r["healthy"], r["runs"]), _pct(r["healthy_before"], r["runs_before"])
         name = Text(r["name"], bold=True, sub="" if r["org"] else "Its own and Shared devices")
         table.append(Row([name, Level(h, _share(h), "OK" if h >= 99.5 else "WARN" if h >= 95 else "FAIL", was), _points(h, was), _share(_pct(r["reachable"], r["runs"])), f"{r['devices']:,}"]
-                         if r["runs"] else [name, "No runs", "", "", ""]))
+                         if r["runs"] else [name, Text("Could not be read", status="ERROR") if r.get("unread") else "No runs", "", "", ""]))
     return _doc((db.get_setting("report_title").strip() or "Toner Health Report") + f", {days}-day trend",
                 [f"Covers {display.read_on((now - timedelta(days=days)).strftime(FMT))} to {display.read_on(now.strftime(FMT))}", "Every organization"], now, verdict, detail,
                 [Heading("By organization", "The share of runs in which a device had nothing failing. The mark on a bar is the period before."
@@ -128,7 +136,7 @@ def _scanned(rows, key, columns, cells):
     table = []
     for r in sorted(rows, key=lambda r: (not r["devices"], *(-n for n in key(r)), r["name"].lower())):
         name = Text(r["name"], bold=True, sub="" if r["org"] else "Its own and Shared devices")
-        table.append(Row([name, *cells(r), f"{r['devices']:,}", display.read_on(r["last"])] if r["devices"] else [name, *[""] * len(cells(r)), "", "Not scanned"]))
+        table.append(Row([name, *cells(r), f"{r['devices']:,}", display.read_on(r["last"])] if r["devices"] else [name, *[""] * len(cells(r)), "", Text("Could not be read", status="ERROR") if r.get("unread") else "Not scanned"]))
     return [Heading("By organization"), Table([("Organization", 26), *columns, ("Last scan", 18)], table)]
 
 
@@ -148,7 +156,7 @@ def _vuln_doc(rows, _days, now):
     runs = lambda s, what: f"{_n(count[s], 'device')}{_where(rows, lambda r: r['count'][s])} run{'s' if count[s] == 1 else ''} software with a {what} vulnerability"
     verdict = (runs("FAIL", "critical or exploited") if count["FAIL"] else runs("WARN", "high-severity") if count["WARN"] else
                "No device could be checked for known vulnerabilities" if unsure == total else f"No serious vulnerability is known for the software of {_n(count['OK'], 'device')}")
-    detail = f"{_n(total, 'device')} of {_orgs(rows, 'devices')} scanned." + (f" {_n(unsure, 'device')} could not be checked." if unsure else "")
+    detail = f"{_n(total, 'device')} of {_orgs(rows, 'devices')} scanned." + (f" {_n(unsure, 'device')} could not be checked." if unsure else "") + _unread(rows)
     return _doc("Toner Vulnerability Report", ["Covers every organization"], now, verdict, detail, [
         reports.vuln_share(count),
         *_scanned(rows, lambda r: (r["count"]["FAIL"], r["count"]["WARN"]), [("Critical or exploited", 14), ("High severity", 14), ("Not checked", 14), ("Devices scanned", 14)],
@@ -164,7 +172,7 @@ def _hard_doc(rows, _days, now):
                f"{on:,} of {_n(could, 'checked device')} {'has' if on == 1 else 'have'} a serious hardening problem" if on else
                f"No serious hardening problem on {_n(could, 'device')}" if moderate else f"{_n(could, 'device keeps', 'devices keep')} every hardening rule")
     found = reports._and([_n(serious, "serious finding") if serious else "", _n(moderate, "moderate one" if serious else "moderate finding") if moderate else ""])
-    detail = " ".join(x for x in (f"{found}{_where(rows, lambda r: r['serious'] or r['moderate'])}." if found else "", f"{_n(count['N/A'], 'device')} could not be checked." if count["N/A"] else "") if x)
+    detail = " ".join(x for x in (f"{found}{_where(rows, lambda r: r['serious'] or r['moderate'])}." if found else "", f"{_n(count['N/A'], 'device')} could not be checked." if count["N/A"] else "", _unread(rows).strip()) if x)
     return _doc("Toner Hardening Report", ["Covers every organization"], now, verdict, detail, [
         reports.hard_share(count),
         *_scanned(rows, lambda r: (r["serious_on"], r["serious"], r["moderate"]), [("With a serious problem", 14), ("Serious findings", 14), ("Moderate findings", 14), ("Devices scanned", 14)],
