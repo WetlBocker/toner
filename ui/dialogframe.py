@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QLabel, QLayout,
                                QMessageBox, QPlainTextEdit, QPushButton, QTextEdit, QTreeView, QVBoxLayout)
 from shiboken6 import Shiboken
-from ui import icons, status as st, theme
+from ui import icons, status as st, theme, watch
 from ui.theme import SPACE
 
 LEAST = 400                         # no dialog is narrower: its title and its boxes can be read
@@ -109,4 +109,4 @@ class _Everywhere(QObject):
 
 def install_everywhere(app: QApplication):
     app._dialogframe = _Everywhere(app)
-    app.installEventFilter(app._dialogframe)
+    watch.add(app._dialogframe)

@@ -1,6 +1,7 @@
 """Ctrl+K: type to jump to a section, tool, device, setting, check or action."""
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
+from ui import watch
 from ui.theme import SPACE
 
 
@@ -35,14 +36,14 @@ class CommandPalette(QDialog):
         if self.parent():
             g = self.parent().geometry()
             self.move(g.center().x() - self.width() // 2, g.top() + 90)
-        QApplication.instance().installEventFilter(self)        # to see a click anywhere else in Toner
+        watch.add(self)                         # to see a click anywhere else in Toner
         self.show()
         self.raise_()
         self.activateWindow()
         self.box.setFocus()
 
     def hideEvent(self, e):
-        QApplication.instance().removeEventFilter(self)
+        watch.remove(self)
         super().hideEvent(e)
 
     def filter(self, text):

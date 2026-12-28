@@ -65,6 +65,8 @@ check("a kept column shows its text when the others must share", k.columnWidth(0
 k.item(0, 0).setText("n" * 200); app.processEvents(); app.processEvents()
 check("...but never more than two fifths of the width", k.columnWidth(0) <= k.viewport().width() * 2 // 5 + 1, (k.columnWidth(0), k.viewport().width()))
 
+from ui import theme
+theme.apply(app)                                                # the style brings the rule to each new table (ui.watch)
 install_everywhere(app)
 p = QTableWidget(1, 1); p.setHorizontalHeaderLabels(["H"]); p.setItem(0, 0, QTableWidgetItem("q" * 80)); p.resize(1500, 200); p.show(); app.processEvents(); app.processEvents()
 check("install_everywhere fits a table nobody called fit() on", p.horizontalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.Interactive and p.columnWidth(0) >= p.fontMetrics().horizontalAdvance("q" * 80))

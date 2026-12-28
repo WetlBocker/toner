@@ -1301,12 +1301,13 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(True)
     plain_look(app)                                # the saved look is in the database, encrypted until someone signs in
+    from ui import watch
     from ui.widgets import MenuPlacer
     app._menu_placer = MenuPlacer(app)             # drop-down menus open upward when there is no room below
-    app.installEventFilter(app._menu_placer)
+    watch.add(app._menu_placer)
     from ui.widgets import KeyboardAccess
     app._keys = KeyboardAccess(app)                 # Tab gets out of lists; icon buttons and boxes have names for screen readers
-    app.installEventFilter(app._keys)
+    watch.add(app._keys)
     from ui import tablefit
     tablefit.install_everywhere(app)               # every table and tree: columns fit their text and can always be dragged
     from ui import dialogframe

@@ -10,6 +10,8 @@ import weakref
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView, QToolTip, QTreeView
 
+from ui import watch
+
 
 def fit_widths(content, header, available):
     """Widths for the columns. Water-fill: find the level L so that sum(min(content, max(L, header))) is the available width."""
@@ -154,4 +156,4 @@ class _Everywhere(QObject):
 
 def install_everywhere(app):
     app._tablefit = _Everywhere(app)
-    app.installEventFilter(app._tablefit)
+    watch.add(app._tablefit)
