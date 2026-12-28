@@ -435,6 +435,8 @@ def connect():
                 with _pool_lock:
                     _pool.pop(key, None)
     if target() and not p.exists():
+        if not getattr(_local, "making", False):          # only init() makes one: a thread still at work on an organization that was
+            raise sqlite3.OperationalError(f"organization {target()} has no file (it was removed)")      # just removed must not bring it back
         p.parent.mkdir(parents=True, exist_ok=True)
     c = sqldb.connect(p, timeout=15, factory=_Connection, check_same_thread=not main)
     c.row_factory = sqlite3.Row
@@ -487,6 +489,15 @@ def data_stamp():
 
 
 def init():
+    """Bring the file being written to up to date, and make it if there is none; for Global, every organization's too."""
+    was, _local.making = getattr(_local, "making", False), True
+    try:
+        _init()
+    finally:
+        _local.making = was
+
+
+def _init():
     with connect() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS devices (
@@ -2051,14 +2062,7 @@ def _remembered(fn, copy):
                 _remember[key] = hit
         return copy(hit[1])
 
-    def passing():
-        """The same without arguments, but not kept if it was not already (working through every organization's file would keep them all)."""
-        with connect() as c:
-            mark = _history_mark(c)
-        with _remember_lock:
-            hit = _remember.get((str(db_path()), fn.__name__, (), ()))
-        return copy(hit[1]) if hit and hit[0] == mark else fn()
-    kept.__name__, kept.__doc__, kept.passing = fn.__name__, fn.__doc__, passing
+    kept.__name__, kept.__doc__, kept.afresh = fn.__name__, fn.__doc__, fn
     return kept
 
 
@@ -2070,9 +2074,11 @@ def _newest_runs(c, exclude):
     newest run that included a device). It goes back from the newest run until every device has been seen, which is usually in the first
     one or two, so a long history costs nothing. Going through every result ever stored took over a second for each organization."""
     skip = ",".join("?" * len(exclude)) or "''"
-    left = {_base(r[0]) for r in c.execute("WITH RECURSIVE d(x) AS (SELECT MIN(device) FROM results UNION ALL "
-                                           "SELECT (SELECT MIN(device) FROM results WHERE device > x) FROM d WHERE x IS NOT NULL) "
-                                           "SELECT x FROM d WHERE x IS NOT NULL")}
+    left = {}                                                # device -> its names in the results (its own, and of what is behind it)
+    for r in c.execute("WITH RECURSIVE d(x) AS (SELECT MIN(device) FROM results UNION ALL "
+                       "SELECT (SELECT MIN(device) FROM results WHERE device > x) FROM d WHERE x IS NOT NULL) "
+                       "SELECT x FROM d WHERE x IS NOT NULL"):
+        left.setdefault(_base(r[0]), []).append(r[0])
     newest, rid = {}, None
     for _ in range(NEWEST_LOOK):
         rid = c.execute("SELECT MAX(run_id) FROM results" + (" WHERE run_id < ?" if rid is not None else ""), (rid,) if rid is not None else ()).fetchone()[0]
@@ -2080,13 +2086,15 @@ def _newest_runs(c, exclude):
             break
         for r in c.execute(f"SELECT DISTINCT device FROM results WHERE run_id=? AND check_name NOT IN ({skip})", (rid, *exclude)).fetchall():
             if _base(r[0]) in left:
-                left.discard(_base(r[0]))
+                del left[_base(r[0])]
                 newest[_base(r[0])] = rid
-    for b in left:                                           # not checked lately (or only ever backed up)
-        last = c.execute(f"SELECT MAX(run_id) FROM results WHERE (device=? OR (device > ? AND device < ?)) AND check_name NOT IN ({skip})",
-                         (b, b + " / ", b + " /!", *exclude)).fetchone()[0]
-        if last is not None:
-            newest[b] = last
+    for b, names in left.items():                            # not checked lately (or only ever backed up): the newest of each of its checks
+        last = [c.execute("WITH RECURSIVE k(x) AS (SELECT MIN(check_name) FROM results WHERE device=?1 UNION ALL "
+                          "SELECT (SELECT MIN(check_name) FROM results WHERE device=?1 AND check_name > x) FROM k WHERE x IS NOT NULL) "
+                          "SELECT MAX((SELECT MAX(run_id) FROM results WHERE device=?1 AND check_name=x)) FROM k "
+                          f"WHERE x IS NOT NULL AND x NOT IN ({','.join(f'?{i + 2}' for i in range(len(exclude))) or repr('')})", (name, *exclude)).fetchone()[0] for name in names]
+        if any(r is not None for r in last):
+            newest[b] = max(r for r in last if r is not None)
     return newest
 
 
@@ -2170,8 +2178,9 @@ _device_health_here = _remembered(_device_health_here, lambda h: {k: {**v, "prob
 
 
 def own_health():
-    """The latest state of every device with results in the file being written to alone (see device_health)."""
-    return _device_health_here.passing()
+    """The latest state of every device with results in the file being written to alone (see device_health), read now and not kept:
+    going through every organization's file would keep them all."""
+    return _device_health_here.afresh()
 
 
 def changes_since_previous():

@@ -10,7 +10,7 @@ import threading
 
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
 from core import db, display, orgs, orgsummary
 from core.threads import Thread
@@ -26,6 +26,7 @@ NUMBERS = (2, 3, 4, 5)                        # Down, Failing, Warnings, Devices
 RANK = Qt.ItemDataRole.UserRole + 1           # what a column sorts by (worst first in Status; numbers as numbers)
 OID = Qt.ItemDataRole.UserRole + 2            # the organization a row stands for (0: Global's own devices)
 COUNTING = "Counting..."                      # its first summary is still being worked out
+TRIES = 3                                     # times one is worked out in a row while its organization keeps changing
 LOOK_EVERY = 60_000                           # ms between looks for what the service or the command line changed, and to age the times
 
 
@@ -97,22 +98,25 @@ class Reader(Thread):
             return None
 
     def run(self):
+        tries = {}
         while (step := self._next()) is not None:
             org, redo = step
-            if org and not db.org_path(org).exists():         # removed meanwhile: opening its file would make an empty one
+            if org and not db.org_path(org).exists():         # removed meanwhile
                 continue
             try:
                 with db.within(org):
                     kept, matches = orgsummary.read()
                     if redo and not matches:
-                        kept, matches = orgsummary.update(), True
+                        orgsummary.update()
+                        tries[org] = tries.get(org, 0) + 1
+                        kept, matches = orgsummary.read()     # (what is kept: another program may have had a newer one)
             except Exception:
-                if not self.isInterruptionRequested():
+                if not self.isInterruptionRequested() and (not org or db.org_path(org).exists()):
                     log.exception("organization %s: its summary could not be read or worked out", org)
                 continue
             if kept is not None:
                 self.summary.emit(org, kept)
-            if not matches and org not in self._late:
+            if not matches and org not in self._late and tries.get(org, 0) < TRIES:
                 self._late.append(org)
 
 
@@ -233,6 +237,11 @@ class OrgBoard(QWidget):
             self.reader.requestInterruption()
             self.reader.wait(3000)
 
+    def resume(self):
+        """It did not close after all."""
+        self._closed = False
+        self._again.start()
+
     # ---------------------------------------------------------------- drawing
     def _rows(self):
         """[(id, name, colour, summary or None, "12 min ago", [(text, status for its mark, quiet)])], worst first."""
@@ -248,6 +257,9 @@ class OrgBoard(QWidget):
         return out
 
     def _paint(self, anyway=False):
+        if not anyway and QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            self._soon.start()                              # a button is down: the row under it stays until it is let go
+            return
         rows = self._rows()
         look = theme.current() or {}
         now = (rows, look.get("muted"), look.get("surface"))

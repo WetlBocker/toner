@@ -3,7 +3,9 @@
 Global is the program's own file. It lists everything, holds the Global settings every organization starts from, and anything
 marked Shared, which every organization sees. Settings > Organizations creates, renames, archives and removes them; the sidebar
 switches between them. The pick is kept per computer."""
+import logging
 import re
+import time
 from core.sqldb import sqlite3
 from datetime import datetime
 
@@ -11,6 +13,7 @@ import keyring
 
 from core import agents, db, quiet
 
+log = logging.getLogger(__name__)
 GLOBAL = db.GLOBAL
 SETTING = "org_current"
 COLOURS = ["#2f6fed", "#1e9e6a", "#c2410c", "#7c3aed", "#0e7490", "#be185d", "#a16207", "#4d7c0f"]
@@ -390,10 +393,15 @@ def remove(org, move_to=None):
     import gc
     gc.collect()                                           # a connection still waiting to be collected keeps the file open on Windows
     for p in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
-        try:
-            p.unlink(missing_ok=True)
-        except OSError:
-            quiet.ignored()
+        for wait in [0.1] * 30 + [None]:                       # Windows refuses while another thread still reads it (its summary, a check)
+            try:
+                p.unlink(missing_ok=True)
+                break
+            except OSError as e:
+                if wait is None:
+                    log.warning("the file of a removed organization could not be deleted: %s (%s)", p, e)
+                else:
+                    time.sleep(wait)
 
 
 def _own_channels(org):

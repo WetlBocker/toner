@@ -38,8 +38,10 @@ store([[("ctl", "cpu"), ("ctl / ap 1", "cpu")]] + [[("sw", "cpu")]] * 30 + [[("c
 check("a controller's own devices count for it, and one not checked for 30 runs is found", same())
 store([[("a", "cpu")]] + [[("a!", "cpu"), ("a /x", "cpu"), ("a / x", "cpu"), ("a/b", "cpu"), ("ab", "cpu"), ("A", "cpu")]] + [[("z", "cpu")]] * 25)
 check("names that only look alike are kept apart", same())
+store([[("a", "cpu")], [("a / ", "cpu"), ("a", "config backup")]] + [[("z", "cpu")]] * 25)
+check("something behind it without a name counts for it", same())
 R = random.Random(7)
-names = ["ctl", "ctl / ap", "ctl / ap / 2", "ctl2", "ctl /", "ctl!", "sw", "SW", "é", "x y", "_%", "'"]
+names = ["ctl", "ctl / ", "ctl / ap", "ctl / ap / 2", "ctl2", "ctl /", "ctl!", "sw", "SW", "é", "x y", "_%", "'"]
 wrong = []
 for n in range(150):
     history = [[(d, R.choice(["cpu", "ha", "config backup"])) for d in R.sample(names, R.randint(0, len(names) if R.random() < .3 else 2))] for _ in range(R.choice([1, 3, 19, 20, 21, 45]))]

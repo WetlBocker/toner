@@ -90,7 +90,10 @@ began = time.monotonic(); b.shutdown()
 check("closing waits for the one it is on, not for the rest", time.monotonic() - began < 1.5 and len(done) <= 2, (time.monotonic() - began, done))
 b.fill(); QTest.qWait(100)
 check("...and nothing is started after that", len(done) <= 2 and not b.reader)
-orgsummary.update = real
+b.resume(); orgsummary.update = real; b.fill()
+end = time.monotonic() + 20
+while b.busy() and time.monotonic() < end: QTest.qWait(10)
+check("a reset that could not go ahead: the list works again", "to go" not in b.summary and len(b.known) == 8, b.summary)
 
 print(f"\n{ok} passed, {bad} failed")
 _sys.exit(1 if bad else 0)

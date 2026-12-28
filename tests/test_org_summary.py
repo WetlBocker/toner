@@ -163,6 +163,27 @@ with db.within(acme):
     with db.connect() as c: c.execute("UPDATE org_summary SET body='{oops'")
     check("...and so does an unreadable one", S.read() == (None, False))
 
+with db.within(acme):
+    run(fw=[DOWN]); acks.clear("fw"); S.update(); db.get_setting("acks")
+    import sqlite3
+    raw = sqlite3.connect(db.db_path())                      # another program acknowledges it: this one's settings in memory don't know yet
+    raw.execute("INSERT INTO settings(key, value) VALUES('acks', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps({"fw": {"sig": {"connection": 3}, "until": "", "at": "2026-12-28 09:00:00", "by": ""}}),)); raw.commit(); raw.close()
+    check("(what is kept in memory is behind)", not db.get_setting("acks"))
+    S.update()
+    check("an acknowledgement made by another program a moment ago is not missed", S.read()[1] and S.read()[0]["status"] == "OK", S.read())
+    db._forget_settings(); acks.clear("fw")
+gone = orgs.create("Gone Co", "GONE")
+def removed(now=None):
+    out = real(now); orgs.remove(gone); return out
+S.make = removed
+try:
+    with db.within(gone): S.update()
+    said = ""
+except Exception as e: said = str(e)
+S.make = real
+check("an organization removed while it was worked out: its file does not come back", "removed" in said and not db.org_path(gone).exists(), said)
+
 print("== the five worst problems")
 with db.within(bolt):
     for n in ("a-pc", "b-pc", "c-pc"): dev(n, "windows", WIN)

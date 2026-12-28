@@ -118,8 +118,10 @@ def make(now=None):
     with db.connect() as c:
         devs = {r["name"]: dict(r) for r in c.execute("SELECT name, vendor, enabled, sw_version, turns_red FROM devices")}
         run = c.execute("SELECT started_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        entries = acks.in_file(c)                            # (not through the settings kept in memory: an acknowledgement made a moment
+                                                             # ago, here or by another program, would be missed for good)
     health = {k: v for k, v in db.own_health().items() if k in devs}
-    aside = acks._aside_here(health, now, save=False)
+    aside = acks._aside_here(health, now, entries)
     open_ = [(devs[k], v) for k, v in health.items() if k not in aside]
     down, failing, warned = tally(open_)
     problems = sorted((_problem(d, v) for d, v in open_ if v["problems"]), key=_order)[:WORST]
@@ -150,8 +152,8 @@ def read(now=None):
 
 
 def update(now=None):
-    """Work it out again and keep it. A change made meanwhile leaves it not matching, so it is redone; one that another program has
-    worked out from a newer state is not replaced."""
+    """Work it out again, keep it and return it. A change made meanwhile leaves it not matching (read), so it is redone; one that another
+    program has worked out from a newer state is not replaced."""
     with db.connect() as c:
         at = c.execute("SELECT changes FROM org_summary").fetchone()[0]
     summary = make(now)

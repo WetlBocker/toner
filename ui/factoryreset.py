@@ -67,6 +67,7 @@ def stop_window(main):
     main.automation.shutdown()
     main.sessions.shutdown()
     main.configs.shutdown()
+    main.dashboard.org_board.shutdown()
     main.scheduler.shutdown()
     main.backup_scheduler.shutdown()
     main.about.shutdown()
@@ -75,6 +76,7 @@ def stop_window(main):
 
 def resume(main):
     """Nothing was deleted (a file was in use): the window's own timers and services run again."""
+    main.dashboard.org_board.resume()
     main.scheduler.apply()
     main.backup_scheduler.apply()
     main.housekeeping.start()

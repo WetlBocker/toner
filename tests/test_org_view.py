@@ -207,6 +207,27 @@ import logging; logging.getLogger("ui.orgboard").disabled = True
 check("one that cannot be worked out keeps its old numbers, and it does not go on trying", fresh() and rowof("Calm").text(1) == "FAIL")
 logging.getLogger("ui.orgboard").disabled = False
 orgsummary.update = real_update
+def overtaken(now=None):
+    if db.target() != calm: return real_update(now)
+    orgsummary.update = real_update; out = real_update(now)
+    db.save_run([Result("calm-sw", "cpu", "WARN", "91%")]); return out
+orgsummary.update = overtaken
+d.refresh(); settle()
+check("a run stored just as its summary was being kept: the list ends on the newest, not a minute later", rowof("Calm").text(1) == "WARN", rowof("Calm").text(1))
+with db.within(calm): db.save_run([Result("calm-sw", "cpu", "OK", "3%")])
+fresh()
+clicked = []
+b.open_org.connect(clicked.append); target = rowof("Calm")
+at = b.tree.visualItemRect(target).center()
+d.open_org.disconnect()
+QTest.mousePress(b.tree.viewport(), Qt.MouseButton.LeftButton, pos=at)
+with db.within(calm): db.save_run([Result("calm-sw", "cpu", "WARN", "91%")])
+b.look([calm]); QTest.qWait(600)
+QTest.mouseRelease(b.tree.viewport(), Qt.MouseButton.LeftButton, pos=at); app.processEvents()
+check("a click is not lost when new numbers arrive between press and release", clicked == [calm], clicked)
+settle(); check("...and they are drawn after it", rowof("Calm").text(1) == "WARN")
+b.open_org.disconnect(clicked.append); d.open_org.connect(lambda oid: w.tabs.org.setCurrentIndex(max(0, w.tabs.org.findData(oid))))
+with db.within(calm): db.save_run([Result("calm-sw", "cpu", "OK", "3%")])
 orgs.remove(empty); fresh()
 check("...and it is right again the next time", rowof("Calm").text(1) == "OK" and len(tops()) == 4, table())
 

@@ -1,6 +1,6 @@
 # Lighter Global, part 2: summaries and statuses. Implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** each organization keeps a short summary of itself in its own file, by the new status rules, and the Overview's organization list reads only those.
 
@@ -28,6 +28,8 @@
 
 ## Review focus
 
+A fresh reviewer read the first version and found these, which all have tests now: an acknowledgement made within two seconds by another program (or another thread) was missed for good, because settings are kept in memory that long; an organization removed while its summary was worked out came back as an empty file; the list kept old numbers for a minute when something changed during the work; a click was lost when the list was redrawn under it.
+
 - A device changes while its summary is being worked out: the summary must be redone, not kept as current. (Task 1)
 - A snooze runs out with nothing else changing: the summary must stop matching at that moment. (Task 1)
 - Working a summary out ends an acknowledgement (a new problem): that must not make it go round for ever. (Task 1)
@@ -38,29 +40,29 @@
 
 ### Task 1: the summary
 
-**Files:** create `core/orgsummary.py`, `tests/test_org_summary.py`; modify `core/db.py` (migration 20, `DEVICE_FIELDS`, `own_health`), `core/acks.py` (`_aside_here(health, now, save=True)`), `core/service.py`.
+**Files:** create `core/orgsummary.py`, `tests/test_org_summary.py`; modify `core/db.py` (migration 20, `DEVICE_FIELDS`, `own_health`), `core/acks.py` (`in_file(c)`, `_aside_here(health, now, data=None)`), `core/service.py`.
 
 **Interfaces, produces:**
 
 - device field `turns_red`: `""` (Automatic), `"on"`, `"off"`
-- `db._newest_runs(c, exclude) -> {device: run id}`: goes back from the newest run instead of through every result (added while measuring: a cold file took 8 s)
-- `db.own_health() -> dict`: `_device_health_here()`, from what is kept if that is up to date, else read without keeping it (100 files' worth would fill the memory)
+- `db._newest_runs(c, exclude) -> {device: run id}`: goes back from the newest run instead of through every result (added while measuring: the longest history took 8 s)
+- `db.own_health() -> dict`: `_device_health_here()`, read without keeping it (100 files' worth would fill the memory)
 - `orgsummary.is_pc(dev) -> bool`, `turns_red(dev) -> bool`, `is_down(dev, health) -> bool`
 - `orgsummary.tally(pairs) -> (down, failing, warned)` and `status_of(pairs, checked) -> str`, `pairs` = `[(dev, health)]` without the put-aside ones; `RANK = {"ERROR": 3, "FAIL": 2, "WARN": 1, "OK": 0, "Not checked": -1}`
 - `orgsummary.make(now=None) -> dict` with `v, status, down, failing, warned, devices, enabled, ok, any_warning, bad, both, last_run, until, problems`; a problem is `{device, kind: "down"|"failing"|"warning", check, message, since, more, red, pc}`
 - `orgsummary.read(now=None) -> (summary | None, matches: bool)`, `update(now=None) -> dict`, `after_run(orgs)` (never raises)
 
-- [ ] Tests: every row of the status table; `is_pc` for "Microsoft Windows 11 Pro (build 26100)", "Microsoft Windows Server 2022 Standard (build 20348)", "macOS 15.1", "Ubuntu 24.04 LTS", "" and a switch; the setting on and off; the order and content of the five problems; a silent agent; put aside.
-- [ ] Tests: after each of run, backup run, add, rename, vendor, version read, setting, disable, delete, acknowledge, clear, snooze, snooze over, move in, move out, `DELETE FROM runs`, `read()` says it does not match; after `update()` it matches and equals a count made from `db.device_health()` and `db.list_devices()` by the test itself.
-- [ ] Tests: a change made between reading and storing leaves it not matching; two writers, the older one never replaces the newer; a change that does not matter (details, folder) leaves it matching.
-- [ ] Implement, run, commit.
+- [x] Tests: every row of the status table; `is_pc` for "Microsoft Windows 11 Pro (build 26100)", "Microsoft Windows Server 2022 Standard (build 20348)", "macOS 15.1", "Ubuntu 24.04 LTS", "" and a switch; the setting on and off; the order and content of the five problems; a silent agent; put aside.
+- [x] Tests: after each of run, backup run, add, rename, vendor, version read, setting, disable, delete, acknowledge, clear, snooze, snooze over, move in, move out, `DELETE FROM runs`, `read()` says it does not match; after `update()` it matches and equals a count made from `db.device_health()` and `db.list_devices()` by the test itself.
+- [x] Tests: a change made between reading and storing leaves it not matching; two writers, the older one never replaces the newer; a change that does not matter (details, folder) leaves it matching.
+- [x] Implement, run, commit.
 
 ### Task 2: the setting on a device
 
 **Files:** modify `ui/devicedialog.py` (General page, and bulk edit), `core/bulk.py`, `core/importer.py`; tests in `tests/test_org_summary_ui.py`.
 
-- [ ] A list "Can turn its organization red": Automatic (yes) or Automatic (no: it is a PC), Always, Never. Hidden while there are no organizations. In bulk edit too. In import and export as `turns_red` (`on`, `off`, empty).
-- [ ] Tests: saved and shown again; bulk; export then import keeps it. Commit.
+- [x] A list "Can turn its organization red": Automatic (yes) or Automatic (no: it is a PC), Always, Never. Hidden while there are no organizations. In bulk edit too. In import and export as `turns_red` (`on`, `off`, empty).
+- [x] Tests: saved and shown again; bulk; export then import keeps it. Commit.
 
 ### Task 3: the list reads the summaries
 
@@ -71,11 +73,11 @@
 - `orgboard.Reader(Thread)`: `ask(orgs) -> bool` (False once it has ended), signal `summary(int, object)`; reads every asked one first, then redoes those that do not match, one at a time; `requestInterruption()` ends it after the one it is on
 - `OrgBoard.fill()` (no arguments), `OrgBoard.look(orgs)`, `OrgBoard.busy() -> bool`, `OrgBoard.shutdown()`
 
-- [ ] Rows unfold to the five worst problems (arrow, or the Right key), stay unfolded through a refresh, and stay under their row whatever the sort. A click or Enter on either opens the organization.
-- [ ] Tests: the statuses; a PC down leaves its organization OK with 1 under Down; old numbers stay until the new ones arrive; `list_devices` is not called by the list; removed organization; shutdown during work. Commit.
+- [x] Rows unfold to the five worst problems (arrow, or the Right key), stay unfolded through a refresh, and stay under their row whatever the sort. A click or Enter on either opens the organization.
+- [x] Tests: the statuses; a PC down leaves its organization OK with 1 under Down; old numbers stay until the new ones arrive; `list_devices` is not called by the list; removed organization; shutdown during work. Commit.
 
 ### Task 4: finish
 
-- [ ] README, the spec's "Settled while planning part 2", screenshots looked at in light and dark.
-- [ ] 100 organizations: time to read all summaries, to redo one, to redo all, and the window's longest freeze meanwhile.
-- [ ] Affected tests, then a fresh reviewer, then the pull request.
+- [x] README, the spec's "Settled while planning part 2", screenshots looked at in light and dark.
+- [x] 100 organizations: time to read all summaries, to redo one, to redo all, and the window's longest freeze meanwhile.
+- [x] Affected tests, then a fresh reviewer, then the pull request.
