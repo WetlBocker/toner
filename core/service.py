@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from core import audit, backup, db, notify, platforms
+from core import audit, backup, db, notify, orgsummary, platforms
 from core.runner import run_all
 from drivers.base import SEVERITY
 
@@ -50,6 +50,12 @@ def own_devices(groups=None):
     return [d for d in db.list_devices(enabled_only=True) if db.in_groups(d, list(groups or [])) and d.get("org", me) == me]
 
 
+def _orgs_of(results):
+    """The organizations these results were stored in (see db.save_run)."""
+    here = db.target()
+    return sorted({here if getattr(r, "org", None) is None else r.org for r in results})
+
+
 def run_checks(groups=None, do_notify=True, scheduled=True, on_result=None, own=False):
     """Check every enabled device in the groups (own: only the organization's own, for its schedule). Saves the run, then alerts
     like the desktop app does. Returns the list of Results (empty when there is nothing to check)."""
@@ -65,6 +71,7 @@ def run_checks(groups=None, do_notify=True, scheduled=True, on_result=None, own=
     db.save_run(results)
     if do_notify:
         notify.process_run(results, [d["name"] for d in devices], scheduled, desktop=None)
+    orgsummary.after_run(_orgs_of(results))
     return results
 
 
@@ -78,6 +85,7 @@ def run_backups(groups=None, do_notify=True, scheduled=True, own=False):
     audit.log("config backup", f"{len(results)} device(s) (service)", who="service")
     if do_notify:
         notify.process_run(results, [d["name"] for d in devices], scheduled, desktop=None)
+    orgsummary.after_run(_orgs_of(results))
     return results
 
 

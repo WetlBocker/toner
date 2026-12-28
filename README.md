@@ -156,7 +156,7 @@ On the command line, Toner asks for a username and password, and for directory a
 
 | Section | What it does |
 |---|---|
-| **Overview** | How the network is doing, from stored results: healthy, warning and failing devices (click a number to see them in Results), what needs attention, **Network at a glance** (the devices as a small map, with the links Tools > Topology found; a device that is down pulses, one being checked is ringed; click a dot to open it), availability over 24 hours / 7 / 30 days, configuration changes, what changed since the last run, and a panel for Windows computers and certificates running out. Each row of **Needs attention** leads with its status and has its own Open, Run checks and SSH or Remote Desktop buttons, plus ··· for **Acknowledge** and **Snooze** (see below; they also act on the selected row from under the list); the Results entry in the sidebar shows how many devices need attention. On Global with organizations, Needs attention lists each organization's devices under its heading, worst off first (Open switches to it), and an Organizations table under it shows every organization's status; Network at a glance shows inside an organization. A device Toner cannot reach reads "Down for 2 h 15 min" and offers Ping; each status has its own mark (round OK, triangle WARN, square FAIL, hollow ring ERROR), and ERROR is the one solid chip. Each organization lists its worst 25 devices (50 without headings), then "Show 41 more". While checks run the button says Checking… and a line fills under the header. A new installation shows a one-line getting-started reminder with the steps left. |
+| **Overview** | How the network is doing, from stored results: healthy, warning and failing devices (click a number to see them in Results), what needs attention, **Network at a glance** (the devices as a small map, with the links Tools > Topology found; a device that is down pulses, one being checked is ringed; click a dot to open it), availability over 24 hours / 7 / 30 days, configuration changes, what changed since the last run, and a panel for Windows computers and certificates running out. Each row of **Needs attention** leads with its status and has its own Open, Run checks and SSH or Remote Desktop buttons, plus ··· for **Acknowledge** and **Snooze** (see below; they also act on the selected row from under the list); the Results entry in the sidebar shows how many devices need attention. On Global with organizations, Needs attention lists each organization's devices under its heading, worst off first (Open switches to it), and [the list of organizations](#the-list-of-organizations) under it shows how each one is doing; Network at a glance shows inside an organization. A device Toner cannot reach reads "Down for 2 h 15 min" and offers Ping; each status has its own mark (round OK, triangle WARN, square FAIL, hollow ring ERROR), and ERROR is the one solid chip. Each organization lists its worst 25 devices (50 without headings), then "Show 41 more". While checks run the button says Checking… and a line fills under the header. A new installation shows a one-line getting-started reminder with the steps left. |
 | **Results** | Runs the health checks, and opens on every device's latest stored results. One row per device; open it for its checks. Checks that do not apply to a device (N/A) are folded into one row under it, "3 checks do not apply", which opens to list them. The **Result** column shows the status chip and the value together; a line under the table explains FAIL (the check ran and the device failed it) and ERROR (Toner couldn't run the check). Click a chip above the table (All, OK, WARN, FAIL, ERROR) to list only those rows; the funnel still filters to problems, warnings, failures or healthy devices. Right-click a check that says "unexpected output" to see what the device said (passwords masked) for a bug report. |
 | **Inventory** | Folders and devices (drag to organise), tags, credential profiles, jump hosts, bulk edit, import and export (CSV, JSON, YAML). Each device shows its status and when it was last checked. Selecting a device opens a details pane beside the list: its facts, latest checks, and Run checks, SSH or Remote Desktop, Details and Edit (Close hides the pane; a window narrower than 1100 px hides it by itself). While the device's checks run, "Running: 3 of 12" and a line that fills sit under its name, and the pane and the list show the new state when the run ends. In Global, right-click > **Move to organization...** picks the organization from a list that scrolls and can be searched. **Version**: the software version each device runs, read by the checks (Cisco, Juniper, Arista, HPE Aruba, MikroTik, Fortinet, Palo Alto, OPNsense, Proxmox VE, TrueNAS, the UniFi Network and Protect APIs, Windows); on Cisco the running image and, on IOS XE, the INSTALL or BUNDLE mode come with it (hover the cell), and a change is written to the audit log. **Details** opens one window per device: checks, history, configuration, quick actions (SSH, ping, SNMP, web page). **Agents** lists Windows computers that report by agent. Right-click a heading to choose columns. Cisco devices that need a separate password for enable mode can have one, on the device or on its credential profile; without one, Toner tries the login password. |
 | **Configs** | Backs up configurations (see below), keeps only versions that differ, shows diffs and searches every stored configuration. Passwords and keys are masked in stored copies by default. |
@@ -184,6 +184,30 @@ has built in.
 **Clients.** The top-level folders of the Inventory are treated as clients. Pick one at the top of the sidebar and every section shows
 only that client: the Overview, Results, Inventory, Configs and History (with its reports), and the runs and backups you start by hand (scheduled
 ones keep their own groups). The window title names the client.
+
+### The list of organizations
+
+On Global, the Overview lists every organization, worst first. A click on a row switches to it, and its arrow (or the Right key)
+unfolds its five worst problems. A click on a heading sorts by it; a third click goes back to worst first.
+
+| Status | When |
+|---|---|
+| ERROR | A server, firewall, switch or other shared equipment is down |
+| FAIL | Shared equipment has a failing check |
+| WARN | A PC has a failing check, or anything has a warning |
+| OK | None of the above. Some PCs may be down |
+| Not checked | No results yet |
+
+- **PCs that are down never change the status.** They are counted under Down and come last among the problems.
+- **Windows PCs and Macs are PCs**; Toner tells them from servers by the system version it has read. Linux computers, and computers it
+  has not read yet, count as servers.
+- **Can turn its organization red**, on each device (and when editing several), is for the exceptions: *Never* for a printer that
+  sleeps, *Always* for the PC that runs the front desk. In an import file the column is `turns_red`: `on`, `off` or empty.
+- **An agent that has stopped reporting counts as down.**
+- Acknowledged and snoozed devices are left out.
+
+Each organization keeps these numbers in its own file, and the list reads only them. They are worked out again in the background after
+a run or a change; until then the row shows the ones before. After an update that adds them, the rows fill in one by one the first time.
 
 **Acknowledge and snooze.** On the Overview, *Acknowledge* puts a device's problems aside while they stay the same or get better; a new
 problem, or one getting worse, brings it back. *Snooze* puts them aside for 1 hour to 7 days (sooner if something gets worse). Put-aside

@@ -109,7 +109,7 @@ def put_aside_devices(health, now=None):
     return out
 
 
-def _aside_here(health, now=None):
+def _aside_here(health, now=None, save=True):
     data = _load()
     before = len(data)
     out = {}
@@ -118,7 +118,7 @@ def _aside_here(health, now=None):
         st = state(name, problems, now, data=data, save=False)
         if st:
             out[name] = (st, data[name])
-    if len(data) != before:
+    if save and len(data) != before:
         _save(data)
     return out
 

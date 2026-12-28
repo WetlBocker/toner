@@ -1,13 +1,13 @@
 """Overview: how the network is doing right now, from the stored results (so it is useful the moment Toner opens)."""
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPalette, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton,
                                QScrollArea, QTableWidget, QTableWidgetItem, QToolButton, QToolTip, QVBoxLayout, QWidget)
 import html
 
-from core import acks, audit, backup, db, display, fleet, maintenance, notify, perms, scope, vendors
+from core import acks, audit, backup, db, display, fleet, maintenance, notify, orgsummary, perms, scope, vendors
 from ui import icons, theme
 from ui.kit import CommandBar, heading
 from ui.theme import SPACE
@@ -229,13 +229,7 @@ class _Heading(QWidget):
         self.name.setFont(f)
         self.mark = QLabel()
         self.mark.setFixedSize(16, 16)
-        pm = QPixmap(16, 16)
-        pm.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        st.mark(p, QPointF(8, 8), status, 12, soft=True)
-        p.end()
-        self.mark.setPixmap(pm)
+        self.mark.setPixmap(orgboard.mark(status))
         self.counts = QLabel(counts)
         self.counts.setProperty("muted", True)
         for w in (self.chevron, self.dot, self.name, self.mark, self.counts):
@@ -406,6 +400,7 @@ class DashboardTab(QWidget):
         self.org_board = orgboard.OrgBoard(self)                       # Global with organizations: one row each, under Needs attention
         self.org_board.open_org.connect(self.open_org)                 # (its columns need the wide column; the map is not shown there)
         self.org_panel = panel("Organizations", self.org_board)
+        self.org_board.counted.connect(self.org_panel.count.setText)
         self.org_panel.hide()
         right.addWidget(panel("Health", self.health_chart))
         right.addWidget(panel("Availability", self.bars, self.period))
@@ -655,26 +650,25 @@ class DashboardTab(QWidget):
                 self.attention.setRowHidden(r, group is not None and group in self.folded)
 
     def _layout_rows(self, problems, aside):
-        """Global with organizations: [("head", org, (name, colour, down, failing, warned)), ("dev", name, health), ...], each
-        organization's devices under its heading, the organization worst off first (a device down, then failing, then warned)."""
+        """Global with organizations: [("head", org, (name, colour, status, down, failing, warned)), ("dev", name, health), ...], each
+        organization's devices under its heading, worst first, by the rules of the list of organizations (core/orgsummary.py)."""
         from core import orgs
         info = {o["id"]: (o["name"] + (f" ({o['code']})" if o.get("code") else ""), o["colour"]) for o in orgs.list_orgs()}
         groups = {}
         for n, v in problems:
             groups.setdefault(db.split_key(n)[1] or 0, []).append((n, v))
         out = []
-        def order(oid):
-            down, failing, warned = orgboard.tally([v for n, v in groups[oid] if n not in aside])
-            return (-(3 if down else 2 if failing else 1 if warned else 0), -down, -failing, -warned, info.get(oid, ("Global",))[0].lower())
-        for oid in sorted(groups, key=order):
-            name, colour = info.get(oid, ("Global", ""))
-            out.append(("head", oid, (name, colour) + orgboard.tally([v for n, v in groups[oid] if n not in aside])))
+        how = {}
+        for oid, mine in groups.items():
+            open_ = [(self._devs[n], v) for n, v in mine if n not in aside]
+            how[oid] = (orgsummary.status_of(open_, True), *orgsummary.tally(open_))
+        for oid in sorted(groups, key=lambda o: (-orgsummary.RANK[how[o][0]], *(-n for n in how[o][1:]), info.get(o, ("Global",))[0].lower())):
+            out.append(("head", oid, info.get(oid, ("Global", "")) + how[oid]))
             out.extend(("dev", n, v) for n, v in groups[oid])
         return out
 
-    def _heading(self, oid, name, colour, down, failing, warned):
+    def _heading(self, oid, name, colour, status, down, failing, warned):
         """An organization's heading row: its fold mark, colour, name, worst status and counts (columns 0-3), and Open (column 4)."""
-        status = orgboard.worst(down, failing, warned, True)[0]
         head = _Heading(name, colour, status, orgboard.counts_text(down, failing, warned))
         head.clicked.connect(lambda o=oid: self._fold(o))
         cell = QWidget()
@@ -1029,8 +1023,9 @@ class DashboardTab(QWidget):
         self.map_panel.setVisible(not grouped)
         self.org_panel.setVisible(grouped)
         if grouped:
-            self.org_board.fill(devs, health, set(aside))
-            self.org_panel.count.setText(self.org_board.summary)
+            self.org_board.fill()
+        elif db.org_rows():                                            # its summary for Global's list follows what changed here
+            self.org_board.look([db.home()])
         self.hint.setVisible(not problems)
         self.hint.set_text("Nothing needs attention" if health else "No results yet",
                            (f"Every other device's latest checks are OK ({hidden} put aside)" if hidden else "Every device's latest checks are OK")

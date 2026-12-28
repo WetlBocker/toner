@@ -61,6 +61,14 @@ The worst line that applies wins. Acknowledged and snoozed devices are left out,
 - **Each device gets a setting**, "Can turn its organization red", for the exceptions: off for a printer that sleeps, on for a PC that runs a front desk. It starts on Automatic, which follows the rules above.
 - **A silent agent counts as down.** Today a PC whose agent has not reported for an hour is counted under Failing.
 
+Settled while planning part 2:
+
+- The file itself counts the changes a summary depends on (database triggers), so a change made by the window, the service or the command line is noticed alike.
+- A silent agent is down since its last report.
+- **Overdue**, the progress in a row and **Check organizations** come with the queue (part 3). The cards adding up the summaries, and **Show archived**, come with part 4: until then the cards count the devices as before, and archived organizations are looked at through the filters.
+- Needs attention keeps listing every organization's devices until part 4. Its headings use these rules already.
+- Finding each device's newest results no longer reads an organization's whole history. Working a summary out takes about 12 ms for 500 devices once the file has been read, and under a second from a slow disk the first time.
+
 ## What changes in each section
 
 With an organization picked, nothing in this table changes.

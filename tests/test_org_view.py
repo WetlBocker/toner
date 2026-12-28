@@ -21,7 +21,7 @@ def check(name, cond, extra=""):
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
 from drivers.base import Result
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtTest import QTest
 app = QApplication([])
@@ -95,28 +95,120 @@ check("a device row keeps its own buttons", d.row_actions(r)["open"].text() == "
 print("== Organizations, in the map's place")
 check("on Global the panel replaces Network at a glance", d.org_panel.isVisibleTo(d) and not d.map_panel.isVisibleTo(d))
 b = d.org_board
-rows = [[b.table.item(i, c).text() for c in range(7)] for i in range(b.table.rowCount())]
+def settle(ms=20000):
+    """Wait until every summary has been read, worked out where it did not match, and drawn."""
+    end = time.monotonic() + ms / 1000
+    app.processEvents()
+    while b.busy() and time.monotonic() < end: QTest.qWait(10)
+    app.processEvents()
+    return not b.busy()
+def tops(): return [b.tree.topLevelItem(i) for i in range(b.tree.topLevelItemCount())]
+def table(): return [[it.text(c) for c in range(7)] for it in tops()]
+def lines(it):
+    was = it.isExpanded(); it.setExpanded(True)
+    out = [it.child(i).text(0) for i in range(it.childCount())]
+    it.setExpanded(was); return out
+def fresh(): d.refresh(); return settle()
+check("the summaries are read and worked out in the background", settle())
+rows = table()
 check("one row each, worst off first, then the quiet ones", [r[0] for r in rows] == ["Bolt Logistics (BOLT)", "Acme Charter (ACME)", "Global", "Calm Dental (CALM)"], rows)
-check("its columns", [b.table.horizontalHeaderItem(c).text() for c in range(7)] == ["Organization", "Status", "Down", "Failing", "Warnings", "Devices", "Last run"])
+check("its columns", [b.tree.headerItem().text(c) for c in range(7)] == ["Organization", "Status", "Down", "Failing", "Warnings", "Devices", "Last run"])
 check("status and counts per organization", rows[0][1:6] == ["ERROR", "1", "0", "0", "2"] and rows[1][1:6] == ["FAIL", "0", "1", "1", "2"]
       and rows[3][1:6] == ["OK", "0", "0", "0", "1"] and rows[0][6] == "just now", rows)
 from ui import orgboard
-fm = b.table.fontMetrics()
-check("the number columns are as narrow as their headings, so the names have the room", all(b.table.columnWidth(c) < 100 for c in orgboard.NUMBERS)
-      and b.table.columnWidth(0) >= fm.horizontalAdvance("Bolt Logistics (BOLT)"), [b.table.columnWidth(c) for c in range(7)])
+from core import acks, orgsummary
+fm = b.tree.fontMetrics()
+check("the number columns are as narrow as their headings, so the names have the room", all(b.tree.columnWidth(c) < 100 for c in orgboard.NUMBERS)
+      and b.tree.columnWidth(0) >= fm.horizontalAdvance("Bolt Logistics (BOLT)"), [b.tree.columnWidth(c) for c in range(7)])
+T = tops()
 check("an organization with a failure stands out (bold); one with only warnings stays quiet, like the healthy ones",
-      b.table.item(0, 0).font().bold() and not b.table.item(2, 0).font().bold() and b.table.item(2, 0).text() == "Global"
-      and b.table.item(2, 0).foreground().color().name() == b.table.item(3, 0).foreground().color().name(), [b.table.item(i, 0).text() for i in range(4)])
+      T[0].font(0).bold() and not T[2].font(0).bold() and T[2].text(0) == "Global"
+      and T[2].foreground(0).color().name() == T[3].foreground(0).color().name() != T[0].foreground(0).color().name() or T[0].foreground(0).style() == Qt.BrushStyle.NoBrush, [i.text(0) for i in T])
 check("the title counts the ones that need attention", d.org_panel.count.text() == "3 of 4 need attention", d.org_panel.count.text())
-check("a row says where a click goes", b.table.item(0, 0).toolTip() == "Switch Toner to Bolt Logistics (BOLT)")
+check("a row says where a click goes", T[0].toolTip(0) == "Switch Toner to Bolt Logistics (BOLT)")
 b.find.setText("calm"); app.processEvents()
-check("the search box narrows the list by name or code", [b.table.isRowHidden(i) for i in range(4)] == [True, True, True, False] and not b.hint.isVisible())
+check("the search box narrows the list by name or code", [i.isHidden() for i in tops()] == [True, True, True, False] and not b.hint.isVisible())
 b.find.setText("zzz"); app.processEvents()
-check("...and says when nothing matches", all(b.table.isRowHidden(i) for i in range(4)) and b.hint.isVisibleTo(b) and b.hint.head.text() == "No organizations match")
+check("...and says when nothing matches", all(i.isHidden() for i in tops()) and b.hint.isVisibleTo(b) and b.hint.head.text() == "No organizations match")
 b.find.clear(); app.processEvents()
-b.table.horizontalHeader().sectionClicked.emit(5); b.table.sortItems(5, Qt.SortOrder.DescendingOrder); app.processEvents()
-check("a heading sorts by number, not by text", b.table.item(0, 5).text() == "2")
-d.refresh(); app.processEvents()
+
+print("== a row unfolds to its worst problems")
+check("they are there, folded away, and a row without problems has none", lines(T[1]) == ["acme-fw: HA: Peer unit is not in sync", "acme-sw: CPU: 88%"]
+      and not T[1].isExpanded() and T[3].childIndicatorPolicy() != T[1].childIndicatorPolicy(), [lines(i) for i in tops()])
+check("a device that is down says for how long", lines(T[0]) == ["bolt-core: down for 1 min"], lines(T[0]))
+h0, opened_by = b.tree.height(), []
+b.open_org.connect(opened_by.append)
+w.activateWindow(); QTest.qWaitForWindowActive(w, 3000)
+b.tree.setFocus(); b.tree.setCurrentItem(T[1]); QTest.keyClick(b.tree, Qt.Key.Key_Right); app.processEvents()
+check("the Right key unfolds it, and the list grows", T[1].isExpanded() and b.tree.height() > h0 and not opened_by)
+r = b.tree.visualItemRect(T[1]); QTest.mouseClick(b.tree.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(8, r.center().y())); app.processEvents()
+check("a click on its arrow folds it again and opens nothing", not T[1].isExpanded() and not opened_by and b.tree.height() == h0, opened_by)
+T[1].setExpanded(True)
+with db.within(calm): db.save_run([Result("calm-sw", "cpu", "WARN", "91%")])
+fresh()
+check("what was unfolded stays so when the list is drawn again", [i.isExpanded() for i in tops()] == [False, True, False, False] and table()[2][:2] == ["Calm Dental (CALM)", "WARN"], table())
+hh = b.tree.header()
+hh.setSortIndicator(5, Qt.SortOrder.DescendingOrder); app.processEvents()
+check("a heading sorts by number, not by text", [i.text(5) for i in tops()] == ["2", "2", "1", "1"], table())
+check("...with the problems under their own row, in their order", lines(next(i for i in tops() if i.text(0).startswith("Acme"))) == ["acme-fw: HA: Peer unit is not in sync", "acme-sw: CPU: 88%"])
+hh.setSortIndicator(0, Qt.SortOrder.AscendingOrder); app.processEvents()
+check("...ascending too", lines(tops()[0]) == ["acme-fw: HA: Peer unit is not in sync", "acme-sw: CPU: 88%"] and tops()[0].text(0).startswith("Acme"))
+with db.within(calm): db.save_run([Result("calm-sw", "cpu", "OK", "3%")])
+fresh()
+check("a chosen order stays when the list is drawn again", [i.text(0)[:4] for i in tops()] == ["Acme", "Bolt", "Calm", "Glob"], table())
+hh.setSortIndicator(-1, Qt.SortOrder.AscendingOrder); app.processEvents()
+check("with none chosen, it is worst first again", [i.text(0)[:4] for i in tops()] == ["Bolt", "Acme", "Glob", "Calm"], table())
+b.unfolded.clear(); b.open_org.disconnect(opened_by.append)
+
+print("== the statuses")
+WIN = "Microsoft Windows 11 Pro (build 26100)"
+def pc(name, org, system=WIN):
+    dev(name, org, "windows")
+    with db.within(org): db.set_software(next(x for x in db.list_devices() if x["name"] == name), {"version": system})
+def rowof(start): return next(i for i in tops() if i.text(0).startswith(start))
+pc("calm-pc", calm); pc("calm-srv", calm, "Microsoft Windows Server 2022 Standard (build 20348)")
+with db.within(calm): db.save_run([Result("calm-pc", "connection", "ERROR", "", "timeout"), Result("calm-srv", "cpu", "OK", "3%")])
+fresh()
+check("a PC that is down leaves its organization OK, counted under Down", table()[3][:6] == ["Calm Dental (CALM)", "OK", "1", "0", "0", "3"], table())
+check("...and is shown last and quiet, as a PC", lines(rowof("Calm")) == ["calm-pc (PC): down for 1 min"])
+check("...and its heading in Needs attention agrees", next(t.cellWidget(i, 0).counts.text() for i, o in d.heads.items() if o == calm) == "1 down"
+      and [o for _i, o in sorted(d.heads.items())] == [bolt, acme, 0, calm], d.heads)
+with db.within(calm): db.save_run([Result("calm-srv", "reachability", "FAIL", "last report 3.0 h ago", "the agent has stopped reporting")])
+fresh()
+check("a server whose agent is silent counts as down: ERROR", rowof("Calm").text(1) == "ERROR" and rowof("Calm").text(2) == "2", table())
+with db.within(calm):
+    db.save_run([Result("calm-pc", "cpu", "OK", "3%"), Result("calm-srv", "cpu", "OK", "3%")])
+empty = orgs.create("Empty Co", "NIL"); fresh()
+check("an organization without results: Not checked, last, never run", table()[-1] == ["Empty Co (NIL)", "Not checked", "0", "0", "0", "0", "never"], table())
+from PySide6.QtCore import QThread
+real_update, seen_on = orgsummary.update, []
+def slowly(now=None):
+    seen_on.append(QThread.currentThread() is app.thread()); time.sleep(0.5); return real_update(now)
+orgsummary.update = slowly
+with db.within(calm): db.save_run([Result("calm-sw", "cpu", "FAIL", "99%")])
+d.refresh(); QTest.qWait(200)
+check("the old numbers stay until the new ones are ready", rowof("Calm").text(1) == "OK" and b.busy(), rowof("Calm").text(1))
+settle()
+check("...then the row changes", rowof("Calm").text(1) == "FAIL" and seen_on == [False], (rowof("Calm").text(1), seen_on))
+real_list, lists = db.list_devices, []
+db.list_devices = lambda *a, **k: (lists.append(1), real_list(*a, **k))[1]
+b.fill(); settle(); db.list_devices = real_list
+check("the list never reads the devices", lists == [])
+other = orgs.create("Other Co", "OTH")
+b.fill(); settle()
+real_exists = db.org_path(other); orgs.remove(other)
+check("(its file is gone)", not real_exists.exists())
+b.look([other, calm]); settle()
+check("an organization removed on the way: no empty file is made, and the rest is read", not real_exists.exists())
+orgsummary.update = lambda now=None: (_ for _ in ()).throw(RuntimeError("no"))
+with db.within(calm): db.save_run([Result("calm-sw", "cpu", "OK", "3%")])
+with db.within(acme): db.save_run([Result("acme-sw", "cpu", "WARN", "88%")])
+import logging; logging.getLogger("ui.orgboard").disabled = True
+check("one that cannot be worked out keeps its old numbers, and it does not go on trying", fresh() and rowof("Calm").text(1) == "FAIL")
+logging.getLogger("ui.orgboard").disabled = False
+orgsummary.update = real_update
+orgs.remove(empty); fresh()
+check("...and it is right again the next time", rowof("Calm").text(1) == "OK" and len(tops()) == 4, table())
 
 print("== switching")
 picked = []
@@ -126,10 +218,9 @@ check("Open switches Toner to the organization (as the switcher does)", picked =
 check("in an organization's own view: no headings, the map is back", not d.heads and d.map_panel.isVisibleTo(d) and not d.org_panel.isVisibleTo(d))
 w.tabs.org.setCurrentIndex(0); app.processEvents()
 check("back on Global", db.home() == 0 and d.org_panel.isVisibleTo(d))
-r = next(i for i in range(b.table.rowCount()) if b.table.item(i, 0).text().startswith("Calm"))
-w.activateWindow(); QTest.qWaitForWindowActive(w, 3000)
-b.table.setFocus(); b.table.setCurrentCell(r, 0); app.processEvents()      # (focus settles before the key)
-QTest.keyClick(b.table, Qt.Key.Key_Return); app.processEvents()
+settle(); w.activateWindow(); QTest.qWaitForWindowActive(w, 3000)
+b.tree.setFocus(); b.tree.setCurrentItem(rowof("Calm")); app.processEvents()      # (focus settles before the key)
+QTest.keyClick(b.tree, Qt.Key.Key_Return); app.processEvents()
 check("Enter on a row in Organizations switches too", db.home() == calm, db.home())
 w.tabs.org.setCurrentIndex(0); app.processEvents()
 
@@ -171,7 +262,7 @@ for oid, names in ((acme, ("acme-fw", "acme-sw")), (bolt, ("bolt-core", "bolt-ap
     with db.within(oid):
         db.save_run([Result(n, "cpu", "OK", "5%") for n in names])
 db.save_run([Result("core-sw1", "cpu", "OK", "5%")])
-d.refresh(); app.processEvents()
+fresh()
 check("nothing needs attention: no headings, every organization quiet, the title says so", not d.heads and d.org_panel.count.text() == "all 5 OK", d.org_panel.count.text())
 
 print("== other organizations' scheduled runs")

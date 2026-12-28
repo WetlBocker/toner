@@ -161,7 +161,7 @@ SECRETS_FOLLOW = {"iplookup_url": ("ipstack",), "proxy": ("service:proxy", "serv
 
 DEVICE_FIELDS = ["name", "vendor", "host", "port", "platform", "username",
                  "site", "verify_ssl", "ha_expected", "enabled", "location", "details", "folder_id",
-                 "tags", "fields", "profile_id", "snmp", "jump", "proxy", "winopts", "checkopts", "shared"]
+                 "tags", "fields", "profile_id", "snmp", "jump", "proxy", "winopts", "checkopts", "shared", "turns_red"]
 SOFTWARE_FIELDS = ["sw_version", "sw_image", "sw_mode", "sw_read_at"]        # see set_software; not in DEVICE_FIELDS on purpose
 ALL_DEVICES = "All devices"
 
@@ -828,10 +828,40 @@ def _m19_agent_token_orgs(c):
     """)
 
 
+def _m20_org_summary(c):
+    """The organization's short summary of itself (core/orgsummary.py): one row. `changes` goes up whenever something it is made from
+    changes, by triggers, so it does not matter who changes it (the window, the service, the command line); `made` is what `changes`
+    was when the summary was worked out, so the two are equal while it matches the file. A result is never stored or removed without
+    its run or its device, so results need no trigger of their own. `turns_red`: a device's own answer to whether it can turn its
+    organization red ('on', 'off', '' = by what it is)."""
+    if "turns_red" not in {r[1] for r in c.execute("PRAGMA table_info(devices)")}:
+        try:
+            c.execute("ALTER TABLE devices ADD COLUMN turns_red TEXT DEFAULT ''")
+        except sqlite3.OperationalError as e:                # another program opened the file at the same moment and did it
+            if "duplicate column" not in str(e):
+                raise
+    seen = ("name", "vendor", "enabled", "sw_version", "turns_red")
+    bump = "BEGIN UPDATE org_summary SET changes = changes + 1; END;"
+    c.executescript(f"""
+    CREATE TABLE IF NOT EXISTS org_summary (
+        id INTEGER PRIMARY KEY CHECK (id = 1), changes INTEGER NOT NULL DEFAULT 1, made INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL DEFAULT '');
+    INSERT OR IGNORE INTO org_summary(id) VALUES (1);
+    CREATE TRIGGER IF NOT EXISTS summary_device_added AFTER INSERT ON devices {bump}
+    CREATE TRIGGER IF NOT EXISTS summary_device_gone AFTER DELETE ON devices {bump}
+    CREATE TRIGGER IF NOT EXISTS summary_device_changed AFTER UPDATE OF {", ".join(seen)} ON devices
+        WHEN {" OR ".join(f"OLD.{x} IS NOT NEW.{x}" for x in seen)} {bump}
+    CREATE TRIGGER IF NOT EXISTS summary_run_added AFTER INSERT ON runs {bump}
+    CREATE TRIGGER IF NOT EXISTS summary_run_gone AFTER DELETE ON runs {bump}
+    CREATE TRIGGER IF NOT EXISTS summary_aside_added AFTER INSERT ON settings WHEN NEW.key = 'acks' {bump}
+    CREATE TRIGGER IF NOT EXISTS summary_aside_changed AFTER UPDATE ON settings WHEN NEW.key = 'acks' {bump}
+    CREATE TRIGGER IF NOT EXISTS summary_aside_gone AFTER DELETE ON settings WHEN OLD.key = 'acks' {bump}
+    """)
+
+
 MIGRATIONS = [(1, _m1_legacy_columns), (2, _m2_agent_history), (3, _m3_agent_tokens), (4, _m4_device_checks), (5, _m5_ansible_runs),
               (6, _m6_shared), (7, _m7_org_uids), (8, _m8_faster_history), (9, _m9_api_tester), (10, _m10_assistant), (11, _m11_device_software),
               (12, _m12_assistant_searches), (13, _m13_backup_secrets), (14, _m14_unifi_seen), (15, _m15_result_items), (16, _m16_runs_started), (17, _m17_device_settings), (18, _m18_uptime_lists),
-              (19, _m19_agent_token_orgs)]
+              (19, _m19_agent_token_orgs), (20, _m20_org_summary)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
@@ -2020,8 +2050,44 @@ def _remembered(fn, copy):
             with _remember_lock:
                 _remember[key] = hit
         return copy(hit[1])
-    kept.__name__, kept.__doc__ = fn.__name__, fn.__doc__
+
+    def passing():
+        """The same without arguments, but not kept if it was not already (working through every organization's file would keep them all)."""
+        with connect() as c:
+            mark = _history_mark(c)
+        with _remember_lock:
+            hit = _remember.get((str(db_path()), fn.__name__, (), ()))
+        return copy(hit[1]) if hit and hit[0] == mark else fn()
+    kept.__name__, kept.__doc__, kept.passing = fn.__name__, fn.__doc__, passing
     return kept
+
+
+NEWEST_LOOK = 20                                             # runs looked through before the devices left are looked up one by one
+
+
+def _newest_runs(c, exclude):
+    """{device: the newest run that has a result of it}, not counting the checks in `exclude` (a backup-only run must not count as the
+    newest run that included a device). It goes back from the newest run until every device has been seen, which is usually in the first
+    one or two, so a long history costs nothing. Going through every result ever stored took over a second for each organization."""
+    skip = ",".join("?" * len(exclude)) or "''"
+    left = {_base(r[0]) for r in c.execute("WITH RECURSIVE d(x) AS (SELECT MIN(device) FROM results UNION ALL "
+                                           "SELECT (SELECT MIN(device) FROM results WHERE device > x) FROM d WHERE x IS NOT NULL) "
+                                           "SELECT x FROM d WHERE x IS NOT NULL")}
+    newest, rid = {}, None
+    for _ in range(NEWEST_LOOK):
+        rid = c.execute("SELECT MAX(run_id) FROM results" + (" WHERE run_id < ?" if rid is not None else ""), (rid,) if rid is not None else ()).fetchone()[0]
+        if rid is None or not left:
+            break
+        for r in c.execute(f"SELECT DISTINCT device FROM results WHERE run_id=? AND check_name NOT IN ({skip})", (rid, *exclude)).fetchall():
+            if _base(r[0]) in left:
+                left.discard(_base(r[0]))
+                newest[_base(r[0])] = rid
+    for b in left:                                           # not checked lately (or only ever backed up)
+        last = c.execute(f"SELECT MAX(run_id) FROM results WHERE (device=? OR (device > ? AND device < ?)) AND check_name NOT IN ({skip})",
+                         (b, b + " / ", b + " /!", *exclude)).fetchone()[0]
+        if last is not None:
+            newest[b] = last
+    return newest
 
 
 def latest_results(exclude=("config backup",)):
@@ -2044,11 +2110,7 @@ def _latest_results_here(exclude=("config backup",)):
     message, numeric, at."""
     rows, newest_at = [], ""
     with connect() as c:
-        newest = {}
-        skip = ",".join("?" * len(exclude)) or "''"
-        for r in c.execute(f"SELECT device, MAX(run_id) AS rid FROM results WHERE check_name NOT IN ({skip}) GROUP BY device", list(exclude)):
-            b = _base(r["device"])
-            newest[b] = max(newest.get(b, 0), r["rid"])
+        newest = _newest_runs(c, exclude)
         times = {r["id"]: r["started_at"] for r in c.execute("SELECT id, started_at FROM runs")}
         by_run = {}
         for b, rid in newest.items():
@@ -2076,13 +2138,7 @@ def _device_health_here(exclude=("config backup",)):
     included it, so a run of just one group does not wipe out the others."""
     out = {}
     with connect() as c:
-        newest = {}
-        skip = ",".join("?" * len(exclude)) or "''"
-        # a backup-only run must not count as "the newest run that included this device"
-        for r in c.execute(f"SELECT device, MAX(run_id) AS rid FROM results WHERE check_name NOT IN ({skip}) GROUP BY device",
-                           list(exclude)):
-            b = _base(r["device"])
-            newest[b] = max(newest.get(b, 0), r["rid"])
+        newest = _newest_runs(c, exclude)
         times = {r["id"]: r["started_at"] for r in c.execute("SELECT id, started_at FROM runs")}
         by_run = {}
         for b, rid in newest.items():
@@ -2111,6 +2167,11 @@ def _health_sorted(out):
 
 
 _device_health_here = _remembered(_device_health_here, lambda h: {k: {**v, "problems": list(v["problems"])} for k, v in h.items()})
+
+
+def own_health():
+    """The latest state of every device with results in the file being written to alone (see device_health)."""
+    return _device_health_here.passing()
 
 
 def changes_since_previous():

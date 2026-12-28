@@ -133,7 +133,7 @@ def normalize(raw):
            "tags": ", ".join(db_split_tags(text("tags"))), "profile": text("profile"), "jump": text("jump"),
            "snmp_community": text("snmp_community"),
            "verify_ssl": _flag(row.get("verify_ssl"), tlsverify.default_for_new()), "ha_expected": _flag(row.get("ha_expected"), 0),
-           "enabled": _flag(row.get("enabled"), 1), "winopts": winopts, "proxy": proxy_cfg, "checkopts": _checkopts(row)}
+           "enabled": _flag(row.get("enabled"), 1), "turns_red": _red(text("turns_red")), "winopts": winopts, "proxy": proxy_cfg, "checkopts": _checkopts(row)}
     if vendor in vendors.CLI_TYPES and text("ssh_password"):
         dev["ssh_password"] = text("ssh_password")             # kept as the device's SSH secret by the caller, never in the database
     return dev, text("secret") or None
@@ -151,6 +151,12 @@ def _checkopts(row):
         except ValueError:
             raise ValueError("checkopts is not valid JSON") from None
     return db.normalize_checkopts(raw)
+
+
+def _red(value):
+    """Can turn its organization red: 'on', 'off', or '' (by what it is) for empty and anything else."""
+    value = value.lower()
+    return "on" if value in ("on", "yes", "true", "1", "always") else "off" if value in ("off", "no", "false", "0", "never") else ""
 
 
 def _winopts(vendor, row, text):
@@ -215,7 +221,7 @@ def finalize(dev):
 
 
 EXPORT_COLUMNS = ["name", "vendor", "host", "platform", "port", "username", "site", "location", "details", "folder",
-                  "tags", "profile", "jump", "enabled", "verify_ssl", "ha_expected",
+                  "tags", "profile", "jump", "enabled", "turns_red", "verify_ssl", "ha_expected",
                   "windows_services", "windows_ignore", "windows_https", "windows_auth",
                   "proxy_mode", "proxy_type", "proxy_host", "proxy_port", "proxy_user", "checkopts"]
 
@@ -247,6 +253,7 @@ def export_rows(devices):
                     "location": d.get("location") or "", "details": d.get("details") or "",
                     "folder": db.path_of(d), "tags": d.get("tags") or "", "profile": prof,
                     "jump": jump, "enabled": "yes" if d.get("enabled", 1) else "no",
+                    "turns_red": d.get("turns_red") or "",
                     "verify_ssl": "yes" if d.get("verify_ssl") else "no", "ha_expected": "yes" if d.get("ha_expected") else "no"})
     return out
 
