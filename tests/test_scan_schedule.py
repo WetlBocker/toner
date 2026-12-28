@@ -233,8 +233,8 @@ sch = schedules(); sch.apply()
 check("a scan that raises in its job is logged, and the job ends", until(lambda: sum("scan failed" in l for l in catch.lines) == 3 and not sch.engine.active()), catch.lines)
 scansched.scan = real_scan; n0 = len(sch.ended); gset("scan_last", ""); sch.apply()
 check("...and the next scheduled scan can run", until(lambda: len(sch.ended) == n0 + 3))
-slow = threading.Event(); scansched.scan = lambda devs, on_rows=None: (slow.wait(10), [])[1]
-gset("scan_last", ""); sch.apply(); until(lambda: sch.engine.active("scan")); threading.Timer(0.5, slow.set).start(); t0 = time.time(); sch.shutdown()
+slow, going = threading.Event(), threading.Event(); scansched.scan = lambda devs, on_rows=None: (going.set(), slow.wait(10), [])[2]
+gset("scan_last", ""); sch.apply(); until(going.is_set); threading.Timer(0.5, slow.set).start(); t0 = time.time(); sch.shutdown()
 check("shutting down waits for a running scheduled scan", 0.3 < time.time() - t0 < 5, time.time() - t0)
 scansched.scan = real_scan
 for o in (0, acme, beta):
