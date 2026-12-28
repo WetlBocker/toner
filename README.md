@@ -349,7 +349,8 @@ in words, instead of once per check.
 
 Edit device > **Checks** lets one device run its own list of checks and use its own WARN / FAIL limits. A device with nothing set
 follows its monitoring profile if one applies (below), otherwise Settings > Checks and Settings > Thresholds; its own list and
-limits beat the profile and the overrides in Settings. On a Windows device,
+limits beat the profile and the overrides in Settings. Only what fits the device is listed: the checks its vendor and platform run
+(ASA failover on an ASA, switch stack members on a Catalyst) and the limits those checks use. On a Windows device,
 **Choose...** beside the service fields lists the computer's services (live over WinRM or on this PC; from the last report for an
 agent) so you tick them instead of typing names.
 

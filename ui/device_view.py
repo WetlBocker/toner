@@ -164,10 +164,11 @@ class DeviceSummary(QWidget):
         own = db.normalize_checkopts(d.get("checkopts"))
         if not own:
             return "Global checks and limits"
-        labels = dict(checks.CATALOG.get(d["vendor"], []))
+        labels = dict(checks.listed(d["vendor"]))
+        off = set(labels) - {k for k, _label in checks.listed(d["vendor"], d.get("platform") or "")}      # not run on its platform
         parts = []
         if "checks" in own:
-            parts.append("runs only: " + (", ".join(labels.get(c, c) for c in own["checks"]) or "nothing"))
+            parts.append("runs only: " + (", ".join(labels.get(c, c) for c in own["checks"] if c not in off) or "nothing"))
         if "thresholds" in own:
             parts.append("own limits: " + ", ".join(f"{db.THRESHOLD_LABELS.get(k, k)} {p['warn']:g}/{p['fail']:g}" for k, p in own["thresholds"].items()))
         return "; ".join(parts)

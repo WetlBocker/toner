@@ -1,12 +1,13 @@
 """Edit device > Checks: this device's own list of checks and its own thresholds. Anything left alone follows Settings > Checks and
-Settings > Thresholds, so a device with nothing set here behaves exactly as before. A monitoring profile's dialog uses the same list
-and table for the profile's checks and limits (for_profile)."""
+Settings > Thresholds, so a device with nothing set here behaves exactly as before. Only the checks and limits that fit the device's
+vendor and platform are listed (checks.listed, checks.limits). A monitoring profile's dialog uses the same list and table for the
+profile's checks and limits (for_profile)."""
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from PySide6.QtWidgets import QMessageBox, QStyledItemDelegate
-from core import checks, db, ifaces
+from core import checks, db, ifaces, runner
 from ui.interfacepicker import InterfacePicker
 from ui.kit import heading
 from ui.settings_base import TrimSpin, note
@@ -32,7 +33,7 @@ class DeviceChecks(QWidget):
         super().__init__()
         self.for_profile = for_profile                     # a monitoring profile's checks and limits: nothing that belongs to one device
         self._profile = None                               # the monitoring profile this device follows, if any
-        self.vendor = ""
+        self.vendor = self.platform = ""
         self._own = None                                   # the device's own list of check keys, or None to follow the global one
         self._limits = {}                                  # threshold key -> {'warn', 'fail'} this device overrides
         self._wan = {}                                     # the interfaces marked WAN: {name: Mbps or None for the port speed}
@@ -171,10 +172,21 @@ class DeviceChecks(QWidget):
                 warn.setValue(base[key]["warn"])
                 fail.setValue(base[key]["fail"])
 
-    def set_vendor(self, vendor):
-        self.vendor = vendor
+    def set_vendor(self, vendor, platform=""):
+        """The kind of device: its vendor and platform ('' = every platform, for a profile). Another platform of the same vendor keeps the ticks."""
+        if vendor and vendor == self.vendor and self.own.isChecked():
+            self._own = self._chosen()
+        self.vendor, self.platform = vendor, platform or ""
+        shown = checks.limits(self.vendor, self.platform) | self._swept()
+        for r in range(self.limits.rowCount()):
+            self.limits.setRowHidden(r, self.limits.item(r, 0).data(KEY) not in shown)
         self._show_profile()
         self._show_ifs()
+
+    def _swept(self):
+        """The certificate limit, while Settings has Toner check the certificates of every device and this kind is one it can reach."""
+        on = db.get_setting("tls_sweep") and self.vendor and runner.sweepable({"vendor": self.vendor, "platform": self.platform})
+        return {"cert_days"} if on else set()
 
     # ---------- the monitoring profile the device follows
     def set_profile(self, profile):
@@ -235,7 +247,7 @@ class DeviceChecks(QWidget):
 
     def _fill_list(self):
         base = self._global_list()
-        items = checks.CATALOG.get(self.vendor, [])
+        items = checks.listed(self.vendor, self.platform)
         self.listing.clear()
         own = self.own.isChecked()
         for key, label in items:
@@ -251,6 +263,11 @@ class DeviceChecks(QWidget):
         self.listing.setEnabled(usable)
         self.state.setText("" if usable else "This kind of device has no checks to choose from.")
 
+    def _chosen(self):
+        """The ticked checks, with the stored ones this platform does not run (not listed, so left as they were)."""
+        ticks = {self.listing.item(i).data(KEY): self.listing.item(i).checkState() == Qt.CheckState.Checked for i in range(self.listing.count())}
+        return [k for k, _label in checks.listed(self.vendor) if ticks.get(k, k in (self._own or ()))]
+
     def _own_toggled(self, on):
         if on and self._own is None:
             self._own = self._global_list()
@@ -261,7 +278,7 @@ class DeviceChecks(QWidget):
         if self._applies():
             return [str(k) for k in self._applies()["checks"]]
         off = set(db.get_setting("disabled_checks"))
-        return [k for k, _l in checks.CATALOG.get(self.vendor, []) if checks.key(self.vendor, k) not in off]
+        return [k for k, _l in checks.listed(self.vendor) if checks.key(self.vendor, k) not in off]
 
     def _tick(self, item):
         if item.column() != 0:
@@ -320,8 +337,7 @@ class DeviceChecks(QWidget):
         """The device's own settings, or {} when it follows the global ones."""
         out = {}
         if self.own.isChecked() and checks.CATALOG.get(self.vendor):
-            out["checks"] = [self.listing.item(i).data(KEY) for i in range(self.listing.count())
-                             if self.listing.item(i).checkState() == Qt.CheckState.Checked]
+            out["checks"] = self._chosen()
         elif self.own.isChecked() and self._own is not None:
             out["checks"] = list(self._own)
         if self.pick_ifs.isChecked() and self._ifs and ifaces.available(self.vendor):
@@ -329,9 +345,10 @@ class DeviceChecks(QWidget):
         if self._wan and ifaces.wan_capable(self.vendor):
             out["wan"] = dict(self._wan)
         th = {}
+        fits = checks.limits(self.vendor) | {"cert_days"} if self.vendor else set(self.spins)      # not another vendor's; one hidden for now (the platform, tls_sweep) is kept
         for r in range(self.limits.rowCount()):
-            if self.limits.item(r, 0).checkState() == Qt.CheckState.Checked:
-                key = self.limits.item(r, 0).data(KEY)
+            key = self.limits.item(r, 0).data(KEY)
+            if key in fits and self.limits.item(r, 0).checkState() == Qt.CheckState.Checked:
                 warn, fail = self.spins[key]
                 th[key] = {"warn": warn.value(), "fail": fail.value()}
         if th:
