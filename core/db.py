@@ -2244,6 +2244,11 @@ def own_health():
     return _device_health_here.afresh()
 
 
+def own_results():
+    """([rows], time of the newest): every device's latest rows in the file being written to alone (see latest_results), not kept."""
+    return _latest_results_here.afresh()
+
+
 def changes_since_previous():
     """_changes_here for each file of the view (each compares its own last two runs)."""
     out = {"worse": [], "better": []}

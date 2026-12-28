@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime
 
-from core import audit, backup, db, jobs, notify, orgsummary, platforms
+from core import audit, backup, db, jobs, metrics, notify, orgsummary, platforms
 from core.runner import run_all
 from drivers.base import SEVERITY
 
@@ -89,11 +89,6 @@ def run_backups(groups=None, do_notify=True, scheduled=True, own=False, on_resul
     return results
 
 
-# ---------------------------------------------------------------- Prometheus text
-def _esc(v):
-    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-
-
 def everywhere(run, groups=None, do_notify=True):
     """`run` (run_checks or run_backups) on every organization's own devices in the groups, one organization after another. The
     command line's."""
@@ -104,44 +99,7 @@ def everywhere(run, groups=None, do_notify=True):
     return out
 
 
-def latest_rows():
-    """Per device, the rows of the newest run that included it (config-backup rows excluded), in every organization; another
-    organization's device is named 'edge-fw (Acme)'."""
-    with db.everywhere():
-        rows, _at = db.latest_results()
-    return [{"device": db.label_org(r["device"]), "check_name": r["check_name"], "status": r["status"], "numeric": r["numeric"]} for r in rows]
-
-
-def metrics_text():
-    with db.everywhere():
-        return _metrics_text()
-
-
-def _metrics_text():
-    rows = latest_rows()
-    health = db.device_health()
-    lines = ["# HELP toner_check_status Latest status of each check: 0 OK, 1 WARN, 2 FAIL, 3 ERROR.",
-             "# TYPE toner_check_status gauge"]
-    for r in sorted(rows, key=lambda r: (r["device"], r["check_name"])):
-        lines.append(f'toner_check_status{{device="{_esc(r["device"])}",check="{_esc(r["check_name"])}"}} '
-                     f'{SEVERITY.get(r["status"], 0)}')
-    lines += ["# HELP toner_check_value Latest numeric value of a check (percent, hours, count...).",
-              "# TYPE toner_check_value gauge"]
-    for r in sorted(rows, key=lambda r: (r["device"], r["check_name"])):
-        if r["numeric"] is not None:
-            lines.append(f'toner_check_value{{device="{_esc(r["device"])}",check="{_esc(r["check_name"])}"}} {r["numeric"]:g}')
-    lines += ["# HELP toner_device_status Worst status across a device's latest checks.", "# TYPE toner_device_status gauge"]
-    for name in sorted(health):
-        lines.append(f'toner_device_status{{device="{_esc(db.label_org(name))}"}} {SEVERITY.get(health[name]["status"], 0)}')
-    last = db.last_run()
-    stamp = datetime.strptime(last["started_at"], "%Y-%m-%d %H:%M:%S").timestamp() if last else 0
-    lines += ["# HELP toner_devices Devices in the inventory.", "# TYPE toner_devices gauge",
-              f"toner_devices {len(db.list_devices())}",
-              "# HELP toner_last_run_timestamp_seconds When the newest run started.",
-              "# TYPE toner_last_run_timestamp_seconds gauge", f"toner_last_run_timestamp_seconds {stamp:.0f}",
-              "# HELP toner_config_changes_24h Device configurations that changed in the last 24 hours.",
-              "# TYPE toner_config_changes_24h gauge", f"toner_config_changes_24h {len(backup.recent_changes(24))}"]
-    return "\n".join(lines) + "\n"
+metrics_text = metrics.text
 
 
 class MetricsServer:
@@ -153,7 +111,7 @@ class MetricsServer:
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path.split("?")[0] == "/metrics":
-                    body, code, kind = metrics_text().encode(), 200, "text/plain; version=0.0.4; charset=utf-8"
+                    body, code, kind = b"".join(metrics.chunks()), 200, "text/plain; version=0.0.4; charset=utf-8"
                 elif self.path.split("?")[0] == "/healthz":
                     body, code, kind = b"ok\n", 200, "text/plain"
                 else:
