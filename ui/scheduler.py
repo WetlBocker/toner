@@ -67,6 +67,7 @@ class _Rest(Thread):
 class Schedules(QObject):
     background_done = Signal(list, list)              # another organization's checks or backups: results, device names, for the alerts
     scanned = Signal()                                # an organization's scheduled scan has ended
+    asked = Signal(list)                              # these organizations' files now hold a request
     looked = Signal()                                 # the schedules were just read: the next run may be another
     _take = Signal(int, str, list)                    # run this in its section: organization, kind, groups
     DELAY = 2.0                                       # seconds before the first look: the window is drawn first
@@ -99,6 +100,26 @@ class Schedules(QObject):
                     ending.set()
         if not ending.wait(self.DELAY):
             engine.run(ending, after=after)
+
+    def ask(self, orgs, kind="checks"):
+        """Check organizations: note it in each one's file, off the window's thread (a hundred files take a moment). Whichever program
+        runs the schedules starts them within a few seconds."""
+        def work():
+            done = []
+            for org in orgs:
+                try:
+                    with db.within(org):
+                        jobs.ask(kind)
+                    done.append(org)
+                except Exception:
+                    log.exception("organization %s could not be asked for its %s", org, kind)
+            if self.engine is not None:
+                self.engine.wake()
+                try:
+                    self.asked.emit(done)
+                except RuntimeError:                  # the window has just gone
+                    pass
+        threading.Thread(target=work, daemon=True, name="toner-ask").start()
 
     def next_at(self, kind="checks"):
         """When the organization being looked at runs next, or None."""

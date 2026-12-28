@@ -138,6 +138,8 @@ class Main(QMainWindow):
         self.scheduler = Schedules(self.results, self.configs, self.scanning)
         self.scheduler.background_done.connect(self.on_background_run)         # other organizations' schedules
         self.scheduler.scanned.connect(self._scan_ended)
+        self.dashboard.check_orgs.connect(self.scheduler.ask)
+        self.scheduler.asked.connect(self._orgs_asked)
         # Windows pop-ups come from a tray icon, shown while a desktop channel is enabled or the app runs in the background.
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setToolTip("Toner")
@@ -991,6 +993,10 @@ class Main(QMainWindow):
         self.history.refresh()
         self.dashboard.refresh()
         self.notifier.handle_run(results, ran, scheduled)
+
+    def _orgs_asked(self, asked):
+        toast(self, f"{len(asked)} organization{'s' if len(asked) != 1 else ''} will be checked. The list shows how far each one is.")
+        self.dashboard.org_board.look(asked)
 
     def _scan_ended(self):
         """An organization's scheduled scan has ended: the Scanning page shows its newest; in Global, once the last one is over."""
