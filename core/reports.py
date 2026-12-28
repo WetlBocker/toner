@@ -1,45 +1,25 @@
-"""CSV, HTML and PDF report generation."""
+"""The reports of check results and of scans, as CSV, HTML and PDF. What a report says is put together here (report()); how it looks is
+core/reportdoc.py (the parts, and HTML) and core/reportpdf.py (PDF). The trend report is core/trends.py."""
 import csv
 import re
 from datetime import datetime
-from html import escape
 
-from core import db, display
+from core import db, display, reportdoc
+from core.reportdoc import Chip, Grid, Heading, Item, Meter, Para, Report, Row, Section, Share, Table, Text
+from core.statuscolors import COLOR_PRESETS, COLORS, DEFAULT_COLORS, NA_COLOR, apply_colors, fg_for      # noqa: F401  (asked for here by the rest of Toner)
 
-DEFAULT_COLORS = {"OK": "#c8e6c9", "WARN": "#fff3b0", "FAIL": "#ffcdd2", "ERROR": "#e0b0ff"}
-COLOR_PRESETS = {
-    "Default": DEFAULT_COLORS,
-    # Blue / yellow / orange / purple differ in lightness as well as hue, so they stay distinct
-    # for red-green colour blindness. The status word is always shown too.
-    "Color-blind safe": {"OK": "#b3d9ff", "WARN": "#ffe08a", "FAIL": "#ffab76", "ERROR": "#cdb4f0"},
-}
-NA_COLOR = "#e0e0e0"                 # N/A (a check that does not apply): a quiet grey in every preset
-COLORS = {**DEFAULT_COLORS, "N/A": NA_COLOR}   # the colours currently in use; modified in place by apply_colors()
 ORDER = {"ERROR": 0, "FAIL": 1, "WARN": 2, "OK": 3, "N/A": 4}
+BAD = ("ERROR", "FAIL", "WARN")
 COLS = ["Device", "Check", "Status", "Value", "Message"]
-WIDTHS = (14, 24, 8, 12, 42)         # per cent of the page: the message carries the finding, so it gets the most
-SCAN = "scan"                        # kind: the Scanning tab's vulnerability report (landscape, a line per device, every device listed)
+SCAN = "scan"                        # kind: a report of scan rows, vulnerabilities and hardening rules (landscape)
 SOFTWARE, KEV, HARDENING = "Software version", "Known exploited (CISA)", "Hardening: "       # as core/advisories and core/hardening name them
 ADVISORY = re.compile(r"^(cisco-sa-|CVE-\d|FG-IR-)")
+MANY = 5                             # more CVEs than this fixed by the same Windows build are one line
 
-def apply_colors(preset="Default", custom=None):
-    """Select a preset, then lay any individually chosen colours over it."""
-    COLORS.clear()
-    COLORS.update(COLOR_PRESETS.get(preset, DEFAULT_COLORS))
-    COLORS.update({k: v for k, v in (custom or {}).items() if k in DEFAULT_COLORS})
-    COLORS["N/A"] = NA_COLOR
-
-def fg_for(bg_hex):
-    """Dark text on light backgrounds, white on dark ones (WCAG relative luminance)."""
-    h = bg_hex.lstrip("#")
-    if len(h) != 6:
-        return "#1a1a1a"
-    lin = lambda c: (c / 255 / 12.92) if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4
-    r, g, b = (lin(int(h[i:i + 2], 16)) for i in (0, 2, 4))
-    return "#1a1a1a" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 else "#ffffff"
 
 def _row(r):
     return [r.device, display.check_name(r.check), r.status, display.value(r.value), r.message]
+
 
 def to_csv(results, path, scope="", when=None, title=None, kind=None):
     with open(path, "w", newline="", encoding="utf-8") as f:
@@ -47,109 +27,368 @@ def to_csv(results, path, scope="", when=None, title=None, kind=None):
         w.writerow(COLS)
         w.writerows(_row(r) for r in results)
 
-def _table(rows):
-    head = "".join(f'<th width="{w}%" align="left" bgcolor="#37474f"><font color="white">{c}</font></th>' for c, w in zip(COLS, WIDTHS))
-    body = ""
-    for r in rows:
-        bg = COLORS.get(r.status, "#ffffff")
-        cells = ""
-        for i, v in enumerate(_row(r)):
-            if i == 2:                                            # only the Status cell is coloured; the rest stays readable
-                cells += f'<td bgcolor="{bg}"><font color="{fg_for(bg)}"><b>{escape(str(v))}</b></font></td>'
-            elif i == 1 and getattr(r, "url", ""):                 # an advisory id links to its page
-                cells += f'<td><a href="{escape(r.url)}">{escape(str(v))}</a></td>'
-            else:
-                cells += f"<td>{escape(str(v))}</td>"
-        body += f"<tr>{cells}</tr>"
-    return f'<table width="100%" cellpadding="3" cellspacing="0" border="1" bordercolor="#bbbbbb"><tr>{head}</tr>{body}</table>'
-
-def _anchor(device):
-    return "dev-" + re.sub(r"[^\w-]+", "-", device)
 
 def unconfirmed(rows):
     """The version row of a device whose version could not be looked up (N/A), else None: such a device is not known to be clean."""
     return next((r for r in rows if r.check == SOFTWARE and r.status == "N/A"), None)
 
-def _problems(rows):
-    """'2 FAIL, 1 WARN'; else the version row's message when the version is unconfirmed, else 'all OK'."""
-    n = {s: sum(r.status == s for r in rows) for s in ("ERROR", "FAIL", "WARN")}
-    unsure = unconfirmed(rows)
-    return ", ".join(f"{v} {s}" for s, v in n.items() if v) or (unsure.message if unsure else "all OK")
 
-def _scan_line(rows):
-    """One line under a device's heading in the vulnerability report: version, advisories, CISA, hardening."""
-    version = next((r.value for r in rows if r.check == SOFTWARE), "")
-    adv = [r for r in rows if ADVISORY.match(r.check)]
-    hard = [r for r in rows if r.check.startswith(HARDENING)]
-    parts = [f"Version {display.value(version) if version else 'unknown'}"]
-    if adv:
-        parts.append(f"{len(adv)} advisor{'y' if len(adv) == 1 else 'ies'} ({_problems(adv)})")
-    elif any(r.check == SOFTWARE and r.status == "OK" for r in rows):
-        parts.append("no known advisories")
-    if any(r.check == KEV and r.status == "FAIL" for r in rows):
-        parts.append("on CISA's known exploited list")
+# ---------------------------------------------------------------- shared by every report
+def _anchor(device):
+    return "dev-" + re.sub(r"[^\w-]+", "-", device)
+
+
+def _n(n, one, many=None):
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
+def _and(parts):
+    parts = [p for p in parts if p]
+    return " and ".join([", ".join(parts[:-1]), parts[-1]]) if len(parts) > 1 else "".join(parts)
+
+
+def _worst(rows):
+    return min((r.status for r in rows), key=lambda s: ORDER.get(s, 9), default="N/A")
+
+
+def _by_device(rows):
+    out = {}
+    for r in rows:
+        out.setdefault(r.device, []).append(r)
+    return dict(sorted(out.items(), key=lambda kv: kv[0].lower()))
+
+
+def _told(rows):
+    """'1 FAIL, 2 WARN'"""
+    return ", ".join(f"{n} {s}" for s in BAD if (n := sum(r.status == s for r in rows)))
+
+
+def _parts(rows):
+    return [(s, sum(r.status == s for r in rows)) for s in ORDER]
+
+
+def facts(when, scope):
+    said = f"the l{scope[1:]}" if scope.startswith("Last ") else f"f{scope[1:]}" if scope.startswith("From ") else scope
+    return [f"Generated {when}"] + ([f"Covers {said}"] if scope else [])
+
+
+# ---------------------------------------------------------------- health checks
+def _runs(rows):
+    """One device's results over the report's time range as ([the newest of each check], [checks that went wrong and are fine now], {check: (times wrong, runs)}).
+    A row's time is `at` (History sets it); rows without one are a single run. A 'connection' row is only made when the device did not
+    answer, so an old one is over, and a new one means the device's other results are from before."""
+    checks, times = {}, {getattr(r, "at", "") for r in rows}
+    for r in sorted(rows, key=lambda r: getattr(r, "at", ""), reverse=True):
+        checks.setdefault(r.check, []).append(r)
+    newest = max(times)
+    lost = any(r.check == "connection" and r.status == "ERROR" and getattr(r, "at", "") == newest for r in rows)
+    now, over, count = [], [], {}
+    for check, had in checks.items():
+        wrong = [r for r in had if r.status in BAD]
+        count[check] = (len(wrong), len(times) if check == "connection" else len(had))
+        old = getattr(had[0], "at", "") != newest
+        if check == "connection" and old:
+            over.append(wrong[0]) if wrong else None
+        elif not (lost and old):
+            now.append(had[0])
+            if wrong and had[0].status not in BAD:
+                over.append(wrong[0])
+    return now, over, count
+
+
+def _finding(r):
+    """The value, with the message under it; the message alone when there is no value."""
+    value = display.value(r.value) if r.value else ""
+    return Text(value, sub=r.message, bold=True) if value else Text(r.message)
+
+
+def _health(results, title, org, when, scope):
+    devices = {d: _runs(rows) for d, rows in _by_device(results).items()}
+    many = len({getattr(r, "at", "") for r in results}) > 1
+    now = [r for n, _o, _c in devices.values() for r in n]
+    state = {d: _worst([r for r in n if r.status != "N/A"]) for d, (n, _o, _c) in devices.items()}
+    order = sorted(devices, key=lambda d: (ORDER[state[d]], -sum(r.status in BAD for r in devices[d][0]), d.lower()))
+    count = {s: sum(v == s for v in state.values()) for s in ORDER}
+    bad = [d for d in order if state[d] in BAD]
+    full = db.get_setting("report_include_all")
+    verdict = (f"{len(bad)} of {_n(len(devices), 'device')} need{'s' if len(bad) == 1 else ''} attention" if bad else
+               "No results" if not devices else f"All {len(devices)} devices are healthy" if len(devices) > 1 else "The device is healthy")
+    tally = ", ".join(f"{sum(r.status == s for r in now):,} {s}" for s in ("OK", "WARN", "FAIL", "ERROR", "N/A") if any(r.status == s for r in now))
+    detail = f"{_n(len(now), 'check')}: {tally}." if now else ""
+    parts = [Share([("ERROR", "Could not be checked", count["ERROR"]), ("FAIL", "Failing", count["FAIL"]), ("WARN", "Warnings", count["WARN"]),
+                    ("OK", "Healthy", count["OK"]), ("N/A", "Nothing to check", count["N/A"])])]
+    rows, runs = [], [("Wrong in", 11)] if many else []
+    said = lambda d, r: [f"{devices[d][2][r.check][0]} of {_n(devices[d][2][r.check][1], 'run')}"] if many else []
+    for d in bad:
+        wrong = sorted((r for r in devices[d][0] if r.status in BAD), key=lambda r: (ORDER[r.status], r.check))
+        rows += [Row([Text(d, url=f"#{_anchor(d)}" if full else "", bold=True), Chip(r.status), display.check_name(r.check), _finding(r), *said(d, r)], more=i > 0)
+                 for i, r in enumerate(wrong)]
+    parts += [Heading("Needs attention"), Table([("Device", 19), ("Status", 9), ("Check", 17), ("Finding", 44), *runs], rows) if rows else Para("No problems found.")]
+    over = [(d, r) for d in sorted(devices, key=str.lower) for r in sorted(devices[d][1], key=lambda r: r.check)]
+    if over:
+        parts += [Heading("Went wrong, fine now", "Problems in this period that the newest run no longer found."),
+                  Table([("Device", 19), ("Check", 17), ("Last finding", 36), ("Last seen", 17), ("Wrong in", 11)],
+                        [Row([Text(d, url=f"#{_anchor(d)}" if full else "", bold=True), display.check_name(r.check), _finding(r), display.read_on(getattr(r, "at", "")), *said(d, r)],
+                             more=i > 0 and over[i - 1][0] == d) for i, (d, r) in enumerate(over)])]
+    parts += [Heading("Devices"), Grid([Item(state[d], d, sub=_told(devices[d][0]) or ("all OK" if state[d] == "OK" else "nothing to check"),
+                                             url=f"#{_anchor(d)}" if full else "") for d in order], columns=4)]
+    if full:
+        parts.append(Heading("All results by device"))
+        for d in order:
+            rows = devices[d][0]
+            wrong = sorted((r for r in rows if r.status in BAD), key=lambda r: (ORDER[r.status], r.check))
+            fine, skipped = [r for r in rows if r.status == "OK"], [r for r in rows if r.status == "N/A"]
+            inner = [Table([("Status", 9), ("Check", 20), ("Finding", 71)], [Row([Chip(r.status), display.check_name(r.check), _finding(r)]) for r in wrong])] if wrong else []
+            if fine:
+                inner.append(Grid([Item("OK", display.check_name(r.check), display.value(r.value) if r.value else "", r.message) for r in fine]))
+            if skipped:
+                inner.append(Para(f"Does not apply: {', '.join(display.check_name(r.check) for r in skipped)}.", muted=True))
+            parts.append(Section(d, _anchor(d), state[d] if state[d] != "N/A" else "", parts=inner, open=state[d] in BAD))
+    return Report(title, org, facts(when, scope), verdict, detail, parts)
+
+
+# ---------------------------------------------------------------- a scan: vulnerabilities and hardening
+def _advisory(r):
+    """An advisory's row taken apart: {'id', 'cvss', 'epss', 'title', 'fixed', 'url', 'status'}."""
+    from core import advisories
+    epss = re.search(r"EPSS (\S+)", r.value or "")
+    title, fixed = advisories.split_fixed(r.message)
+    return {"id": r.check, "cvss": advisories.cvss_of(r.value), "epss": epss.group(1) if epss else "", "title": title, "fixed": fixed,
+            "url": getattr(r, "url", ""), "status": r.status, "device": r.device}
+
+
+def _score(a):
+    return Text("Not scored" if a["cvss"] is None else f"{a['cvss']:g}", bold=True, sub=f"EPSS {a['epss']}" if a["epss"] else "", status=a["status"])
+
+
+def _bundled(advs):
+    """The advisories with the CVEs one Windows build fixes put together when they are many: [an advisory, or (build, [advisories])]."""
+    builds, out = {}, []
+    for a in advs:
+        if a["fixed"].startswith("build "):
+            builds.setdefault(a["fixed"], []).append(a)
+    for a in advs:
+        same = builds.get(a["fixed"], ())
+        if len({x["id"] for x in same}) <= MANY:
+            out.append(a)
+        elif a is same[0]:
+            out.append((a["fixed"], same))
+    return out
+
+
+def _key(a):
+    return (ORDER[a["status"]], a["cvss"] is None, -(a["cvss"] or 0), a["id"])
+
+
+def _scan(results, title, org, when, scope):
+    vuln, hard = {}, {}
+    for d, rows in _by_device(results).items():
+        rules = [r for r in rows if r.check == HARDENING.rstrip(": ") or r.check.startswith(HARDENING)]
+        rest = [r for r in rows if r not in rules]
+        if rules:
+            hard[d] = rules
+        if rest:
+            vuln[d] = rest
+    hot = {d: re.findall(r"CVE-\d{4}-\d+", " ".join(r.message for r in rows if r.check == KEV and r.status == "FAIL")) for d, rows in vuln.items()}
+    advs = {}
+    for d, rows in vuln.items():
+        advs[d] = [_advisory(r) for r in rows if ADVISORY.match(r.check)]
+        for a in advs[d]:
+            a["hot"] = a["id"] in hot[d] or (a["status"] == "FAIL" and (a["cvss"] or 0) < 9)      # (under 9 only CISA's list makes one a FAIL)
+            a["maybe"] = bool(hot[d]) and a["status"] == "FAIL" and not a["hot"] and not a["id"].startswith("CVE-")
+        advs[d].sort(key=_key)
+    state = {d: "N/A" if unconfirmed(rows) and _worst(rows) not in BAD else _worst(rows) for d, rows in vuln.items()}
+    kept = {d: "N/A" if all(r.status == "N/A" for r in rows) else _worst(rows) for d, rows in hard.items()}
+    said, parts, links = [], [], {d: f"#{_anchor(d)}" for d in {**vuln, **hard}
+                                  if advs.get(d) or any(r.check.startswith(HARDENING) for r in hard.get(d, ())) or any(r.status in BAD for r in vuln.get(d, ()))}
+    if vuln:
+        said.append(_vulnerable(vuln, state, hot))
+        parts += _vuln_parts(vuln, advs, state, hot, links)
     if hard:
-        flagged, kept = sum(r.status in ("FAIL", "WARN") for r in hard), sum(r.status == "OK" for r in hard)
-        parts.append(f"hardening: {flagged} of {len(hard)} rules flagged" if flagged else
-                     f"hardening: all {len(hard)} rules kept" if kept == len(hard) else f"hardening: {kept} of {len(hard)} rules kept")
-    return " · ".join(parts)
+        said.append(_hardened(hard, kept))
+        parts += _hard_parts(hard, kept, links, second=bool(vuln))
+    if links:
+        parts.append(Heading("By device"))
+    for d in sorted(links, key=lambda d: (min(ORDER[state.get(d, "N/A")], ORDER[kept.get(d, "N/A")]), d.lower())):
+        worst = min((state.get(d, "N/A"), kept.get(d, "N/A")), key=ORDER.get)
+        parts.append(Section(d, _anchor(d), worst if worst != "N/A" else "", *_device_scan(vuln.get(d, []), advs.get(d, []), hard.get(d, [])), open=worst in BAD))
+    verdict, detail = said[0] if said else ("No results", "")
+    if len(said) > 1:
+        detail = f"{detail} {said[1][0]}. {said[1][1]}".strip()
+    return Report(title, org, facts(when, scope), verdict, detail, parts, landscape=True)
+
+
+def _vulnerable(vuln, state, hot):
+    """(verdict, detail) on the software versions."""
+    n, exploited = len(vuln), sum(bool(h) for h in hot.values())
+    count = {s: sum(v == s for v in state.values()) for s in ORDER}
+    runs = lambda k: f"{k} of {_n(n, 'device')} run{'s' if k == 1 else ''}"
+    unsure = count["N/A"] + count["ERROR"]
+    if exploited:
+        verdict = f"{runs(exploited)} software with a vulnerability attackers are known to use"
+    elif count["FAIL"]:
+        verdict = f"{runs(count['FAIL'])} software with a critical vulnerability"
+    elif count["WARN"]:
+        verdict = f"{runs(count['WARN'])} software with a high-severity vulnerability"
+    elif unsure == n:
+        verdict = "No device could be checked for known vulnerabilities"
+    else:
+        verdict = f"No serious vulnerability is known for the software of {_n(count['OK'], 'device')}"
+    detail = "Known to be used: on CISA's known exploited list. " if exploited else ""
+    return verdict, detail + (f"{_n(unsure, 'device')} could not be checked." if unsure else "")
+
+
+def _vuln_parts(vuln, advs, state, hot, links):
+    count = {s: sum(v == s for v in state.values()) for s in ORDER}
+    parts = [Share([("ERROR", "Scan failed", count["ERROR"]), ("FAIL", "Critical, or known to be exploited", count["FAIL"]), ("WARN", "High severity", count["WARN"]),
+                    ("OK", "Nothing serious known", count["OK"]), ("N/A", "Could not be checked", count["N/A"])])]
+    # one row per advisory, whatever the number of devices it is on
+    found = {}
+    for d in advs:
+        for a in _bundled(advs[d]):
+            if isinstance(a, tuple):
+                serious = [x for x in a[1] if x["status"] in BAD]
+                if serious:
+                    found.setdefault(a[0], []).extend(serious)
+            elif a["status"] in BAD:
+                found.setdefault(a["id"], []).append(a)
+    rows, unsure = [], False
+    for key, same in sorted(found.items(), key=lambda kv: (min(map(_key, kv[1]))[:3], -len({a["device"] for a in kv[1]}), kv[0])):
+        top, on, used = min(same, key=_key), list(dict.fromkeys(a["device"] for a in same)), sum({a["id"]: a["hot"] for a in same}.values())
+        maybe = not used and any(a["maybe"] for a in same)
+        unsure = unsure or maybe
+        bundle = key.startswith("build ")
+        if bundle:
+            ids = list(dict.fromkeys(a["id"] for a in sorted(same, key=_key)))
+            what = Text(f"{_n(len(ids), 'Windows CVE')} fixed by one update", bold=True, sub=", ".join(ids[:3]) + (f" and {len(ids) - 3} more, listed by device" if len(ids) > 3 else ""))
+            seen = Text(f"{used} exploited" if used else "", status="FAIL")
+        else:
+            what, seen = Text(key, url=top["url"], sub=top["title"]), Text("Exploited", status="FAIL") if used else "Possibly" if maybe else ""
+        rows.append(Row([_score(max(same, key=lambda a: a["cvss"] or 0) if bundle else top), seen, what, top["fixed"] or "No fix listed", Text(_n(len(on), "device"), sub=", ".join(on))]))
+    parts += [Heading("What to update", "Each advisory once: first those that are critical (CVSS 9 or more) or known to be exploited, then the rest, by CVSS score."
+                      + (" Possibly: a device it is on has a CVE that is known to be exploited, and the scan does not say which advisory that one is from." if unsure else "")),
+              Table([("CVSS", 8), ("In use", 8), ("Advisory", 42), ("Fixed in", 17), ("Devices", 25)], rows)] if rows else []
+    order = sorted(vuln, key=lambda d: (ORDER[state[d]], -len(hot[d]), -len(advs[d]), d.lower()))
+    rows = []
+    for d in order:
+        version = next((r for r in vuln[d] if r.check == SOFTWARE), None)
+        scores = [a["cvss"] for a in advs[d] if a["cvss"] is not None]
+        found_ = (Meter([(s, sum(a["status"] == s for a in advs[d])) for s in ORDER], f"{len(advs[d]):,}") if advs[d] else
+                  "None known" if state[d] == "OK" else "")
+        used = hot[d]
+        rows.append(Row([Text(d, url=links.get(d, ""), bold=True), Chip(state[d], "Not checked" if state[d] == "N/A" else ""),
+                         display.value(version.value) if version and version.value else "Unknown", found_, f"{max(scores):g}" if scores else "",
+                         ", ".join(used[:3]) + (f" and {len(used) - 3} more" if len(used) > 3 else "") if used or not version or version.status not in ("N/A", "ERROR")
+                         else Text("", sub=version.message)]))
+    return parts + [Heading("Devices"), Table([("Device", 15), ("Status", 10), ("Software version", 20), ("Advisories", 15), ("Worst CVSS", 8), ("Known exploited", 32)], rows)]
+
+
+def _rule(r):
+    return r.check[len(HARDENING):] if r.check.startswith(HARDENING) else r.check
+
+
+def _hardened(hard, kept):
+    """(verdict, detail) on the hardening rules."""
+    could = [d for d in hard if kept[d] != "N/A"]
+    every = [r for d in could for r in hard[d]]
+    fail, warn = [r for r in every if r.status in ("FAIL", "ERROR")], [r for r in every if r.status == "WARN"]
+    on = len({r.device for r in fail})
+    if not could:
+        verdict = "No device's configuration could be checked"
+    elif fail:
+        verdict = f"{on} of {_n(len(could), 'checked device')} {'has' if on == 1 else 'have'} a serious hardening problem"
+    elif warn:
+        verdict = f"No serious hardening problem on {_n(len(could), 'device')}, {_n(len(warn), 'lesser one', 'lesser ones')} to look at"
+    else:
+        verdict = f"{_n(len(could), 'device keeps', 'devices keep')} every hardening rule"
+    missed = len(hard) - len(could)
+    detail = _and([_n(len(fail), "serious finding") if fail else "", _n(len(warn), "lesser one", "lesser ones") if fail and warn else ""])
+    return verdict, " ".join(x for x in (f"{detail}." if detail else "", f"{_n(missed, 'device')} could not be checked." if missed else "") if x)
+
+
+def _hard_parts(hard, kept, links, second):
+    every = [r for d, rows in hard.items() if kept[d] != "N/A" for r in rows]
+    count = {s: sum(r.status == s for r in every) for s in ORDER}
+    share = Share([("ERROR", "Scan failed", count["ERROR"]), ("FAIL", "Serious", count["FAIL"]), ("WARN", "Should be fixed", count["WARN"]), ("OK", "Rule kept", count["OK"]),
+                   ("N/A", "Could not be told", count["N/A"])])
+    parts = ([Heading("Configuration hardening")] if second else []) + ([share] if every else [])
+    rows = []
+    for d in sorted(hard, key=lambda d: (ORDER[kept[d]], -sum(r.status == "FAIL" for r in hard[d]), -sum(r.status == "WARN" for r in hard[d]), d.lower())):
+        got = hard[d]
+        if kept[d] == "N/A":
+            rows.append(Row([Text(d, url=links.get(d, ""), bold=True), Text("Not checked", sub=got[0].message), "", "", ""]))
+            continue
+        n = {s: sum(r.status == s for r in got) for s in ORDER}
+        rows.append(Row([Text(d, url=links.get(d, ""), bold=True), Meter(_parts(got), f"{n['OK']} of {len(got)} kept"), str(n["FAIL"] + n["ERROR"]), str(n["WARN"]), str(n["N/A"])]))
+    parts += [Heading("Devices"), Table([("Device", 20), ("Rules", 44), ("Serious", 11), ("Should be fixed", 12), ("Could not be told", 13)], rows)]
+    broken = {}
+    for r in every:
+        if r.status in BAD:
+            broken.setdefault((r.status, _rule(r)), []).append(r.device)
+    rows = [Row([Chip(s), rule, str(len(on)), ", ".join(on)])
+            for (s, rule), on in sorted(broken.items(), key=lambda kv: (ORDER[kv[0][0]], -len(kv[1]), kv[0][1].lower()))]
+    return parts + ([Heading("What to fix", "Each rule once. What was found on each device is under By device."),
+                     Table([("Status", 9), ("Rule", 45), ("Devices", 8), ("On", 38)], rows)] if rows else [])
+
+
+def _device_scan(vuln, advs, hard):
+    """(note, parts) of one device's section."""
+    version = next((r for r in vuln if r.check == SOFTWARE), None)
+    used = next((r for r in vuln if r.check == KEV and r.status == "FAIL"), None)
+    note = ". ".join(r.message.rstrip(".") for r in (version, used) if r and r.message)
+    parts, bundles, rows = [], [], []
+    for a in _bundled(advs):
+        if isinstance(a, tuple):
+            build, same = a
+            hot = [x["id"] for x in same if x["hot"]]
+            rows.append(Row([Chip(same[0]["status"]), _score(same[0]), Text(f"{len(same):,} CVEs", bold=True, sub=f"{', '.join(hot)} known to be exploited" if hot else ""), build]))
+            bundles.append(Para(f"Fixed in {build}: {', '.join(x['id'] for x in same)}.", muted=True))
+        else:
+            rows.append(Row([Chip(a["status"]), _score(a), Text(a["id"], url=a["url"], sub=a["title"]), a["fixed"] or "No fix listed"]))
+    if rows:
+        parts.append(Table([("Status", 9), ("CVSS", 10), ("Advisory", 59), ("Fixed in", 22)], rows))
+    parts += bundles
+    parts += [Para(f"{r.check}: {r.message}", muted=True) for r in vuln if r is not version and r.check != KEV and not ADVISORY.match(r.check) and r.message]
+    flagged = sorted((r for r in hard if r.status in BAD), key=lambda r: (ORDER[r.status], _rule(r).lower()))
+    if flagged:
+        parts.append(Table([("Status", 9), ("Rule", 38), ("Found", 53)], [Row([Chip(r.status), _rule(r), r.message]) for r in flagged]))
+    untold = [r for r in hard if r.status == "N/A"]
+    if untold:
+        parts.append(Table([("Could not be told", 47), ("Why", 53)], [Row([_rule(r), r.message]) for r in untold]))
+    good = [_rule(r) for r in hard if r.status == "OK"]
+    if good:
+        parts.append(Para(f"Checked and fine: {'; '.join(good)}.", muted=True))
+    return note, parts
+
+
+# ---------------------------------------------------------------- the files
+def report(results, when=None, scope="", title=None, kind=None):
+    """The report of these rows (core/reportdoc.Report)."""
+    when = when or datetime.now().strftime("%Y-%m-%d %H:%M")
+    title = title or db.get_setting("report_title").strip() or "Toner Health Report"
+    return (_scan if kind == SCAN else _health)(results, title, db.get_setting("report_org").strip(), when, scope)
+
 
 def to_html(results, when=None, scope="", title=None, kind=None):
-    when = when or datetime.now().strftime("%Y-%m-%d %H:%M")
-    if scope:
-        when = f"{when} — {scope}"
-    counts = {s: sum(r.status == s for r in results) for s in COLORS}
-    summary = " &nbsp; ".join(
-        f'<span style="background:{COLORS[s]};color:{fg_for(COLORS[s])};padding:2px 8px">{s}: {n}</span>'
-        for s, n in counts.items())
-    problems = sorted((r for r in results if r.status not in ("OK", "N/A")),
-                      key=lambda r: (ORDER[r.status], r.device, r.check))
-    title = title or db.get_setting("report_title").strip() or "Toner Health Report"
-    org = db.get_setting("report_org").strip()
-    org_line = f"<p><b>{escape(org)}</b></p>" if org else ""
-    parts = [f"<h1>{escape(title)}</h1>{org_line}<p>Generated {escape(when)}</p><p>{summary}</p>"]
-    sections = kind == SCAN or db.get_setting("report_include_all")
-    devices = sorted({r.device for r in results})
-    if sections:                                                  # the first page lists every device, each a link to its section
-        parts.append("<h2>Devices</h2><p>" + "<br>".join(
-            f'<a href="#{_anchor(d)}">{escape(d)}</a> &nbsp; {_problems([r for r in results if r.device == d])}' for d in devices) + "</p>")
-    parts.append('<h2 style="page-break-before: always">Needs attention</h2>' +
-                 (_table(problems) if problems else "<p>No problems found.</p>"))
-    if sections:
-        parts.append("<h2>All results by device</h2>")
-        for dev in devices:
-            rows = [r for r in results if r.device == dev]
-            line = f"<p>{escape(_scan_line(rows))}</p>" if kind == SCAN else ""
-            parts.append(f'<h3><a name="{_anchor(dev)}" style="color:#222;text-decoration:none">{escape(dev)}</a></h3>{line}' + _table(rows))
-    css = ("body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#222;font-size:9pt}"
-           "table{border-collapse:collapse;margin-bottom:12px;table-layout:fixed}td,th{border:1px solid #bbb;padding:3px 6px;vertical-align:top;overflow-wrap:anywhere}"
-           "a{color:#1a5fb4}")
-    return f"<html><head><meta charset='utf-8'><title>{escape(title)}</title>" \
-           f"<style>{css}</style></head><body>{''.join(parts)}</body></html>"
+    return reportdoc.html(report(results, when=when, scope=scope, title=title, kind=kind))
+
 
 def save_html(results, path, scope="", when=None, title=None, kind=None):
     with open(path, "w", encoding="utf-8") as f:
         f.write(to_html(results, when=when, scope=scope, title=title, kind=kind))
 
+
 def save_pdf(results, path, scope="", when=None, title=None, kind=None):
-    """Render the HTML report to PDF with Qt (no extra dependencies): A4, landscape for the vulnerability report, 9-point type."""
-    from PySide6.QtCore import QMarginsF, Qt
+    """The report as a PDF, with the wait cursor while it is made (a long one takes a while)."""
+    from PySide6.QtCore import Qt, QThread
     from PySide6.QtGui import QCursor
     from PySide6.QtWidgets import QApplication
-    from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPdfWriter, QTextDocument
-    w = QPdfWriter(path)
-    w.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-    w.setPageOrientation(QPageLayout.Orientation.Landscape if kind == SCAN else QPageLayout.Orientation.Portrait)
-    w.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Unit.Millimeter)
-    doc = QTextDocument()
-    doc.setDefaultFont(QFont("Segoe UI", 9))
-    from PySide6.QtCore import QThread
+    from core import reportpdf
     gui = QApplication.instance() is not None and QThread.currentThread() == QApplication.instance().thread()   # (Send now makes it on a worker thread)
     if gui:
-        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))   # a long report takes a while
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
     try:
-        doc.setHtml(to_html(results, when=when, scope=scope, title=title, kind=kind))
-        doc.print_(w)
+        reportpdf.save(report(results, when=when, scope=scope, title=title, kind=kind), path)
     finally:
         if gui:
             QApplication.restoreOverrideCursor()

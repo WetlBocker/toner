@@ -1262,8 +1262,11 @@ class HistoryTab(QWidget):
     # ---------- reports
     def report_rows(self):
         """Every result the checks table holds, device by device in its order, as the report writers take them (Global: another organization's device
-        named with it)."""
-        return [Result(db.label_org(r["device"]), r["check_name"], r["status"], r["value"] or "", r["message"] or "") for r in self.model.rows]
+        named with it), each with the time of its run (`at`): a range holds many runs."""
+        out = [Result(db.label_org(r["device"]), r["check_name"], r["status"], r["value"] or "", r["message"] or "") for r in self.model.rows]
+        for r, row in zip(out, self.model.rows):
+            r.at = row["t"]
+        return out
 
     def report_date(self):
         return self.range.describe()

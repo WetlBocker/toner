@@ -399,14 +399,10 @@ S.QDesktopServices.openUrl = lambda *a: None
 tab.export("HTML report", "HTML (*.html)", S.reports.save_html, True)
 html = open(out, encoding="utf-8").read()
 check("Export writes what is shown, under its own title", "<h1>Toner Vulnerability Report</h1>" in html and "cisco-sa-iosxe-webui-privesc-j22SaA4z" in html and "CVE-2024-1111" in html and "Global" in html)
-check("the first page lists every device as a link to its section, then a page break before Needs attention", '<a href="#dev-c9300">c9300</a>' in html and '<a href="#dev-edge-fw">edge-fw</a>' in html
-      and '<a name="dev-c9300"' in html and 'page-break-before: always">Needs attention' in html and html.index("#dev-c9300") < html.index("Needs attention") < html.index('name="dev-c9300"'))
-check("each device's section starts with its version, advisories and CISA line", "<p>Version 17.09.04a · 3 advisories (1 FAIL, 1 WARN) · on CISA&#x27;s known exploited list</p>" in html
-      and "<p>Version v7.2.5 · 1 advisory (1 WARN)</p>" in html, [l[:80] for l in html.split("<p>") if l.startswith("Version")])
+check("every device is listed with a link to its own section, after what to update", '<a href="#dev-c9300">c9300</a>' in html and '<a href="#dev-edge-fw">edge-fw</a>' in html
+      and 'id="dev-c9300"' in html and html.index("<h2>What to update") < html.index("<h2>Devices") < html.index("#dev-c9300") < html.index('id="dev-c9300"'))
 check("the report links each advisory id to its page", '<a href="https://nvd.nist.gov/vuln/detail/CVE-2024-1111">CVE-2024-1111</a>' in html
       and '<a href="https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/cisco-sa-dhcp-dos-abc">cisco-sa-dhcp-dos-abc</a>' in html, [l for l in html.split("<td>") if "CVE-2024-1111" in l][:2])
-check("...and the hardening part once rules ran", S.reports._scan_line([Result("x", "Hardening: Telnet allowed on VTY lines", "FAIL", "", "m"), Result("x", "Hardening: No NTP server", "OK", "", "not found")]) == "Version unknown · hardening: 1 of 2 rules flagged")
-check("only the Status cell is coloured, and Message gets the widest column", html.count('bgcolor="#ffcdd2"') == html.count("<b>FAIL</b>") and '<th width="42%"' in html and '<td bgcolor' not in html.replace('<td bgcolor="#ffcdd2"><font', "").replace('<td bgcolor="#fff3b0"><font', "").replace('<td bgcolor="#c8e6c9"><font', "").replace('<td bgcolor="#e0e0e0"><font', ""))
 pdf = os.path.join(SP, "scan.pdf")
 S.reports.save_pdf(tab.shown_rows(), pdf, scope="Global", title="Toner Vulnerability Report", kind=S.reports.SCAN)
 raw = open(pdf, "rb").read()
@@ -471,16 +467,16 @@ print("== the report and the list do not read unknown as clean")
 R = S.reports
 na_sw = Result("w1", A.SOFTWARE, "N/A", "Microsoft Windows 10 Pro (build 19041.1000)", A.COULD_NOT_CONFIRM)
 hard_na = [Result("w1", "Hardening: SMBv1 on", "N/A", "", "x"), Result("w1", "Hardening: UAC off", "N/A", "", "x")]
-check("the front page does not say 'all OK' for a device whose version is N/A: it gives the version row's message", R._problems([na_sw] + hard_na) == A.COULD_NOT_CONFIRM
-      and R._problems([Result("w1", A.SOFTWARE, "OK", "v", "m")]) == "all OK" and R._problems([na_sw, Result("w1", "x", "FAIL", "", "m")]) == "1 FAIL")
-check("...and the device's line counts only OK rules as kept", R._scan_line([na_sw] + hard_na) == "Version Microsoft Windows 10 Pro (build 19041.1000) · hardening: 0 of 2 rules kept"
-      and R._scan_line([Result("w", A.SOFTWARE, "OK", "1", "m"), Result("w", "Hardening: a", "OK", "", ""), Result("w", "Hardening: b", "OK", "", "")]).endswith("hardening: all 2 rules kept")
-      and R._scan_line([Result("w", "Hardening: a", "OK", "", ""), Result("w", "Hardening: b", "N/A", "", "")]).endswith("hardening: 1 of 2 rules kept"), R._scan_line([na_sw] + hard_na))
 page = R.to_html([na_sw] + hard_na, kind=R.SCAN)
-check("the Devices list of the HTML report shows that message", f'w1</a> &nbsp; {A.COULD_NOT_CONFIRM}' in page and "all OK" not in page, page[page.index("<h2>Devices"):][:200])
+check("a device whose version is N/A is 'Not checked', with the version row's message, and not counted as clean", "No device could be checked for known vulnerabilities" in page
+      and ">Not checked</span>" in page and A.COULD_NOT_CONFIRM in page and "None known" not in page and "Nothing serious known" not in page, page[page.index("<main"):][:600])
+only_na = R.report([Result("w1", "Hardening", "N/A", "", "No configuration backup to read.")], kind=R.SCAN)
+check("...nor is one whose configuration could not be read", only_na.verdict == "No device's configuration could be checked" and only_na.detail == "1 device could not be checked.", (only_na.verdict, only_na.detail))
+page = R.to_html([Result("w", A.SOFTWARE, "OK", "1", "m"), Result("w", "Hardening: a", "OK", "", ""), Result("w", "Hardening: b", "N/A", "", "")], kind=R.SCAN)
+check("only OK rules count as kept", "1 of 2 kept" in page)
 fg_rows = [Result("fg", A.SOFTWARE, "WARN", "7.6.5", "FortiOS 7.6.5, 1 advisory"), Result("fg", "FG-IR-26-182", "WARN", "CVSS 7.5", "Title. Fixed in 7.6.9.")]
-check("a FortiGate advisory (FG-IR-) is counted, not 'no known advisories'", R._scan_line(fg_rows) == "Version 7.6.5 · 1 advisory (1 WARN)"
-      and "no known advisories" in R._scan_line([Result("fg", A.SOFTWARE, "OK", "7.6.5", "m")]) and display.check_name("FG-IR-26-182") == "FG-IR-26-182")
+page = R.to_html(fg_rows, kind=R.SCAN)
+check("a FortiGate advisory (FG-IR-) is listed, not 'None known'", "FG-IR-26-182" in page and "7.6.9" in page and "None known" not in page and display.check_name("FG-IR-26-182") == "FG-IR-26-182")
 seen = []
 from PySide6.QtWidgets import QApplication as _QA
 _set, _restore = _QA.setOverrideCursor, _QA.restoreOverrideCursor
