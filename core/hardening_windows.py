@@ -238,6 +238,35 @@ def tls(o, plat, masked):
     return _out(bad, unread, f"{', '.join(bad)} on: set Enabled to 0 under " + " and ".join(f"SCHANNEL\\Protocols\\{v}\\Server" for v in bad))
 
 
+def _dc(o):
+    """None on a domain controller, else the N/A answer: another computer is not asked, and one that did not say cannot be told."""
+    from core import hardening
+    return None if o.get("dc") is True else ("na", hardening.NOT_HERE) if o.get("dc") is False else _na()
+
+
+def ldap_signing(o, plat, masked):
+    if _dc(o):
+        return _dc(o)
+    v, enforce, build = _reg(o, "LdapServerIntegrity"), _reg(o, "LdapServerEnforce"), _build(o)
+    if v == 2:
+        return None
+    if v is UNREAD or build is None:
+        return _na()
+    if build >= KEEP:                              # Server 2025: its enforcement setting comes first, and with neither set signing is required
+        if enforce == 1 or (enforce is None and v is None):
+            return None
+        if enforce is UNREAD:
+            return _na()
+    return f"LDAPServerIntegrity is {'not set' if v is None else v}: set Domain controller: LDAP server signing requirements to Require signing"
+
+
+def spooler(o, plat, masked):
+    if _dc(o):
+        return _dc(o)
+    v = _reg(o, "SpoolerStart")                    # not set: the service is not installed
+    return _na() if v is UNREAD else None if v in (4, None) else "The Print Spooler service is on: set it to Disabled on domain controllers"
+
+
 RULES = [
     ("win smb1", "SMBv1 on", FAIL, smb1),
     ("win smb signing", "SMB signing not required", WARN, smb_signing),
@@ -257,4 +286,6 @@ RULES = [
     ("win audit changes", "Change auditing incomplete", WARN, audit_changes),
     ("win defender", "Defender real-time protection off", FAIL, defender),
     ("win tls", "TLS 1.0 or 1.1 on", WARN, tls),
+    ("win ldap signing", "LDAP signing not required", WARN, ldap_signing),
+    ("win spooler", "Print Spooler on", WARN, spooler),
 ]
