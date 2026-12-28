@@ -94,7 +94,7 @@ check("a token from before is found by going through the files", agents.token_ow
 print("== old tokens are replaced as their agents report")
 db.set_setting("agent_enabled", True); db.set_setting("agent_port", 0); db.set_setting("agent_bind", "127.0.0.1"); agents.apply()
 port = agents.status()["port"]
-ctx = ssl.create_default_context(); ctx.minimum_version = ssl.TLSVersion.TLSv1_2; ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 def post(token, version=agents.AGENT_VERSION, **data):
     """(status, answer) of one report. version None: a script from before agents said their version."""
     h = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
@@ -175,7 +175,8 @@ import socket
 def during(token, change):
     """Send the headers of a report, let `change` happen, then send the rest: (status, answer)."""
     body = json.dumps({"computer": "PC", "cpu": 5}).encode()
-    s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), 10))
+    tls = ssl.create_default_context(); tls.minimum_version = ssl.TLSVersion.TLSv1_2; tls.check_hostname = False; tls.verify_mode = ssl.CERT_NONE
+    s = tls.wrap_socket(socket.create_connection(("127.0.0.1", port), 10))
     s.sendall((f"POST /report HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nX-Toner-Agent: {agents.AGENT_VERSION}\r\n"
                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body[:5])
     time.sleep(0.3); change(); s.sendall(body[5:])
