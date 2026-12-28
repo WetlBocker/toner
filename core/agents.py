@@ -15,6 +15,7 @@ before that has no number and is looked for in every file, until the agent's nex
 that moves to another organization leaves a note in the file it left (agent_moved), so its agent is let in and given a
 token with the new number.
 """
+import errno
 import hashlib
 import hmac
 import http.server
@@ -25,11 +26,12 @@ import secrets
 import socket
 from core.sqldb import sqlite3
 import ssl
+import subprocess
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from core import audit, db, paths, sealedfile, sqldb, tlsverify, winmon
+from core import audit, db, paths, platforms, sealedfile, sqldb, tlsverify, winmon
 from core.version import VERSION
 from core import quiet
 
@@ -873,7 +875,7 @@ class Receiver:
     def __init__(self, port, bind="0.0.0.0"):
         self.port, self.bind = int(port), bind
         self.accepted = self.rejected = 0
-        self.error = ""
+        self.error, self.reserved = "", False
         self.httpd = None
         self.thread = None
 
@@ -919,11 +921,47 @@ def _configured_port():
     return DEFAULT_PORT if value in (None, "") else int(value)
 
 
+def reserved_range(port):
+    """(first, last) of the block of ports Windows keeps for itself that `port` is in, else None. Hyper-V, WSL and Docker have it reserve
+    blocks of 100, which can move at each restart. One an administrator made (marked *) stops no program, so it does not count."""
+    if not platforms.WINDOWS:
+        return None
+    try:
+        out = subprocess.run(["netsh", "interface", "ipv4", "show", "excludedportrange", "protocol=tcp"], capture_output=True, timeout=5,
+                             creationflags=platforms.NO_WINDOW).stdout.decode("ascii", "replace")     # (its headings are translated, its numbers are not)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for first, last in re.findall(r"^[ \t]*(\d+)[ \t]+(\d+)[ \t]*\r?$", out, re.M):
+        if int(first) <= port <= int(last):
+            return int(first), int(last)
+    return None
+
+
+def keep_port_commands(port):
+    """What makes Windows let go of the port and never reserve it again (PowerShell, as an administrator)."""
+    return ("net stop winnat\n"
+            f"netsh interface ipv4 add excludedportrange protocol=tcp startport={port} numberofports=1 store=persistent\n"
+            "net start winnat\n")
+
+
+def _why_not(e, port):
+    """(what to say, whether Windows has reserved the port) when the receiver could not start."""
+    code = getattr(e, "winerror", None) or getattr(e, "errno", None)
+    if code == 10013:                                       # Windows says "forbidden by its access permissions", which is about neither accounts nor rights
+        block = reserved_range(port)
+        if block:
+            return f"Windows has reserved ports {block[0]} to {block[1]} for itself (Hyper-V, WSL or Docker), so no program can use port {port}.", True
+        return f"Windows does not let Toner use port {port}. Another program is probably using it, or security software blocks it.", False
+    if code in (10048, errno.EADDRINUSE):
+        return f"Another program is already using port {port}.", False
+    return f"{type(e).__name__}: {e}", False
+
+
 def status():
-    """{'running', 'port', 'error', 'accepted', 'rejected'}"""
+    """{'running', 'port', 'error', 'reserved', 'accepted', 'rejected'}. reserved: Windows keeps the port for itself."""
     r = _receiver
     return {"running": running(), "port": r.port if running() else _configured_port(),
-            "error": r.error if r else "", "accepted": r.accepted if r else 0, "rejected": r.rejected if r else 0}
+            "error": r.error if r else "", "reserved": bool(r and r.reserved), "accepted": r.accepted if r else 0, "rejected": r.rejected if r else 0}
 
 
 def stop():
@@ -948,7 +986,7 @@ def apply():
     try:
         r.start()
     except Exception as e:
-        r.error = f"{type(e).__name__}: {e}"
+        r.error, r.reserved = _why_not(e, port)
         _receiver = r
         return r.error
     _receiver = r

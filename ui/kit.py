@@ -655,6 +655,21 @@ class SettingGroup(QWidget):
             self.setVisible(not first)
 
 
+class _Column(QVBoxLayout):
+    """The rows of a form that stops growing at `widest`. A wider parent asks how tall it is at the parent's own width, where fewer lines
+    wrap than in the width the form gets, and then cuts off the last line; so the answer is for the width it gets."""
+
+    def __init__(self, widget, widest):
+        super().__init__(widget)
+        self.widest = widest
+
+    def heightForWidth(self, width):
+        return super().heightForWidth(min(width, self.widest))
+
+    def minimumHeightForWidth(self, width):
+        return super().minimumHeightForWidth(min(width, self.widest))
+
+
 class CardForm(QWidget):
     """A page of settings in cards, filled like a QFormLayout: section("Stored data") starts a card, addRow("Keep run history", box) adds
     a row to it. add() is addRow with the explanation under the name. A tick box or a Switch is named by its own words; a note without a
@@ -675,7 +690,7 @@ class CardForm(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.lay = QVBoxLayout(self)
+        self.lay = _Column(self, self.WIDEST)
         self.lay.setContentsMargins(0, 0, 0, 0)
         self.lay.setSpacing(SPACE["page"])
         self.setMaximumWidth(self.WIDEST)
