@@ -169,7 +169,7 @@ class Daemon:
         self.log = log
         self.stop_event = threading.Event()
         self.did = []
-        self.jobs = jobs.Engine(log=log, done=lambda org, kind, results, _names: self.did.append((kind, len(results) if kind != "topology" else org)),
+        self.jobs = jobs.Engine(log=log, done=lambda org, kind, results, *_: self.did.append((kind, len(results) if kind != "topology" else org)),
                                 topology=True, who="service")
 
     next_checks = property(lambda self: self.jobs.next_at(db.GLOBAL, "checks"))

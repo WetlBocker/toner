@@ -35,7 +35,7 @@ def dev(name, org, vendor="cisco"):
     db.save_device(dict(name=name, vendor=vendor, host="10.0.0.1", port=0, platform="cisco_ios", username="u", site="default", verify_ssl=0, ha_expected=0, enabled=1, location="", details="", folder_id=None, org=org))
 def within(org, fn, *a, **k):
     with db.within(org): return fn(*a, **k)
-def until(cond, seconds=8):
+def until(cond, seconds=30):
     end = time.monotonic() + seconds
     while not cond() and time.monotonic() < end: QTest.qWait(10)
     return bool(cond())
@@ -106,6 +106,28 @@ s = scheduler.Schedules(Part(), Part(), Part()); s.DELAY = 0.01; s.apply(); s.as
 QTest.qWait(200); check("while the service has the schedules, the request waits for it in the file", not ran and within(ids["Fine"], jobs.glance)["state"] == "waiting"); s.shutdown()
 service.owns_schedule = mine
 srv = service.Daemon(log=lambda m: None); srv.tick(); check("...which runs it", ran == [(ids["Fine"], [], False)], ran)
+
+print("== the whole window")
+import app as A
+from core import notify
+for o in ids.values(): within(o, jobs.put, "checks", since=0, last=0, good=0, asked=0)
+scheduler.Schedules.DELAY = 0.01
+real_run = service.run_checks
+def one_fails(groups=None, on_result=None, **k):
+    res = [Result("sw", "ha", "FAIL", "", "not in sync", org=db.target())]; db.save_run(res); orgsummary.after_run([db.target()]); return res
+service.run_checks = one_fails; sent = []; notify.process_run = lambda results, ran, scheduled, **k: sent.append((ran, scheduled))
+wrong = []; _sys.excepthook = lambda kind, value, tb: wrong.append(f"{kind.__name__}: {value}")
+A.Main.GLOBAL_WAIT = 100
+w = A.Main(); w.show(); until(lambda: w.scheduler.engine._looked)
+w.dashboard.check_orgs.emit([ids["New"]]); w.tabs.org.setCurrentIndex(w.tabs.org.findData(ids["New"]))
+check("(the organization is picked while it is being checked)", db.home() == ids["New"])
+check("Check organizations says so and raises nothing", until(lambda: sent) and not wrong, wrong)
+check("...and alerts as a run by hand", sent == [(["sw"], False)], sent)
+check("the organization being looked at shows what was found", until(lambda: any(r.status == "FAIL" for r in w.results.results) and w.dashboard.names), [(r.device, r.status) for r in w.results.results])
+s = w.scheduler; s.engine.stop(0); noted = []; s.engine.note = lambda *a: noted.append(a)
+w.results.progress.emit(3, 100)
+check("a run by hand is not taken for the schedule's progress", noted == [], noted)
+w.close(); db.set_home(0); service.run_checks = real_run
 
 print("== the number at once")
 pg = AutomationPage(); pg.load()

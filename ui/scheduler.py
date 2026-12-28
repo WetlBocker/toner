@@ -54,18 +54,23 @@ def start_topology(tab, desktop=None):
 
 
 class _Rest(Thread):
-    """Jobs still going when the window has closed, so that Toner knows of them as it ends (core.threads.leave)."""
+    """Jobs still going when the window has closed, so that Toner knows of them as it ends (core.threads.leave), and so that the next
+    sign-in doesn't start the same ones again beside them. sections: [(organization, kind, worker)] of those in a section."""
 
-    def __init__(self, engine):
+    def __init__(self, engine, sections):
         super().__init__()
-        self.engine = engine
+        self.engine, self.sections = engine, sections
 
     def run(self):
+        for org, kind, worker in self.sections:
+            worker.wait()
+            self.engine.release(org, kind)
         self.engine.drain()
 
 
 class Schedules(QObject):
-    background_done = Signal(list, list)              # another organization's checks or backups: results, device names, for the alerts
+    background_done = Signal(int, list, list, bool)   # checks or backups in the background: organization, results, device names, whether
+                                                      # they were on schedule (not asked for by hand), for the alerts
     scanned = Signal()                                # an organization's scheduled scan has ended
     asked = Signal(list)                              # these organizations' files now hold a request
     looked = Signal()                                 # the schedules were just read: the next run may be another
@@ -79,7 +84,7 @@ class Schedules(QObject):
         self._sections = {}                           # kind -> (engine, organization, worker) of what runs in a section
         self._take.connect(self._run_here)
         self.looked.connect(self._shown)
-        results.progress.connect(lambda done, total: self.engine and self.engine.note(db.home(), "checks", done, total))
+        results.progress.connect(self._along)
 
     def apply(self):
         """Start, or look at the settings again now."""
@@ -138,19 +143,26 @@ class Schedules(QObject):
         ended = engine.stop(seconds)
         engine.done = engine.here = None              # one that is still going has no window left to tell
         self.loop.join(5)
-        if not ended:
-            _Rest(engine).start()
+        left = [(org, kind, worker) for kind, (_e, org, worker) in self._sections.items() if worker.isRunning()]
+        self._sections = {}
+        for org, kind in engine.in_window():
+            if (org, kind) not in [x[:2] for x in left]:
+                engine.release(org, kind)
+        if left or not ended:
+            _Rest(engine, left).start()
+        if TopologyJob.current is not None:
+            TopologyJob.current.wait(int(seconds * 1000))
 
     # ---------------------------------------------------------------- from the engine's threads
     def _here(self, org, kind, groups):
         self._take.emit(org, kind, groups)
         return True
 
-    def _done(self, org, kind, results, names):
+    def _done(self, org, kind, results, names, asked):
         if kind == "scan":
             self.scanned.emit()
         else:
-            self.background_done.emit(results, names)
+            self.background_done.emit(org, results, names, not asked)
 
     # ---------------------------------------------------------------- on the window's
     def _run_here(self, org, kind, groups):
@@ -160,7 +172,11 @@ class Schedules(QObject):
         if org != db.home() or section.running():     # another organization was picked just now, or a run by hand is going: a backup is
             engine.ended(org, kind, None if org != db.home() or kind == "backup" else False)      # tried again soon, checks wait for the next time
             return
-        section.start_scheduled(groups)
+        try:
+            section.start_scheduled(groups)
+        except Exception:
+            engine.ended(org, kind, False)
+            raise
         if not section.running():                     # it has no device to run on
             engine.ended(org, kind, True)
             return
@@ -168,6 +184,12 @@ class Schedules(QObject):
         section.worker.finished.connect(self._section_ended)      # (after the section's own, which stores the results)
         if section.worker.isFinished():               # so quick that the signal may have gone before
             self._section_ended()
+
+    def _along(self, done, total):
+        """The Results section's progress, when what it runs is the schedule's (not a run by hand)."""
+        engine, org, worker = self._sections.get("checks", (None, 0, None))
+        if engine is not None and worker is self.results.worker:
+            engine.note(org, "checks", done, total)
 
     def _section_ended(self):
         for kind, (engine, org, worker) in list(self._sections.items()):

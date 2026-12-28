@@ -1,7 +1,10 @@
 """Scans on a schedule (Settings > Scanning > Scan automatically): one schedule for every organization, a job for each (core/jobs.py)."""
+import logging
 from datetime import datetime
 
 from core import advisories, audit, db, jobs, periods, service
+
+log = logging.getLogger(__name__)
 
 
 def scan_due(now=None):
@@ -29,12 +32,15 @@ def begin(now=None, who=None):
         db.set_setting("scan_last", (now or datetime.now()).strftime(periods.FMT))
     orgs, count = [], 0
     for org in [db.GLOBAL] + [o["id"] for o in db.org_rows() if not o["archived"]]:
-        with db.within(org):
-            n = len(devices())
-            if n:
-                jobs.ask("scan")
-                orgs.append(org)
-                count += n
+        try:
+            with db.within(org):
+                n = len(devices())
+                if n:
+                    jobs.ask("scan")
+                    orgs.append(org)
+                    count += n
+        except Exception:                                    # its file can't be read: the others are scanned all the same
+            log.exception("organization %s could not be asked for a scan", org)
     if orgs:
         with db.within(db.GLOBAL):
             audit.log("scan", f"{count} device(s)" + (f" ({who})" if who else ""), who=who)

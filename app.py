@@ -964,11 +964,12 @@ class Main(QMainWindow):
     def on_run_finished(self):
         self.notifier.handle_run(self.results.results, self.results.last_ran, self.results.last_scheduled)
 
-    def on_background_run(self, results, ran):
-        """Another organization's scheduled checks or backups finished (stored already): alert, and refresh what Global shows."""
+    def on_background_run(self, org, results, ran, scheduled=True):
+        """An organization's checks or backups finished in the background (stored already): alert, and refresh what shows them, which is
+        Global, or the organization itself when it is the one being looked at (Check organizations, then a click on its row)."""
         if results:
-            self.notifier.handle_run(results, ran, True)
-        if db.everything():                            # many organizations finishing together: one refresh, a moment after the first
+            self.notifier.handle_run(results, ran, scheduled)
+        if db.everything() or org == db.home():         # many organizations finishing together: one refresh, a moment after the first
             if getattr(self, "_global_timer", None) is None:
                 self._global_timer = QTimer(self)      # the window's own timer (it goes with the window)
                 self._global_timer.setSingleShot(True)
@@ -979,12 +980,11 @@ class Main(QMainWindow):
     GLOBAL_WAIT = 3000                                 # ms
 
     def _refresh_global(self):
-        if db.everything():
-            self.results.load_stored() if self.results.stored else None
-            self.inventory.update_values()
-            self.dashboard.refresh()
-            self.history.refresh()
-            self.update_headers()
+        self.results.load_stored() if self.results.stored or not db.everything() else None
+        self.inventory.update_values()
+        self.dashboard.refresh()
+        self.history.refresh()
+        self.update_headers()
 
     def on_backup_finished(self, results, ran, scheduled):
         """Backups are recorded in history and run through the same alerting as health checks."""
@@ -995,6 +995,7 @@ class Main(QMainWindow):
         self.notifier.handle_run(results, ran, scheduled)
 
     def _orgs_asked(self, asked):
+        from ui.toast import toast
         toast(self, f"{len(asked)} organization{'s' if len(asked) != 1 else ''} will be checked. The list shows how far each one is.")
         self.dashboard.org_board.look(asked)
 
@@ -1185,6 +1186,8 @@ class Main(QMainWindow):
         self.scanning.shutdown()
         self.dashboard.org_board.shutdown()    # the organizations' summaries still being worked out wait for the next start
         self.scheduler.shutdown()
+        if getattr(self, "_global_timer", None) is not None:
+            self._global_timer.stop()
         agents.stop()
         demarc.stop()
         if not self._signing_out:

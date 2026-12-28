@@ -98,8 +98,8 @@ def _thread(work):
 
 class Engine:
     """log(text): a line for the log. spawn(work): run it on a thread of its own. here(org, kind, groups): the window runs this one
-    itself (it is the organization being looked at) and says ended() after it. done(org, kind, results, names): a job has ended, on
-    its thread. alerts: send them (the window sends its own, from done). topology: run the discoveries that are due as well.
+    itself (it is the organization being looked at) and says ended() after it. done(org, kind, results, names, asked): a job has
+    ended, on its thread; asked: somebody asked for it, so it alerts as a run by hand. alerts: send them (the window sends its own, from done). topology: run the discoveries that are due as well.
     hold(): True keeps a scan round from starting. who: the name in the audit log."""
 
     def __init__(self, log=log.info, spawn=_thread, here=None, done=None, alerts=True, topology=False, hold=lambda: False, who=None):
@@ -110,6 +110,7 @@ class Engine:
         self._running, self._told = {}, {}                   # (organization, kind) -> [done, total]; what the file says of it
         self._mine = {}                                      # the same for those the window runs itself
         self._over = []                                      # of those, the ended ones still to be written down
+        self._lately = set()                                 # what has ended since this look began: it may have read the file before that
         self._next = {}                                      # (organization, kind) -> when the next is due
         self._shift = 0.0                                    # a test's clock, against the real one
         self._ours, self._first, self._looked, self._stopping = False, True, False, False
@@ -138,11 +139,27 @@ class Engine:
                     jobs[org, kind] = [done, total]
 
     def ended(self, org, kind, ok):
-        """The window has run this one. ok False: it could not, and waits for the next time; None: it could not, and is still due."""
+        """The window has run this one. ok False: it could not, and waits for the next time; None: it could not, and is still due (the
+        next look tries again, not this moment: what is in its way may last)."""
+        with self._change:
+            if (org, kind) in self._mine:
+                self._over.append((org, kind, self._told[org, kind][0], ok))
+            self.release(org, kind)
+        if ok is not None:
+            self.wake()
+
+    def release(self, org, kind):
+        """This one is not in the window any more, however it ended."""
         with self._change:
             if self._mine.pop((org, kind), None) is not None:
-                self._over.append((org, kind, self._told.pop((org, kind))[0], ok))
-        self.wake()
+                self._told.pop((org, kind), None)
+                self._lately.add((org, kind))
+                with _busy_lock:
+                    _busy.discard((db.base_path(), org, kind))
+
+    def in_window(self):
+        with self._change:
+            return list(self._mine)
 
     # ------------------------------------------------------------ the loop
     def run(self, stop, poll=POLL, after=None):
@@ -185,6 +202,8 @@ class Engine:
         now = now or datetime.now()
         at = now.timestamp()
         self._shift = at - time.time()
+        with self._change:
+            self._lately.clear()                             # (first: what ends from here on is not started again by this look)
         self._write_over()
         ours = service.owns_schedule()
         orgs = [db.GLOBAL] + [o["id"] for o in db.org_rows() if not o["archived"]]
@@ -256,7 +275,7 @@ class Engine:
         return joined
 
     def _known(self, key):
-        return key in self._running or key in self._mine or any((o, k) == key for _a, _d, _n, o, k in self._queue)
+        return key in self._running or key in self._mine or key in self._lately or any((o, k) == key for _a, _d, _n, o, k in self._queue)
 
     def _leave(self, org, kind):
         with self._change:
@@ -287,13 +306,18 @@ class Engine:
             if self._stopping or self._known((org, kind)) or (db.base_path(), org, kind) in _busy:
                 return []
             if groups is not None:
-                self._mine[org, kind] = [0, 0]
+                self._mine[org, kind], self._told[org, kind] = [0, 0], (at, 0, 0)
+                with _busy_lock:
+                    _busy.add((db.base_path(), org, kind))
         if groups is None:
             put(kind, last=at, good=at)
             return []
-        put(kind, state="running", owner=self.owner, started=at, done=0, total=0)
-        self._told[org, kind] = (at, 0, 0)
-        self.here(org, kind, groups)
+        try:
+            put(kind, state="running", owner=self.owner, started=at, done=0, total=0)
+            self.here(org, kind, groups)
+        except Exception:                                    # (a full disk, say) it is still due
+            self.release(org, kind)
+            raise
         return [(org, kind)]
 
     @staticmethod
@@ -343,11 +367,19 @@ class Engine:
             for key, n in along:
                 self._told[key] = (self._told[key][0], *n)
         for org, kind in waits:
-            self._in(org, lambda: self._waits(org, kind))
+            self._in(org, lambda: self._waits(kind))
+            with self._change:
+                waits_on = any(q[3:] == (org, kind) for q in self._queue)
+            if not waits_on:                                 # it began meanwhile, and may even have ended
+                self._in(org, lambda: self._waits_not(kind))
         for (org, kind), n in along:
             self._in(org, lambda: self._along(kind, n))
 
-    def _waits(self, org, kind):
+    def _waits_not(self, kind):
+        with db.connect() as c:
+            c.execute("UPDATE jobs SET state='', owner='' WHERE kind=? AND state='waiting' AND owner=?", (kind, self.owner))
+
+    def _waits(self, kind):
         with db.connect() as c:                              # (it may have begun meanwhile)
             c.execute("INSERT OR IGNORE INTO jobs(kind) VALUES (?)", (kind,))
             c.execute("UPDATE jobs SET state='waiting', owner=? WHERE kind=? AND state=''", (self.owner, kind))
@@ -384,7 +416,7 @@ class Engine:
                 self._in(org, lambda: self._close(kind, started, ok, said, asked))
             try:
                 if self.done and ok:
-                    self.done(org, kind, results, names)
+                    self.done(org, kind, results, names, asked)
             except Exception:
                 log.exception("organization %s: what follows its %s failed", org, kind)
             self._gone(org, kind)
@@ -397,6 +429,7 @@ class Engine:
         with self._change:
             self._running.pop((org, kind), None)
             self._told.pop((org, kind), None)
+            self._lately.add((org, kind))
             with _busy_lock:
                 _busy.discard((db.base_path(), org, kind))
             self._change.notify_all()

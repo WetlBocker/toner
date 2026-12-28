@@ -122,6 +122,7 @@ check("nothing was raised", raised == [], raised)
 started.clear(); raised.clear()
 scheduler.Schedules.DELAY = 0.05
 
+from PySide6.QtCore import QThread, Signal
 print("== a scheduled scan still running at sign-out")
 scanned = []
 scansched.devices = lambda: [{"name": "c1", "org": 0}]
@@ -151,8 +152,33 @@ sign_out(win); held.set(); spin(0.5)
 check("it ends on its own, tells no window and raises nothing", finished == [acme] and not raised and not told and not rest(), (finished, raised, told))
 service.own_devices = real_own
 
+print("== a scheduled run in a section, still going when the window closes")
+from ui.results import ResultsTab
+real_shutdown = ResultsTab.shutdown; ResultsTab.shutdown = lambda self: None      # (its half a minute is over)
+held, running = threading.Event(), []
+class Held(threads.Thread):
+    batch = Signal(list); check = Signal(str, str)
+    def run(self): running.append(1); held.wait(10); running.pop()
+results.ResultsTab._worker = lambda self, devices: Held()
+def due():
+    with db.within(0): jobs.put("checks", since=1.0, last=1.0, good=1.0, state="")
+due(); db.set_home(0); win = window(); engine = looked(win); spin(0.3)
+check("(it runs in Results)", len(running) == 1 and win.results.running() and engine.active() == [(0, "checks")], (running, engine.active()))
+sign_out(win); win = window(); engine2 = looked(win); spin(0.5)
+check("the next sign-in does not start it again beside the first", len(running) == 1 and not win.results.running(), running)
+held.set(); spin(0.5); engine2.step(); spin(0.3)
+check("...but once that one has ended, as nothing of it was kept", win.scheduler._sections or not engine2.active(), engine2.active())
+ResultsTab.shutdown = real_shutdown
+sign_out(win); results.ResultsTab._worker = no_run("health checks")
+
+print("== a topology discovery still going when the window closes")
+class Slowly(threads.Thread):
+    def run(self): time.sleep(0.5)
+scheduler.TopologyJob.current = job = Slowly(); job.start()
+win = window(); sign_out(win)
+check("is waited for", not job.isRunning()); scheduler.TopologyJob.current = None
+
 print("== a health-check run and a scan started by hand, still going at sign-out")
-from PySide6.QtCore import QThread, Signal
 ended = []
 class Slow(QThread):                                 # a run that takes a while and reaches no device
     batch = Signal(list); check = Signal(str, str)

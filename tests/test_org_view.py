@@ -291,7 +291,7 @@ refreshed = []
 real_refresh = d.refresh
 d.refresh = lambda *a: (refreshed.append(1), real_refresh())[1]
 for _ in range(10):                                      # ten organizations finish their scheduled checks together
-    w.on_background_run([], [])
+    w.on_background_run(1, [], [])
 check("Global is not refreshed once per organization as each finishes", refreshed == [])
 QTest.qWait(w.GLOBAL_WAIT + 300)
 check("...but once, a moment after the first", refreshed == [1], refreshed)

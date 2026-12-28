@@ -17,7 +17,7 @@ def check(name, cond, extra=""):
     global ok, bad
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
-from core import advisories, jobs, orgs, service
+from core import advisories, jobs, orgs, scansched, service
 from drivers.base import Result
 
 print("== when one is due, and when it is late")
@@ -189,6 +189,47 @@ took.clear(); e.step(T + 122 * M); e.drain(5); e.ended(acme, "checks", False); e
 check("a section that was busy: the next time", len(took) == 1 and rows(acme)["checks"]["last"] > rows(acme)["checks"]["good"], (took, rows(acme)["checks"]))
 took.clear(); e.step(T + 183 * M); e.drain(5); e.ended(acme, "checks", None); e.step(T + 184 * M)
 check("...or as soon as it can", len(took) == 2, took)
+e.ended(acme, "checks", None)
+db.set_home(0)
+
+print("== one that ends while the schedules are being read")
+wipe(); r = fresh(); r.free(0, *ALL); took = []; e = engine(here=lambda *a: took.append(a)); db.set_home(gamma); e.step(T); e.step(T + 61 * M); e.drain(5)
+look = e._look
+def ends(org, *a):                                               # it ends just before its own file is read, as the last of many
+    if org == gamma: e.ended(gamma, "checks", True)
+    return look(org, *a)
+e._look = ends; n = len(took); e.step(T + 62 * M); e._look = look
+check("is not started again by that look (its end is not in the file yet)", len(took) == n == 1, took)
+e.step(T + 63 * M); check("...nor by the next", len(took) == 1 and rows(gamma)["checks"]["last"] == (T + 61 * M).timestamp(), took)
+real_read = jobs.read
+def slow_read():
+    got = real_read()
+    if db.target() == acme and e.active(): r.free(acme); e.drain(5)          # the job ends between the read and what comes of it
+    return got
+wipe(); r = fresh(); db.set_home(0); e = engine(); within(acme, jobs.put, "checks", since=1.0); e.step(T); until(lambda: acme in r.now)
+r.free(0, beta, gamma); jobs.read = slow_read; again = e.step(T + M); jobs.read = real_read; e.drain(5)
+check("one in the background neither", (acme, "checks") not in again and r.seen.count(acme) == 1, (again, r.seen))
+
+print("== a job that ends while 'waiting' is being written")
+wipe(); r = fresh(); db.set_setting("checks_at_once", 1); e = engine(); e.step(T)
+for o in ALL: within(o, jobs.ask, "checks")
+real_waits = e._waits
+def slow_waits(kind): r.free(0, *ALL); e.drain(5); real_waits(kind)          # all of them have run by the time this one's mark is written
+e._waits = slow_waits; e.step(T + M); e._waits = real_waits; e.drain(5)
+check("no file goes on saying 'waiting'", [rows(o)["checks"]["state"] for o in ALL] == [""] * len(ALL) and len(r.seen) == len(ALL), {o: rows(o)["checks"]["state"] for o in ALL})
+db.set_setting("checks_at_once", 10)
+
+print("== a write that fails")
+wipe(); r = fresh(); r.free(0, *ALL); took = []; db.set_home(acme); e = engine(here=lambda *a: took.append(a)); e.step(T)
+real_put = jobs.put
+def locked(kind, **k):
+    if k.get("state") == "running" and db.target() == acme: raise RuntimeError("database is locked")
+    return real_put(kind, **k)
+jobs.put = locked; e.step(T + 61 * M); jobs.put = real_put; e.drain(5)
+check("(it could not begin)", not took); e.step(T + 62 * M)
+check("the organization is tried again at the next look", took == [(acme, "checks", [])], took)
+e.ended(acme, "checks", None)
+check("one the section could not take does not make the schedules be read over and over", not e._awake.is_set())
 db.set_home(0)
 
 print("== scans")
@@ -212,6 +253,15 @@ e = engine(); e.step(T + M); e.drain(10)
 check("the next start goes on with those left, and only those", sorted(scanned[len(before):]) == sorted(left) and not e.scanning(), (scanned, left))
 check("each one's rows are in its own file", all(within(o, db.latest_scan_results)[0] for o in (acme, beta, gamma)))
 advisories.scan_all = real
+
+print("== a scan round with a file that can't be read")
+wipe(); db.set_setting("scan_last", ""); real_devices = scansched.devices
+def unreadable():
+    if db.target() == acme: raise RuntimeError("file is not a database")
+    return real_devices()
+scansched.devices = unreadable; asked = scansched.begin(T); scansched.devices = real_devices
+check("the organizations after it are asked all the same", asked == [beta, gamma] and rows(gamma)["scan"]["asked"] == 1, asked)
+db.set_setting("scan_schedule", "")
 
 print("== no schedule of ours")
 wipe(); db.set_setting("schedule_enabled", True); r = fresh(); own = service.owns_schedule; service.owns_schedule = lambda: False
