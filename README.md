@@ -709,6 +709,10 @@ Tools > Command Runner and Firmware Transfer, Sessions, and Automation/AI. Every
 vault is replaced by **** before anything leaves Toner, and no screenshot is ever taken. The Assistant cannot change anything on a
 device, change settings or send anything; every tool call is written to the audit log ("assistant", "read core-sw1's history").
 
+In **Global** it also reads the summary of each organization that the Overview lists (status, how many devices are down, failing or warned, the five
+worst problems, the last run), and can find which organization a device is in by name or address. That is all it gets of an organization there:
+to ask about its devices, pick it in the sidebar. With an organization picked, it hears nothing of any other.
+
 **Show commands on devices.** Off by default. Tick **Let the Assistant run show commands on devices** under Settings > AI and the
 Assistant may also send commands that only look (show, display, get, dir, ping, traceroute on network devices and firewalls;
 Get-… and the other looking commands in PowerShell on Windows) to the devices the Command Runner can command, over the same stored

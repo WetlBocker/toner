@@ -95,8 +95,9 @@ def _points(now, before):
     return "Same" if abs(now - before) <= 0.05 else f"{now - before:+.1f} points"
 
 
-def _orgs(rows):
-    return _n(sum(bool(r["org"]) for r in rows), "organization")
+def _orgs(rows, key):
+    """How many organizations the report's numbers are from, Global counted as one (as _where does)."""
+    return _n(sum(bool(r[key]) for r in rows), "organization")
 
 
 def _trend_doc(rows, days, now):
@@ -108,7 +109,7 @@ def _trend_doc(rows, days, now):
         d = None if before is None else healthy - before
         verdict = f"Healthy in {_share(healthy)} of runs" + ("" if d is None else f", {'up' if d > 0 else 'down'} {abs(d):.1f} points on the {days} days before" if abs(d) > 0.05
                                                              else f", the same as the {days} days before")
-        detail = f"Reachable in {_share(_pct(all_['reachable'], all_['runs']))}. Counted over {_n(all_['devices'], 'device')} of {_orgs(rows)}."
+        detail = f"Reachable in {_share(_pct(all_['reachable'], all_['runs']))}. Counted over {_n(all_['devices'], 'device')} of {_orgs(rows, 'runs')}."
     table = []
     for r in sorted(rows, key=lambda r: (not r["runs"], _pct(r["healthy"], r["runs"]) or 0, r["name"].lower())):
         h, was = _pct(r["healthy"], r["runs"]), _pct(r["healthy_before"], r["runs_before"])
@@ -147,7 +148,7 @@ def _vuln_doc(rows, _days, now):
     runs = lambda s, what: f"{_n(count[s], 'device')}{_where(rows, lambda r: r['count'][s])} run{'s' if count[s] == 1 else ''} software with a {what} vulnerability"
     verdict = (runs("FAIL", "critical or exploited") if count["FAIL"] else runs("WARN", "high-severity") if count["WARN"] else
                "No device could be checked for known vulnerabilities" if unsure == total else f"No serious vulnerability is known for the software of {_n(count['OK'], 'device')}")
-    detail = f"{_n(total, 'device')} of {_orgs(rows)} scanned." + (f" {_n(unsure, 'device')} could not be checked." if unsure else "")
+    detail = f"{_n(total, 'device')} of {_orgs(rows, 'devices')} scanned." + (f" {_n(unsure, 'device')} could not be checked." if unsure else "")
     return _doc("Toner Vulnerability Report", ["Covers every organization"], now, verdict, detail, [
         reports.vuln_share(count),
         *_scanned(rows, lambda r: (r["count"]["FAIL"], r["count"]["WARN"]), [("Critical or exploited", 14), ("High severity", 14), ("Not checked", 14), ("Devices scanned", 14)],
