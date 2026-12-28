@@ -348,6 +348,11 @@ Add a device with Vendor **Windows** and choose how to monitor it:
   2. Copy the zip to the computer, unzip it and double-click **Install-TonerAgent.cmd** (it asks for administrator permission).
      The computer signs itself up and appears in the Inventory. The same package works for every computer.
 
+  If Settings > Agents says that Windows has reserved the port, Hyper-V, WSL or Docker had Windows set aside a block of ports that holds
+  it, and no program can listen there. **Copy commands** gives what makes Windows let go of the port and never reserve it again: run
+  them in PowerShell as an administrator, then restart Toner. Another port under Advanced works too, but agents that are
+  already installed know the old one and need a new package or script.
+
   The binary agent is a Windows service ("Toner Agent", LocalSystem) in `C:\ProgramData\Toner Agent`; the script agent is a scheduled task
   running as SYSTEM in the same folder. Either only sends: no port, no commands. Toner is
   identified by its certificate fingerprint built into the package, and each computer gets its own token, good for

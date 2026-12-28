@@ -225,6 +225,25 @@ check("the four status colours sit together, not spread across the page", max(xs
 ag = [p for p in big.pages if p.title == "Agents"][0]
 at = lambda w: w.mapTo(ag, w.rect().topRight())              # (controls end at the right edge of the card)
 check("Download agent package is as wide as its words, and the interval box and its tick sit above it, lined up", ag.download.width() <= ag.download.sizeHint().width() + 62 and at(ag.minutes).y() < at(ag.push).y() < at(ag.download).y() and abs(at(ag.minutes).x() - at(ag.push).x()) <= 12 and abs(at(ag.push).x() - at(ag.download).x()) <= 12, (ag.download.width(), at(ag.minutes), at(ag.push), at(ag.download)))
+from ui.settings_base import Collapsible
+from PySide6.QtWidgets import QLabel
+cut = []
+for size in ((1700, 950), (1700, 600), (1300, 600)):         # cards stop growing at 1000 px: how tall they are has to be asked for that width
+    big.resize(*size)
+    for i, p in enumerate(big.pages):
+        big.stack.setCurrentIndex(i)
+        for c in p.findChildren(Collapsible): c.open()
+        for _ in range(5): app.processEvents()
+        cut += [(p.title, size, lab.text()[:40]) for lab in p.findChildren(QLabel) if lab.isVisible() and lab.text() and lab.wordWrap() and lab.height() < lab.heightForWidth(lab.width())]
+check("no words on a Settings page are cut off, with everything folded open", not cut, cut)
+big.resize(2000, 900)
+from core import agents
+real = agents.status
+agents.status = lambda: {"running": False, "port": 8750, "error": "Windows has reserved ports 8700 to 8799.", "reserved": True, "accepted": 0, "rejected": 0}
+ag._say_computers(); ag.banner.buttons[0].click()
+check("a port Windows has reserved comes with the commands that free it", "startport=8750 " in app.clipboard().text() and "net start winnat" in app.clipboard().text(), app.clipboard().text())
+agents.status = real; ag._say_computers()
+check("and they go when it is over", not ag.banner.buttons)
 from ui.tools import ToolsTab
 tt2 = ToolsTab(); tt2.resize(2000, 900); tt2.show()
 bad_tools = {}

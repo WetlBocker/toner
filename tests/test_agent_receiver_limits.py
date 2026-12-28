@@ -6,7 +6,7 @@
 import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
-import os, sys, time, json, socket, ssl, threading, urllib.request, urllib.error
+import os, sys, time, json, socket, ssl, subprocess, threading, urllib.request, urllib.error
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "agentlimits%d.db" % int(time.time()))
 os.environ["APPDATA"] = _tmp.mkdtemp(prefix="netcheck_appdata_")
 import keyring
@@ -112,6 +112,39 @@ time.sleep(0.5)
 check("and its slot is free again", ping().startswith("HTTP/1.1 200"), ping())
 for s in conns:
     s.close()
+
+print("== a port it cannot have")
+agents.stop()
+held = socket.socket()
+if hasattr(socket, "SO_EXCLUSIVEADDRUSE"): held.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+held.bind(("127.0.0.1", 0)); held.listen(1); db.set_setting("agent_port", held.getsockname()[1])
+said = agents.apply()
+check("a port another program has is said in plain words", "another program" in said.lower() and "Error" not in said and not agents.status()["reserved"], said)
+held.close()
+NETSH = b"""
+Protocol tcp Port Exclusion Ranges
+
+Start Port    End Port
+----------    --------
+      5357        5357
+      8700        8799
+     50000       50059     *
+
+* - Administered port exclusions.
+""".replace(b"\n", b"\r\n")
+class _Refused:                                              # what Windows raises for a port in one of those ranges
+    def __init__(self, *a):
+        e = PermissionError(13, "An attempt was made to access a socket in a way forbidden by its access permissions"); e.winerror = 10013; raise e
+real = agents._Server, agents.subprocess.run, agents.platforms.WINDOWS
+agents._Server, agents.platforms.WINDOWS = _Refused, True
+agents.subprocess.run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, NETSH, b"")
+db.set_setting("agent_port", 8750); said = agents.apply()
+check("a port Windows has reserved is named with its range", "reserved ports 8700 to 8799" in said and agents.status()["reserved"], said)
+check("a range an administrator made stops no program, so it is not blamed", agents.reserved_range(50001) is None and agents.reserved_range(5357) == (5357, 5357) and agents.reserved_range(8800) is None)
+db.set_setting("agent_port", 8800); said = agents.apply()
+check("a port refused for another reason is not called reserved", "another program" in said.lower() and not agents.status()["reserved"], said)
+agents._Server, agents.subprocess.run, agents.platforms.WINDOWS = real
+db.set_setting("agent_port", 0); check("a free port starts it again, with nothing left of the error", agents.apply() == "" and not agents.status()["reserved"] and agents.status()["error"] == "")
 agents.stop()
 
 print(f"\n{ok} passed, {bad} failed"); sys.exit(1 if bad else 0)

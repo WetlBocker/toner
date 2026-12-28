@@ -518,16 +518,21 @@ class AgentsPage(Page):
                                     "No computer reports through an agent yet. ")
                                    + ("They are listed under Inventory > Agents in their organization" if above else "They are listed under Inventory > Agents")
                                    + ", where you can revoke or remove one." + self._old_scripts(n["old_scripts"]))
+        todo = []
         if s["running"]:
             said = ("ok", f"Receiving reports on port {s['port']}." + ("" if n is None else " No computer has reported yet." if not n["agents"] else
                                                                       f" {n['agents']} computer{'s' if n['agents'] != 1 else ''} reporting"
                                                                       + (f", {n['silent']} silent." if n["silent"] else ".")))
         elif s["error"]:
             said = ("fail", "The receiver could not start: " + s["error"])
+            if s["reserved"]:                                                # the port the agents know can be kept, so none needs a new script
+                said = ("fail", said[1] + " To keep the port, press Copy commands, run them in PowerShell as an administrator, and restart "
+                        "Toner. WSL and Hyper-V lose their network for a moment.")
+                todo = [("Copy commands", lambda port=s["port"]: QApplication.clipboard().setText(agents.keep_port_commands(port)))]
         else:
             said = ("info", "The receiver is off. Turn on 'Receive reports from agents' and save to start it.")
         if said != (self.banner.kind, self.banner.text.text()):              # (said once, not at every look)
-            self.banner.say(*said, closable=False)
+            self.banner.say(*said, todo, closable=False)
 
     def validate(self):
         bind = self.bind.text().strip()
