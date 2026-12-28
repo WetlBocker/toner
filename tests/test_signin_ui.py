@@ -360,6 +360,7 @@ check("open: no lock screen, the idle timer runs", not lock.isVisible() and win.
 check("the user menu names who is signed in, then Lock, Security keys... and Sign out",
       [a.text() for a in win.user_menu.actions() if not a.isSeparator()] == ["Jordan", "Lock (Ctrl+Shift+L)", "Security keys...", "Sign out"])
 from PySide6.QtCore import QEvent, QPoint, QTimer
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QMenu, QMessageBox, QWidget
 from PySide6.QtTest import QTest
 from ui import modals
@@ -384,7 +385,8 @@ win.ai_button.setVisible(True); app.processEvents()
 check("a part of the page that shows itself meanwhile doesn't show", not win.ai_button.isVisible())
 win.resize(900, 640); app.processEvents()
 check("the lock follows the window's size", lock.size() == win.size(), (lock.size(), win.size()))
-check("...the window's shortcuts don't fire", lock.eventFilter(win.lock_shortcut, QEvent(QEvent.Type.Shortcut)) is True)
+key = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key.Key_L, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier); key.ignore()
+check("...the window's shortcuts don't fire (the lock takes the key first; test_lock_window presses them for real)", lock.eventFilter(lock.pw, key) is True and key.isAccepted())
 under.setFocus(); app.processEvents()
 QApplication.sendEvent(win, QEvent(QEvent.Type.WindowActivate)); app.processEvents(); app.processEvents()
 check("...and coming back to the window puts the focus in the lock's box, whatever asked for it meanwhile", win.focusWidget() is lock.pw, win.focusWidget())
