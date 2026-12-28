@@ -183,7 +183,7 @@ check("an organization without results: Not checked, last, never run", table()[-
 from PySide6.QtCore import QThread
 real_update, seen_on = orgsummary.update, []
 def slowly(now=None):
-    seen_on.append(QThread.currentThread() is app.thread()); time.sleep(0.5); return real_update(now)
+    seen_on.append(QThread.currentThread() is app.thread()); time.sleep(2); return real_update(now)
 orgsummary.update = slowly
 with db.within(calm): db.save_run([Result("calm-sw", "cpu", "FAIL", "99%")])
 d.refresh(); QTest.qWait(200)
