@@ -98,6 +98,13 @@ def http(lines, plat, masked):
     return "ip http server is on" if _has(lines, r"ip http server$") else None
 
 
+def web_ui(lines, plat, masked):
+    if plat not in (IOS, XE):
+        return ("na", NOT_HERE)
+    shut = _has(lines, r"ip http access-class ") or _has(lines, r"ip http secure-active-session-modules none$")      # limited, or with every page off
+    return "ip http secure-server is on with no ip http access-class: add one, or set no ip http secure-server" if _has(lines, r"ip http secure-server$") and not shut else None
+
+
 def _communities(lines, plat):
     """The lines that define SNMP communities. NX-OS gives a community's access list a line of its own, which is not another
     community; an ASA also names one on the line of each host (`snmp-server host inside 10.0.0.5 community X version 2c`)."""
@@ -437,6 +444,7 @@ def log_debug(lines, plat, masked):
 RULES = [
     ("telnet", "Telnet allowed on VTY lines", FAIL, telnet),
     ("http", "HTTP server on", FAIL, http),
+    ("web ui", "Web UI open to any address", FAIL, web_ui),
     ("snmp community", "SNMP community public, private or read-write", FAIL, snmp_community),
     ("enable password", "enable password instead of enable secret", FAIL, enable_password),
     ("vty login", "VTY lines without login, or no aaa new-model", FAIL, vty_login),

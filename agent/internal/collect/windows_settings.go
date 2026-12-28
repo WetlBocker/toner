@@ -43,6 +43,9 @@ var hardeningReg = []regValue{
 	{"EnableLUA", `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`, "EnableLUA"},
 	{"Tls10Server", `SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Server`, "Enabled"},
 	{"Tls11Server", `SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Server`, "Enabled"},
+	{"LdapServerIntegrity", `SYSTEM\CurrentControlSet\Services\NTDS\Parameters`, "LDAPServerIntegrity"},
+	{"LdapServerEnforce", `SYSTEM\CurrentControlSet\Services\NTDS\Parameters`, "LDAPServerEnforceIntegrity"},
+	{"SpoolerStart", `SYSTEM\CurrentControlSet\Services\Spooler`, "Start"},
 }
 
 // Only these secedit keys are kept: never an account name (NewAdministratorName, NewGuestName) or anything else in the file.

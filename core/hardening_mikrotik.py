@@ -107,9 +107,26 @@ def _drops_rest(kv):
                for k, v in kv.items())
 
 
+def _input_drop(doc, ip="/ip"):
+    return any(p == ip + " firewall filter" and verb == "add" and _drops_rest(_kv(a)) for p, verb, a in doc)
+
+
 def firewall(doc, plat, masked):
-    ok = any(p == "/ip firewall filter" and verb == "add" and _drops_rest(_kv(a)) for p, verb, a in doc)
-    return None if ok else "no drop rule in chain=input: add one under /ip firewall filter"
+    return None if _input_drop(doc) else "no drop rule in chain=input: add one under /ip firewall filter"
+
+
+def ipv6_firewall(doc, plat, masked):
+    # an export without IPv6 addresses has IPv6 unused: link-local only
+    used = any(p in ("/ipv6 address", "/ipv6 dhcp-client") and verb == "add" and _kv(a).get("disabled") != "yes" for p, verb, a in doc)
+    ok = not used or _cfg(doc, "/ipv6 settings").get("disable-ipv6") == "yes" or _input_drop(doc, "/ipv6")
+    return None if ok else "no drop rule in chain=input: add one under /ipv6 firewall filter, or set disable-ipv6=yes under /ipv6 settings"
+
+
+def dns(doc, plat, masked):
+    def drops_dns(kv):                                     # a drop rule for port 53 alone closes this too
+        return kv.get("protocol") == "udp" and "53" in kv.get("dst-port", "").split(",") and _drops_rest({k: v for k, v in kv.items() if k not in ("protocol", "dst-port")})
+    ok = _cfg(doc, "/ip dns").get("allow-remote-requests") != "yes" or _input_drop(doc) or any(p == "/ip firewall filter" and verb == "add" and drops_dns(_kv(a)) for p, verb, a in doc)
+    return None if ok else "allow-remote-requests is on with no drop rule in chain=input: add one, or set allow-remote-requests=no under /ip dns"
 
 
 def _snmp(doc):
@@ -176,6 +193,8 @@ RULES = [
     ("mt proxy", "Proxy, SOCKS or UPnP on", WARN, proxy),
     ("mt ssh", "SSH strong crypto off", WARN, ssh),
     ("mt firewall", "No input firewall drop rule", WARN, firewall),
+    ("mt ipv6 firewall", "No IPv6 input firewall drop rule", WARN, ipv6_firewall),
+    ("mt dns", "DNS open to remote requests", WARN, dns),
     ("mt snmp public", "SNMP community public, or write access", FAIL, snmp_public),
     ("mt snmp addresses", "SNMP community open to any address", WARN, snmp_addresses),
     ("mt snmp v2c", "SNMP version 1 or 2c in use", WARN, snmp_v2c),

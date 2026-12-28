@@ -31,6 +31,9 @@ REG = [
     ("EnableLUA", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "EnableLUA"),
     ("Tls10Server", SCH + r"\TLS 1.0\Server", "Enabled"),
     ("Tls11Server", SCH + r"\TLS 1.1\Server", "Enabled"),
+    ("LdapServerIntegrity", SVC + r"\NTDS\Parameters", "LDAPServerIntegrity"),
+    ("LdapServerEnforce", SVC + r"\NTDS\Parameters", "LDAPServerEnforceIntegrity"),
+    ("SpoolerStart", SVC + r"\Spooler", "Start"),
 ]
 
 # The secedit keys that are kept. Never an account name (NewAdministratorName, NewGuestName) or anything else in that file.
