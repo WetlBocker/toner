@@ -4,6 +4,7 @@ from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 from core import db, display, reports, scope
+from core.findall import text_of
 from core.alerts import base as device_of
 from core.runner import run_all
 from core.threads import Thread
@@ -11,7 +12,7 @@ from drivers.base import SEVERITY, Result, is_problem
 from ui.columns import ColumnChooser
 from ui import status as st
 from ui import motion
-from ui import theme
+from ui import theme, viewonly
 from ui.kit import CommandBar
 from ui.widgets import EmptyHint, RefreshButton, SectionHeader, StatChips, StatusChip, StatusDelegate
 from ui.panels import fit_rows
@@ -41,7 +42,7 @@ class ResultDelegate(StatusDelegate):
         value = index.sibling(index.row(), ResultsTab.VALUE).data(Qt.ItemDataRole.DisplayRole) or ""
         extra = option.fontMetrics.horizontalAdvance(str(value)) + 14 if value else 0
         return QSize(s.width() + extra, s.height())
-from ui.finder import FilterButton, SearchBox, Section, device_ok, device_sections, device_text, listed_devices, shown_devices, wants_archived
+from ui.finder import FilterButton, SearchBox, Section, device_ok, device_sections, shown_devices
 from ui.toast import toast
 
 
@@ -70,11 +71,11 @@ class ResultsTab(QWidget):
     device_done = Signal(str)                  # a device's results are all in
     check_done = Signal(str, str)              # (device name, check): one more check of a device has its row (the Inventory pane's line)
     open_device = Signal(str)
-    COLS = ["Device", "Check", "Result", "Value", "Message", "Organization"]      # Result draws the status chip and the value together
+    COLS = ["Device", "Check", "Result", "Value", "Message"]      # Result draws the status chip and the value together
     VALUE = 3                                                                    # (Value stays a column, hidden unless chosen, for a plain copy)
     EXPLAIN = "FAIL means the check ran and the device failed it. ERROR means Toner couldn't run the check, for example the device didn't answer."
     NA_BUNDLE = "Checks that do not apply to this device, folded away; open the row to see them"
-    MESSAGE, ORG = 4, 5
+    MESSAGE = 4
     FILTERS = ["All results", "Problems only", "Warnings", "Failing", "Healthy devices"]
     FILTER_KEYS = {"all": 0, "problems": 1, "warn": 2, "fail": 3, "healthy": 4}
     # what the Scanning section says and does differently (ui/scanning.py)
@@ -85,7 +86,8 @@ class ResultsTab(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.results = []
+        self.results = []                        # what is listed: a run's rows as they come, or the stored ones
+        self.ran, self.org = [], None            # the rows of the run going now (or the last one), and whose it is
         self._active = False                     # a run is in progress (rows keep arrival order)
         self.expanded = set()                    # devices whose checks are open; survives live updates
         self._building = False
@@ -101,7 +103,7 @@ class ResultsTab(QWidget):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_menu)
         self.table.setItemDelegateForColumn(2, ResultDelegate(self.table))
-        self.columns = ColumnChooser(self.table, self.table.header(), self.COLUMNS_KEY, self.COLS, locked=(0, 2), org_col=self.ORG,
+        self.columns = ColumnChooser(self.table, self.table.header(), self.COLUMNS_KEY, self.COLS, locked=(0, 2),
                                      auto=lambda: {self.VALUE})                   # right-click a heading; Value is in the Result column already
         self.table.setIndentation(18)
         self.table.setAlternatingRowColors(False)
@@ -169,23 +171,23 @@ class ResultsTab(QWidget):
     def reload(self):
         """The Refresh button: every device's latest stored results again (a run from the tray, the service or a device window
         may have moved them on). A run going now is left alone."""
-        if self.running():
+        if self._here():
             return
         self.results, self.stored = [], False
-        self.load_stored()
+        self.load_stored(anyway=True)
         self.repopulate()
 
-    def load_stored(self):
+    def load_stored(self, anyway=False):
         """Show every device's latest stored results, so the section is not empty after a restart. A run started here replaces them."""
-        if self.running() or (self.results and not self.stored):
+        if not anyway and (self._here() or (self.results and not self.stored)):
             return
-        with db.including_archived(wants_archived(self.funnel)):
-            rows, at = self._stored()
+        rows, at = self._stored()
         self.results = [Result(r["device"], r["check_name"], r["status"], r["value"] or "", r["message"] or "", r.get("numeric"), org=r.get("org"))
                         for r in rows]
         self.results.sort(key=lambda r: (-SEVERITY.get(r.status, 0), r.device, r.check))
         self.stored = bool(self.results)
-        self.last_ran = []
+        if not self._active:
+            self.last_ran = []
         counts = {}
         for r in self.results:
             counts[r.status] = counts.get(r.status, 0) + 1
@@ -199,9 +201,19 @@ class ResultsTab(QWidget):
         self.repopulate()
 
     def reset_view(self):
-        """Another organization was picked: show its stored results (a run still going finishes and is kept where it belongs)."""
-        if self.running():
+        """Another organization was picked: show its stored results. A run still going finishes and is kept where it belongs; back in
+        its organization its rows are listed again."""
+        if self._active:
+            if db.home() == self.org:
+                self.results, self.stored = self.ran, False
+                self.summary.setText(f"running {len(self.last_ran)} device(s)...")
+                self.repopulate()
+                return
+            self.results, self.stored = [], False
+            self.load_stored(anyway=True)
+            self.run_btn.setToolTip(f"A run in {db.org_name(self.org)} is still going")
             return
+        viewonly.gate(self.run_btn)
         self.results, self.stored = [], False
         self.load_stored()
 
@@ -248,7 +260,7 @@ class ResultsTab(QWidget):
         self.repopulate()
 
     def _sections(self):
-        return device_sections(listed_devices(self.funnel)) + [Section("status", "Status", list(zip(self.FILTERS, range(5))), exclusive=True)]
+        return device_sections(db.list_devices()) + [Section("status", "Status", list(zip(self.FILTERS, range(5))), exclusive=True)]
 
     def status_mode(self):
         """0 All results, 1 Problems only, 2 Warnings, 3 Failing, 4 Healthy devices (the funnel's Status menu)."""
@@ -280,15 +292,15 @@ class ResultsTab(QWidget):
     def _searched(self, groups):
         """The devices and rows the search box and the funnel leave: a device that matches shows all its rows; otherwise only
         the rows whose check, value or message match."""
-        if not self.find.words() and not any(self.funnel.selected(k) for k in ("org", "vendor", "location", "folder", "tag")):
+        if not self.find.words() and not any(self.funnel.selected(k) for k in ("vendor", "location", "folder", "tag")):
             return groups
-        devs, paths = {d["key"]: d for d in listed_devices(self.funnel)}, None
+        devs, paths = {d["key"]: d for d in db.list_devices()}, None
         out = {}
         for name, rows in groups.items():
             d = devs.get(name)
             if d is None or not device_ok(d, self.funnel, paths):
                 continue
-            if self.find.matches(device_text(d)):
+            if self.find.matches(text_of(d)):
                 out[name] = rows
                 continue
             hits = [r for r in rows if self.find.matches(r.device, r.check, r.value, r.message)]
@@ -300,7 +312,7 @@ class ResultsTab(QWidget):
         """The devices on screen; with no Status choice, also those that pass the search and the funnel but have no results yet."""
         names = {self.table.topLevelItem(i).data(0, ROLE) for i in range(self.table.topLevelItemCount())}
         if self.status_mode() == 0:
-            names |= {d["key"] for d in shown_devices(listed_devices(self.funnel), self.find, self.funnel)}
+            names |= {d["key"] for d in shown_devices(db.list_devices(), self.find, self.funnel)}
         return names
 
     def _rows_for(self, rows):
@@ -412,7 +424,7 @@ class ResultsTab(QWidget):
             include, listed = self._rows_for(rows)
             if not include and not (self._active and not rows):
                 continue
-            top = QTreeWidgetItem([db.label(name), "", "", "", "", db.org_name(db.split_key(name)[1])])
+            top = QTreeWidgetItem([db.label(name), "", "", "", ""])
             top.setData(0, ROLE, name)
             top.setFont(0, bold)
             if rows:
@@ -527,6 +539,10 @@ class ResultsTab(QWidget):
     def running(self):
         return bool(self.worker and self.worker.isRunning())
 
+    def _here(self):
+        """A run of the organization on screen is going on."""
+        return (self._active or self.running()) and self.org == db.home()
+
     def shutdown(self):
         """The window is closing: a run still going is waited for, as the Configs section waits for a backup (Sign out closes the data)."""
         if self.running():
@@ -550,10 +566,12 @@ class ResultsTab(QWidget):
             self._start(labels, scheduled=True)
 
     def _start(self, picked, scheduled, label=None, none_shown=False):
-        if self.running():
+        if self.running() or (viewonly.looking() if scheduled else viewonly.refused(self)):
+            if not scheduled and self._active and self.org != db.home():
+                toast(self, f"A run in {db.org_name(self.org)} is still going. Try again when it has ended.")
             return
         label = label or ", ".join(picked) or db.ALL_DEVICES
-        devices = [] if none_shown else [d for d in listed_devices(self.funnel, enabled_only=True) if db.in_groups(d, picked)]
+        devices = [] if none_shown else [d for d in db.list_devices(enabled_only=True) if db.in_groups(d, picked)]
         if scheduled:                                        # a schedule covers the organization's own devices (Global's: its own and Shared)
             devices = [d for d in devices if d.get("org", db.home()) == db.home()]
         if not scheduled:                                    # a run started here covers the client being looked at; a scheduled one, its own groups
@@ -564,8 +582,8 @@ class ResultsTab(QWidget):
                       "No enabled devices in this group. Add or enable devices on the Inventory tab.")
             return
         self.last_ran, self.last_scheduled = [d["key"] for d in devices], scheduled   # for notifications
-        self._qualify = db.everything()                  # Global: results of other organizations' devices are keyed apart
-        self.results = []
+        self.org = db.home()
+        self.ran = self.results = []
         self.stored = False
         self.summary.setToolTip("")
         self.chips.set_counts({})
@@ -581,20 +599,24 @@ class ResultsTab(QWidget):
         self.run_started.emit(list(self.last_ran))
         self.worker.batch.connect(self.add)
         if hasattr(self.worker, "check"):
-            self.worker.check.connect(self.check_done)
+            self.worker.check.connect(self._check_done)
         self.worker.finished.connect(self.done)
         self.worker.start()
 
+    def _check_done(self, name, check):
+        if self.org == db.home():                            # (another organization can have a device of the same name)
+            self.check_done.emit(name, check)
+
     def add(self, batch):
-        if getattr(self, "_qualify", False):
-            for r in batch:
-                r.device = db.qualified(r.device, r.org)
-        self.results.extend(batch)
-        self._repopulate_soon()
+        self.ran.extend(batch)
+        here = self.org == db.home()
+        if here:
+            self._repopulate_soon()
         for name in {device_of(r.device) for r in batch} & set(self.last_ran):
             if name not in getattr(self, "_done_devices", set()):
                 self._done_devices = getattr(self, "_done_devices", set()) | {name}
-                self.device_done.emit(name)
+                if here:
+                    self.device_done.emit(name)
         done = len(getattr(self, "_done_devices", ()))                       # the devices with a row so far (not a pass over every row per batch)
         self.progress.emit(min(done, len(self.last_ran) - 1), len(self.last_ran))     # the end is announced by done()
 
@@ -615,12 +637,19 @@ class ResultsTab(QWidget):
             self._redraw_timer.start(int(wait * 1000) + 1)
 
     def _redraw(self):
-        if self._active:                 # (after the run, done() has drawn it)
+        if self._active and self.org == db.home():                 # (after the run, done() has drawn it)
             self.repopulate()
         self._drawn_at = time.monotonic()                 # when it ended: a slow redraw (thousands of rows) must not be followed by another at once
 
     def done(self):
         self._active = False
+        if self.org != db.home():                                  # another organization is on screen: only kept
+            self._save()
+            self.run_btn.setToolTip(self.RUN_TIP)
+            viewonly.gate(self.run_btn)
+            self.progress.emit(len(self.last_ran), len(self.last_ran))
+            self.run_finished.emit()
+            return
         self.results.sort(key=lambda r: (-SEVERITY[r.status], r.device, r.check))
         worst_first = list(dict.fromkeys(device_of(r.device) for r in self.results if is_problem(r.status)))
         self.expanded |= set(worst_first[:AUTO_OPEN])      # what needs a look is already open (not hundreds of rows at once)
@@ -629,7 +658,7 @@ class ResultsTab(QWidget):
         self.chips.set_counts(self.visible_counts())             # what is shown: the client being looked at
         devices = len({device_of(r.device) for r in self.results})
         self.summary.setText(f"{devices} device{'s' if devices != 1 else ''}, {len(self.results)} checks")
-        self.run_btn.setEnabled(True)
+        viewonly.gate(self.run_btn)
         self.progress.emit(len(self.last_ran), len(self.last_ran))
         self.run_finished.emit()
 
@@ -644,7 +673,7 @@ class ResultsTab(QWidget):
         return Worker(devices, lambda d: per_device[d["key"]], int(db.get_setting("workers")), db.runtime_options())
 
     def _save(self):
-        db.save_run(self.results)
+        db.save_run(self.ran)
 
     def screen_context(self):
         """What the Assistant is told about this page: the selected devices and their rows (every row shown when nothing is selected)."""

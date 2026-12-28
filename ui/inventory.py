@@ -4,15 +4,15 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QSplitter, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
-from core import agents, audit, bulk, db, display, orgs, perms, profiles, scope, unifikids, vendors
-from ui import icons, motion, status as st, theme
+from core import agents, audit, bulk, db, display, findall, orgs, perms, profiles, scope, unifikids, vendors
+from ui import icons, motion, status as st, theme, viewonly
 from ui.agentfleet import AgentFleet
 from ui.columns import ColumnChooser
 from ui.devicedialog import BulkEditDialog, DeviceDialog
 from ui.devicepane import DetailsPane
 from ui.inventoryfiles import InventoryFiles
-from ui.kit import CommandBar, ViewSwitch
-from ui.orgfield import GLOBAL_ONLY_CHOICE
+from ui.kit import CommandBar, InlineMessage, ViewSwitch
+from ui.orgfield import GLOBAL_ONLY_CHOICE, went_to
 from ui.orgpick import OrgPicker
 from ui.pingpop import ping_popup
 from ui.toast import toast
@@ -55,8 +55,7 @@ class DeviceTree(QTreeWidget):
         e.setDropAction(Qt.DropAction.IgnoreAction)
         e.accept()
         if any(self.owner.org_of(i) != where for i in items) or not self.owner.editable(where):
-            toast(self.owner, "Use Move to organization to move devices between organizations." if self.owner.editable(where)
-                  else "Shared and archived devices are changed from Global.")
+            toast(self.owner, "Shared devices are changed from Global.")
             return
         moves = [self.owner.kind_of(i) for i in items]
         if moves:
@@ -76,12 +75,12 @@ class InventoryTab(InventoryFiles, QWidget):
     scan_vulns = Signal(list)                    # right-click > Scan for vulnerabilities: these devices (their keys), on the Scanning section
     tool_requested = Signal(str, dict)           # right-click > Open in Tools: 'ping' | 'mtr' | 'tls' | 'snmp', the device
     sessions_imported = Signal()                 # sessions from MobaXterm, PuTTY or SecureCRT were added (the Sessions list reloads)
+    open_org = Signal(int, str)                  # look at another organization, at the device of that name ("" = its list)
     orgs_created = Signal()                      # an import made organizations from its folders (the switcher reloads)
-    COLS = ["Name", "Vendor", "Platform", "Version", "Location", "Host", "Site", "Details", "Tags", "Status", "Last checked", "Organization"]
+    COLS = ["Name", "Vendor", "Platform", "Version", "Location", "Host", "Site", "Details", "Tags", "Status", "Last checked"]
     VERSION = 3                                  # the software the device runs, as the checks last read it (db.software_of)
     STATUS = 9
     CHECKED = 10
-    ORG = 11
 
     def __init__(self):
         super().__init__()
@@ -89,7 +88,6 @@ class InventoryTab(InventoryFiles, QWidget):
         self._building = False
         self.expanded = set()                   # the folders open now: every folder starts closed when Toner opens (what you open stays open while it runs)
         self.vendor_sel, self.location_sel, self.tag_sel = set(), set(), set()    # empty = all; location "" = none
-        self.org_sel = set()                    # Global: the organizations ticked in the filter (empty = all active ones)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search devices  (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
@@ -120,8 +118,7 @@ class InventoryTab(InventoryFiles, QWidget):
         self.table.itemDoubleClicked.connect(self.double_clicked)
         from ui.widgets import remember_sizes, StatusDelegate
         self.table.setItemDelegateForColumn(self.STATUS, StatusDelegate(self.table))      # the same pill as Results and the Overview
-        self.columns = ColumnChooser(self.table, self.table.header(), "inventory_columns", self.COLS, locked=(0,), auto=self._empty_columns,
-                                     org_col=self.ORG)
+        self.columns = ColumnChooser(self.table, self.table.header(), "inventory_columns", self.COLS, locked=(0,), auto=self._empty_columns)
         self.table.itemExpanded.connect(lambda it: (self._fill_kids(it), self.remember(it, True), self._autosize()))
         self.table.itemCollapsed.connect(lambda it: (self.remember(it, False), self._autosize()))
         self.table.moved.connect(self.handle_moves)
@@ -198,6 +195,8 @@ class InventoryTab(InventoryFiles, QWidget):
         lay.addWidget(self.views_w)
         lay.addWidget(self.bar_w)
         lay.addWidget(self.no_vendor)
+        self.elsewhere = InlineMessage()                 # devices just went to another organization: which, and a button that opens it
+        lay.addWidget(self.elsewhere)
         lay.addWidget(self.split, 1)
         self.refresh()
         self._show_details()
@@ -298,16 +297,7 @@ class InventoryTab(InventoryFiles, QWidget):
         Several values can be ticked: any of the ticked vendors AND any of the ticked locations."""
         m = self.filter_menu
         m.clear()
-        devs = self._listed()
-        if db.everything() and orgs.list_orgs():
-            sub = m.addMenu("Organization")
-            for text, val in [("Global", db.GLOBAL)] + [(o["name"] + ("  (archived)" if o["archived"] else ""), o["id"]) for o in orgs.list_orgs()]:
-                box = QCheckBox(text)
-                box.setChecked(val in self.org_sel)
-                box.toggled.connect(lambda on, val=val: self.toggle_filter("org_sel", val, on))
-                act = QWidgetAction(sub)
-                act.setDefaultWidget(box)
-                sub.addAction(act)
+        devs = db.list_devices()
         for title, attr, values, shown in (
                 ("Vendor", "vendor_sel", {vendors.family(d["vendor"]) for d in devs}, display.vendor_name),
                 ("Location", "location_sel", {d["location"] for d in devs if d.get("location")}, str),
@@ -335,14 +325,14 @@ class InventoryTab(InventoryFiles, QWidget):
     def set_filter(self, attr, val):
         """Replace one filter with a single value (None = all), or clear both with attr=None."""
         if attr is None:
-            self.vendor_sel, self.location_sel, self.tag_sel, self.org_sel = set(), set(), set(), set()
+            self.vendor_sel, self.location_sel, self.tag_sel = set(), set(), set()
         else:
             setattr(self, attr, set() if val is None else {val})
         self._update_filter_btn()
         self.refresh()
 
     def _update_filter_btn(self):
-        parts = [db.org_name(o) for o in sorted(self.org_sel)] + [display.vendor_name(v) for v in sorted(self.vendor_sel)] + \
+        parts = [display.vendor_name(v) for v in sorted(self.vendor_sel)] + \
                 [loc or "(no location)" for loc in sorted(self.location_sel)] + sorted(self.tag_sel)
         self.filter_btn.setToolTip("Filter: " + ", ".join(parts) if parts else "Filter by vendor or location")
         self.filter_btn.setText(f" {len(parts)}" if parts else "")
@@ -366,22 +356,12 @@ class InventoryTab(InventoryFiles, QWidget):
 
     @staticmethod
     def _haystack(d):
-        org = db.org_name(d["org"]) if db.everything() and d.get("org") is not None else ""
-        return " ".join(str(x) for x in (d["name"], d["host"], display.vendor_name(d["vendor"]), d.get("location"), d.get("details"),
-                                         d.get("tags"), d.get("site"), d.get("platform"), org)
-                        if x).lower()
-
-    def _listed(self):
-        """The devices of the view; in Global, archived organizations too when the filter ticks one."""
-        with db.including_archived(db.everything() and bool(self.org_sel & db.archived_ids())):
-            return db.list_devices()
+        return findall.text_of(d).lower()
 
     def _visible(self, devs):
         v, loc, tg = self.vendor_sel, self.location_sel, {x.lower() for x in self.tag_sel}
         words = self._words()
-        og = self.org_sel if db.everything() else set()
-        return [d for d in devs if (not og or d.get("org", db.GLOBAL) in og)
-                and (not v or vendors.family(d["vendor"]) in v) and (not loc or (d.get("location") or "") in loc)
+        return [d for d in devs if (not v or vendors.family(d["vendor"]) in v) and (not loc or (d.get("location") or "") in loc)
                 and (not tg or tg & {x.lower() for x in db.split_tags(d.get("tags"))})
                 and (not words or all(w in self._haystack(d) for w in words) or self._kid_hits(d))]
 
@@ -393,7 +373,7 @@ class InventoryTab(InventoryFiles, QWidget):
         return any(all(w in label.lower() for w in words) for label in unifikids.labels(d))
 
     def kind_of(self, item):
-        """('device', id), ('folder', id), ('org', organization) or ('group', text). Keys of items from another organization's file
+        """('device', id), ('folder', id), ('org', 0: the Shared devices' branch) or ('group', text). Keys of items from another file
         than the one being written to carry it: 'device:3:12' (see org_of)."""
         key = item.data(0, ROLE) or ""
         kind, _, ident = key.partition(":")
@@ -429,18 +409,15 @@ class InventoryTab(InventoryFiles, QWidget):
 
     def editable(self, org):
         """Items of the organization being looked at can be changed here; Shared ones (from an organization) and archived ones cannot."""
-        if org in db.archived_ids():
-            return False
-        return db.everything() or org == db.home()
+        return org == db.home() and not viewonly.looking(org)
 
     def _device_values(self, d):
         site = d["site"] if vendors.get(d["vendor"]).get("site") else ""              # blank where it does not apply, not "N/A"
         platform = vendors.mode_label(d["vendor"]) or (display.platform_name(d.get("platform") or vendors.default_platform(d["vendor"]))
                                                        if vendors.platform_keys(d["vendor"]) else "")
         state = self.health.get(d.get("key", d["name"])) if d["enabled"] else None
-        org = db.org_name(d.get("org")) + (" (Shared)" if d.get("shared") else "")
         return [d["name"], display.vendor_name(d["vendor"]), platform, d.get("sw_version") or "", d.get("location") or "", d["host"], site,
-                d.get("details") or "", d.get("tags") or "", self._status_word(d), display.ago(state["at"]) if state else "", org]
+                d.get("details") or "", d.get("tags") or "", self._status_word(d), display.ago(state["at"]) if state else ""]
 
     def _status_word(self, d):
         """What the Status column says, in words as well as colour: OK, WARN, FAIL, ERROR, Not checked, or Disabled."""
@@ -465,7 +442,7 @@ class InventoryTab(InventoryFiles, QWidget):
             self.health = db.device_health()
         except Exception:
             self.health = {}
-        fresh = {self._key("device", d.get("org", db.target()), d["id"]): d for d in self._listed()}
+        fresh = {self._key("device", d.get("org", db.target()), d["id"]): d for d in db.list_devices()}
         stale = []
         found = QTreeWidgetItemIterator(self.table)
         while found.value():
@@ -576,7 +553,7 @@ class InventoryTab(InventoryFiles, QWidget):
         return True
 
     def filtering(self):
-        return bool(self.vendor_sel or self.location_sel or self.tag_sel or self._words() or (db.everything() and self.org_sel))
+        return bool(self.vendor_sel or self.location_sel or self.tag_sel or self._words())
 
     def _empty_hint(self):
         """'No devices yet' with the three ways to start, or 'nothing matches' when a search or filter hides everything."""
@@ -596,7 +573,7 @@ class InventoryTab(InventoryFiles, QWidget):
         the `changed` signal that follows tells the other sections, not the inventory itself (1.6.10: a switch used to leave
         the old organization's devices on screen until a filter was touched)."""
         self.expanded = set()
-        self.org_sel = set()
+        self.elsewhere.clear()
         self._update_filter_btn()
         self.search.blockSignals(True)                 # clearing would draw the list once for the search, once more below
         self.search.clear()
@@ -604,7 +581,7 @@ class InventoryTab(InventoryFiles, QWidget):
         self.refresh()
 
     def refresh(self):
-        devs = scope.keep(self._visible(self._listed()))
+        devs = scope.keep(self._visible(db.list_devices()))
         try:
             self.health = db.device_health()
         except Exception:
@@ -635,7 +612,7 @@ class InventoryTab(InventoryFiles, QWidget):
         self.update_buttons()
         self._empty_hint().setVisible(self.table.topLevelItemCount() == 0)
         self._fit_tree()
-        n = sum(1 for d in self._listed() if not d.get("vendor"))
+        n = sum(1 for d in db.list_devices() if not d.get("vendor"))
         self.no_vendor.setText(f"{n} devices have no vendor yet, so the checks skip them. Choose a vendor to start checking them: "
                                "Bulk edit, or More > Detect vendors." if n else "")
         self.no_vendor.setVisible(bool(n))
@@ -645,34 +622,10 @@ class InventoryTab(InventoryFiles, QWidget):
                 self.fleet.refresh()
 
     def _build_folders(self, devs, bold):
-        """The folder tree. In Global each organization is a branch of its own (Global's own and Shared devices under Global); in an
-        organization, Global's Shared devices are in a Shared branch at the end."""
+        """The folder tree. In an organization, Global's Shared devices are in a Shared branch at the end."""
         me = db.target()
-        if db.several():
-            files = [db.GLOBAL] + [o["id"] for o in orgs.list_orgs() if not o["archived"] or o["id"] in self.org_sel]
-            if self.org_sel:
-                files = [o for o in files if o in self.org_sel]
-            for org in files:
-                mine = [d for d in devs if d.get("org", me) == org]
-                if self.filtering() and not mine:
-                    continue
-                node = QTreeWidgetItem([f"{db.org_name(org)}  ({len(mine)})"])
-                key = f"org:{org}"
-                node.setData(0, ROLE, key)
-                self.payload[key] = {"org": org}
-                node.setFont(0, bold)
-                node.setIcon(0, self._icon("folder", True))
-                node.setFlags((node.flags() | Qt.ItemFlag.ItemIsDropEnabled) & ~Qt.ItemFlag.ItemIsDragEnabled)
-                if org in db.archived_ids():
-                    node.setText(0, node.text(0) + "  (archived)")
-                self.table.addTopLevelItem(node)
-                with db.within(org):
-                    folders = db.list_folders()
-                self._fill_tree(node, folders, mine, org, bold)
-                node.setExpanded(key in self.expanded or self.filtering() or len(files) == 1)
-            return
         own = [d for d in devs if d.get("org", me) == me]
-        self._fill_tree(None, db.list_folders(), own, me, bold)
+        self._fill_tree(db.list_folders(), own, me, bold)
         shared = [d for d in devs if d.get("org", me) != me]
         if shared:
             node = QTreeWidgetItem([f"Shared  ({len(shared)})"])
@@ -687,8 +640,8 @@ class InventoryTab(InventoryFiles, QWidget):
                 node.addChild(self._device_item(d))
             node.setExpanded(f"org:{db.GLOBAL}" in self.expanded or self.filtering())
 
-    def _fill_tree(self, top, folders, devs, org, bold):
-        """One organization's folders and devices, under `top` (None: at the top of the tree)."""
+    def _fill_tree(self, folders, devs, org, bold):
+        """The folders and devices at the top of the tree."""
         known = {f["id"] for f in folders}
         kids, by_folder = {}, {}
         for f in folders:
@@ -736,7 +689,7 @@ class InventoryTab(InventoryFiles, QWidget):
             for d in sorted(by_folder.get(fid, []), key=lambda d: d["name"].lower()):
                 (parent_item.addChild if parent_item else self.table.addTopLevelItem)(self._device_item(d))
 
-        fill(top, None)
+        fill(None, None)
 
     def _autosize(self):
         """Keep every column wide enough for what is showing, so opening a folder never leaves text cut off."""
@@ -821,7 +774,7 @@ class InventoryTab(InventoryFiles, QWidget):
         """The keys of every device the selection covers: the devices picked, those in the picked folders (and their subfolders),
         and every device of a picked organization's branch."""
         out = [d.get("key") or d["name"] for d in self.selected_devices()]
-        devs = self._listed()
+        devs = db.list_devices()
         for it in self.table.selectedItems():
             kind, ident = self.kind_of(it)
             org = self.org_of(it)
@@ -849,7 +802,10 @@ class InventoryTab(InventoryFiles, QWidget):
         self.buttons["Details"].setEnabled(self.selected() is not None or self._kid_selected() is not None)
         self.buttons["Delete"].setEnabled(can and (bool(self.selected_devices()) or len(self.selected_folders()) == 1))
         self.buttons["New folder"].setEnabled(can)
-        tip = "" if can or org is None else ("Archived organizations can only be viewed." if org in db.archived_ids()
+        viewonly.gate(self.buttons["Add"])
+        for text in ("Import...", "Import PuTTY sessions on this computer..."):
+            self.more_actions[text].setEnabled(not viewonly.looking())
+        tip = "" if can or org is None else (viewonly.TIP if viewonly.looking(org)
                                              else "Shared devices are changed from Global.")
         for b in ("Edit", "Delete"):
             self.buttons[b].setToolTip(tip)
@@ -861,7 +817,7 @@ class InventoryTab(InventoryFiles, QWidget):
             self.edit() if self.editable(self.org_of(item)) else self.show_details()
 
     # ---------- devices ----------
-    def _save(self, dev, secret, old_name=None, extra_secrets=None, link=None, drop=False):
+    def _save(self, dev, secret, old_name=None, extra_secrets=None, link=None, drop=False, say=True):
         org = dev.get("org")
         try:
             db.save_device(dev)
@@ -888,16 +844,21 @@ class InventoryTab(InventoryFiles, QWidget):
             audit.log("device " + ("edited" if old_name else "added"), dev["name"])
         if dev.get("folder_id"):
             self.expanded.add(self._ek(org if org is not None else db.target(), dev["folder_id"]))
-        if org is not None and org != db.target():
-            self.expanded.add(f"org:{org}")
         self.refresh()
         self.changed.emit()
+        if say:
+            self.went_to({org: 1}, dev["name"])
         return True
+
+    def went_to(self, where, what="", **words):
+        """Devices went to other organizations than the one listed here: say which, and offer to open them."""
+        went_to(self.elsewhere, where, self.open_org.emit, what, **words)
 
     def add(self, prefill=None):
         """Add device; `prefill` ({'name', 'host', 'vendor'}, from the topology map) fills the boxes in first."""
-        org = self.selected_org() if db.everything() and self.table.selectedItems() else None
-        pre = None if org is None else (GLOBAL_ONLY_CHOICE if org == db.GLOBAL else org)
+        if viewonly.refused(self):
+            return
+        pre = GLOBAL_ONLY_CHOICE if db.in_global() and self.table.selectedItems() else None       # into the folder picked in Global's list
         dlg = DeviceDialog(parent=self, folder_id=self.current_folder() if self.folders_mode() else None, org=pre)
         if prefill:
             dlg.name.setText(prefill.get("name") or "")
@@ -927,9 +888,12 @@ class InventoryTab(InventoryFiles, QWidget):
             if taken:
                 QMessageBox.warning(self, "Duplicate", f"A profile named '{taken['name']}' already exists.")
                 return
+        added = 0
         for name, sid in dlg.ticked_sites():
             dev = {**v, "name": f"{v['name']} - {name}", "site": sid, "profile_id": pid}
-            if not self._save(dev, "", extra_secrets=dlg.proxy_secrets()) or not key or pid != v["profile_id"]:
+            saved = self._save(dev, "", extra_secrets=dlg.proxy_secrets(), say=False)
+            added += saved
+            if not saved or not key or pid != v["profile_id"]:
                 continue
             with db.within(v["org"]):                    # the first entry is saved: now the account's key, once, for every entry
                 try:
@@ -942,6 +906,7 @@ class InventoryTab(InventoryFiles, QWidget):
                 db.save_device({**first, "profile_id": pid})
         if pid != v["profile_id"]:
             self.refresh()
+        self.went_to({v["org"]: added}, v["name"])
 
     def edit(self):
         d = self.selected()
@@ -996,6 +961,8 @@ class InventoryTab(InventoryFiles, QWidget):
     def delete(self):
         """Delete the selected devices, or the selected folder (its contents move up, nothing else is lost)."""
         devs = self.selected_devices()
+        if not all(self.editable(d.get("org", db.target())) for d in devs):      # (the Delete key and the map's menu pass the button by)
+            return
         if devs:
             what = f"{len(devs)} devices" if len(devs) > 1 else devs[0]["name"]
             if QMessageBox.question(self, "Delete", f"Delete {what}?") != QMessageBox.StandardButton.Yes:
@@ -1043,7 +1010,7 @@ class InventoryTab(InventoryFiles, QWidget):
         except ValueError as e:
             QMessageBox.warning(self, "New folder", str(e))
             return
-        self.expanded.update({self._ek(org, fid)} | ({self._ek(org, parent)} if parent else set()) | ({f"org:{org}"} if db.everything() else set()))
+        self.expanded.update({self._ek(org, fid)} | ({self._ek(org, parent)} if parent else set()))
         self._keep_open()
         self.refresh()
         self.changed.emit()
@@ -1142,8 +1109,8 @@ class InventoryTab(InventoryFiles, QWidget):
         menu = QMenu(self)
         if not devs and len(folders) <= 1 and can:          # an organization's branch, a folder, or empty space: a device goes there
             menu.addAction("Add Device", self.add)
-        if not devs and not folders and any(self.kind_of(i)[0] == "org" for i in self.table.selectedItems()):
-            menu.addAction("Scan for vulnerabilities", lambda: self.scan_vulns.emit(self.selected_keys()))     # an organization's branch
+        if not devs and not folders and any(self.kind_of(i)[0] == "org" for i in self.table.selectedItems()) and not viewonly.looking():
+            menu.addAction("Scan for vulnerabilities", lambda: self.scan_vulns.emit(self.selected_keys()))     # the Shared devices' branch
         if devs or folders:
             if len(devs) == 1 and not folders:
                 menu.addAction("Details...", self.show_details)
@@ -1154,7 +1121,7 @@ class InventoryTab(InventoryFiles, QWidget):
                         menu.addAction("Open Remote Desktop", self.open_rdp)
                 elif can_connect("ssh"):
                     menu.addAction("Open SSH session", self.open_in_ssh)
-            if devs and not folders:
+            if devs and not folders and not viewonly.looking():
                 menu.addAction("Run Checks", lambda: self.run_checks.emit([d.get("key") or d["name"] for d in self.selected_devices()]))
             if len(devs) == 1 and not folders and devs[0].get("host"):
                 if perms.allowed("tool:ping"):
@@ -1166,7 +1133,8 @@ class InventoryTab(InventoryFiles, QWidget):
             if len(folders) == 1 and not devs and can:
                 menu.addAction("New subfolder...", lambda: self.new_folder(folders[0], use_selection=False))
                 menu.addAction("Rename...", self.rename_folder)
-            menu.addAction("Scan for vulnerabilities", lambda: self.scan_vulns.emit(self.selected_keys()))
+            if not viewonly.looking():
+                menu.addAction("Scan for vulnerabilities", lambda: self.scan_vulns.emit(self.selected_keys()))
             if self.folders_mode() and can:
                 move = menu.addMenu("Move to folder")
                 with db.within(org):
@@ -1176,20 +1144,20 @@ class InventoryTab(InventoryFiles, QWidget):
                 for fid, path in sorted(paths.items(), key=lambda kv: kv[1].lower()):
                     if fid not in banned:
                         move.addAction(path, lambda fid=fid: self.move_selected_to(fid))
-            if devs and not folders and db.everything() and all(d.get("org") not in db.archived_ids() for d in devs):
+            if devs and not folders and can and db.org_rows():
                 menu.addAction("Move to organization...", lambda: self.pick_org(self.selected_devices()))
             if can:
                 menu.addSeparator()
                 menu.addAction("Delete folder..." if folders and not devs else "Delete...", self.delete)
         else:
-            if self.folders_mode():
+            if self.folders_mode() and can:
                 menu.addAction("New folder...", lambda: self.new_folder(None, use_selection=False))
         menu.addSeparator()
         menu.addAction("Expand all", self.expand_all)
         menu.addAction("Collapse all", self.collapse_all)
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
-    # ---------- moving devices between organizations (Global) ----------
+    # ---------- moving devices to another organization ----------
     def pick_org(self, devs):
         """Move to organization...: pick the organization from a list that scrolls and can be searched, then move."""
         if not devs:
@@ -1224,17 +1192,16 @@ class InventoryTab(InventoryFiles, QWidget):
                     if row:
                         db.save_device({**row, "org": db.GLOBAL, "shared": 1})
         audit.log("devices moved", f"{n} device(s) to {db.org_name(dest)}" + ("" if box.clickedButton() is both else " (without their data)"))
-        self.expanded.add(f"org:{dest}")
         self.refresh()
         self.changed.emit()
-        toast(self, f"Moved {n} device{'s' if n != 1 else ''} to {db.org_name(dest)}.")
+        self.went_to({dest: n}, devs[0]["name"], verb="Moved")
 
     # ---------- export ----------
 
     # ---------- bulk edit ----------
     def bulk_edit(self):
         devs = self.selected_devices()
-        if not devs:
+        if not devs or not all(self.editable(d.get("org", db.target())) for d in devs):
             return
         dlg = BulkEditDialog(len(devs), self)
         if dlg.exec():

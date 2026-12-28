@@ -5,6 +5,7 @@ import copy
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QMessageBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout)
 from core import checks, db, display
+from ui import groupnames
 from ui.devicechecks import DeviceChecks
 from ui.kit import when_empty
 from ui.settings_base import Page, actions, note
@@ -47,7 +48,7 @@ class MonitoringProfileDialog(QDialog):
         self.checks.set_vendor(self.vendor.currentData())
         self.checks.load({"checks": profile["checks"], "thresholds": profile["thresholds"]} if profile else None)
         self._vendor_changed()
-        self.scope.set_selected(profile["scopes"] if profile else [])
+        groupnames.offer(self.scope, profile["scopes"] if profile else [], skip="Vendor: ", also=self.scope.also_offered, every=True)
         self.vendor.currentIndexChanged.connect(lambda _: self._vendor_changed())
 
     def _vendor_changed(self):
@@ -55,8 +56,8 @@ class MonitoringProfileDialog(QDialog):
         v = self.vendor.currentData()
         if self.checks.vendor != v:
             self.checks.set_vendor(v)
-        self.scope.set_labels([g for g in db.group_labels() if not g.startswith("Vendor: ")]
-                              + [f"Device: {d['name']}" for d in db.list_devices() if d["vendor"] == v])
+        groups = [l for l in self.scope.selected() if not l.startswith("Device: ")]      # (the devices ticked were of the vendor before)
+        groupnames.offer(self.scope, groups, skip="Vendor: ", also=lambda: [f"Device: {d['name']}" for d in db.list_devices() if d["vendor"] == v], every=True)
 
     def values(self):
         v = self.checks.values()

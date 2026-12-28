@@ -20,7 +20,7 @@ def check(name, cond, extra=""):
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
 from PySide6.QtWidgets import QApplication
-from PySide6.QtTest import QTest
+from _pause import pause
 app = QApplication([])
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel
@@ -37,7 +37,7 @@ def within(org, fn, *a, **k):
     with db.within(org): return fn(*a, **k)
 def until(cond, seconds=30):
     end = time.monotonic() + seconds
-    while not cond() and time.monotonic() < end: QTest.qWait(10)
+    while not cond() and time.monotonic() < end: pause(10)
     return bool(cond())
 NOW = time.time()
 names = ["Down", "Failing", "Fine", "Warned", "New", "Busy", "Queued"]
@@ -103,7 +103,7 @@ check("...and only they", until(lambda: not s.engine.active()) and len(ran) == 2
 s.shutdown()
 ran.clear(); mine = service.owns_schedule; service.owns_schedule = lambda: False
 s = scheduler.Schedules(Part(), Part(), Part()); s.DELAY = 0.01; s.apply(); s.ask([ids["Fine"]]); until(lambda: within(ids["Fine"], jobs.read)["checks"]["asked"])
-QTest.qWait(200); check("while the service has the schedules, the request waits for it in the file", not ran and within(ids["Fine"], jobs.glance)["state"] == "waiting"); s.shutdown()
+pause(200); check("while the service has the schedules, the request waits for it in the file", not ran and within(ids["Fine"], jobs.glance)["state"] == "waiting"); s.shutdown()
 service.owns_schedule = mine
 srv = service.Daemon(log=lambda m: None); srv.tick(); check("...which runs it", ran == [(ids["Fine"], [], False)], ran)
 
@@ -117,7 +117,7 @@ def one_fails(groups=None, on_result=None, **k):
     res = [Result("sw", "ha", "FAIL", "", "not in sync", org=db.target())]; db.save_run(res); orgsummary.after_run([db.target()]); return res
 service.run_checks = one_fails; sent = []; notify.process_run = lambda results, ran, scheduled, **k: sent.append((ran, scheduled))
 wrong = []; _sys.excepthook = lambda kind, value, tb: wrong.append(f"{kind.__name__}: {value}")
-A.Main.GLOBAL_WAIT = 100
+A.Main.SOON = 100
 w = A.Main(); w.show(); until(lambda: w.scheduler.engine._looked)
 w.dashboard.check_orgs.emit([ids["New"]]); w.tabs.org.setCurrentIndex(w.tabs.org.findData(ids["New"]))
 check("(the organization is picked while it is being checked)", db.home() == ids["New"])

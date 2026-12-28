@@ -125,7 +125,7 @@ app = QApplication([])
 from ui import topology as TU
 tab = TU.TopologyTab()
 tab.n, tab.total = 2, 2
-tab._step("udm")
+tab.org = db.home(); tab._step("udm")
 check("while asking: how many answered", tab.status.text() == "3 of 2 answered...")
 tab._done([], [], {"udm": "this API key may not read self/sites (HTTP 401)"})
 check("nothing found: the line says so and names what failed", "0 link(s) between 0 device(s)." in tab.status.text()

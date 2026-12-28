@@ -252,7 +252,7 @@ def items():
     return out
 it = items()
 check("a Version column after Platform; the cell shows the version", inv.COLS[inv.VERSION] == "Version" and inv.COLS[inv.VERSION - 1] == "Platform" and inv.COLS[inv.STATUS] == "Status" and inv.COLS[inv.CHECKED] == "Last checked"
-      and inv.COLS[inv.ORG] == "Organization" and it["core-sw1"].text(inv.VERSION) == "17.12.03", [inv.COLS[i] for i in (inv.VERSION, inv.STATUS, inv.CHECKED, inv.ORG)])
+      and it["core-sw1"].text(inv.VERSION) == "17.12.03", [inv.COLS[i] for i in (inv.VERSION, inv.STATUS, inv.CHECKED)])
 check("hovering the cell says the mode, the image and when it was read", it["core-sw1"].toolTip(inv.VERSION) == display.software_line(db.software_of(db.get_device(sw1["id"]))) and "INSTALL mode, image packages.conf. Read " in it["core-sw1"].toolTip(inv.VERSION), it["core-sw1"].toolTip(inv.VERSION))
 check("the column is shown while a device has one", not inv.table.isColumnHidden(inv.VERSION))
 blank = dev("blank-1"); blank2 = dev("blank-2")

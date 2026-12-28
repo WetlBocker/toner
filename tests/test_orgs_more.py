@@ -45,12 +45,14 @@ with db.within(acme):
     profiles.save({"name": "acme-ro", "username": "ro"}, {"main": "ro-pw"})
 check("a profile made in an organization is kept there, with its password", STORE.get(("netcheck", f"org{acme}/profile:acme-ro")) == "ro-pw"
       and "acme-ro" not in {p["name"] for p in profiles.list_profiles()})
-moved = next(d for d in db.list_devices() if d["key"] == f"sw1@@{acme}")
+def wide(fn, *a, **k):                                                    # every organization's, as jobs that go through all of them read
+    with db.everywhere(): return fn(*a, **k)
+moved = next(d for d in wide(db.list_devices) if d["key"] == f"sw1@@{acme}")
 orgs.move_devices([moved], globex)
 with db.within(globex):
     g = next(d for d in db.list_devices() if d["name"] == "sw1")
     check("a device moved to another organization keeps the Shared profile", g["profile_id"] == -pid and profiles.secret(g) == "noc-pw")
-orgs.move_devices([next(d for d in db.list_devices() if d["name"] == "sw1")], 0)
+orgs.move_devices([next(d for d in wide(db.list_devices) if d["name"] == "sw1")], 0)
 g = next(d for d in db.list_devices() if d["name"] == "sw1" and d["org"] == 0)
 check("...and moved to Global it refers to it by its own id", g["profile_id"] == pid and profiles.secret(g) == "noc-pw")
 profiles.delete(pid)
@@ -75,8 +77,8 @@ with db.within(acme):
 with db.within(globex):
     maintenance.save_window({"name": "x", "kind": "once", "start_at": "2020-01-01 00:00", "end_at": "2020-01-02 00:00", "scope": []})
 check("Global lists every organization's windows in Settings", sorted(w["name"] for w in maintenance.listing()) == ["patching", "x"])
-held = maintenance.devices_in_maintenance()
-check("in Global, devices in maintenance are keyed apart", f"acme-fw@@{acme}" in held, sorted(held))
+held = wide(maintenance.devices_in_maintenance)
+check("across organizations, devices in maintenance are keyed apart", f"acme-fw@@{acme}" in held, sorted(held))
 
 print("== alerts: each organization with its own settings; Global's channels say whose it is")
 sent = []
@@ -116,11 +118,11 @@ with db.within(agents.token_owner(tok)[1]):
 db.set_home(0)
 with db.within(acme):
     check("the report landed in that organization's file, whichever one is open", agents.latest("pc1")[0]["computer"] == "PC1")
-check("Global's agent list shows it, keyed apart", any(r["device"] == f"pc1@@{acme}" for r in agents.overview()))
+check("Global's agent list shows it, keyed apart", any(r["device"] == f"pc1@@{acme}" for r in wide(agents.overview)))
 db.set_setting("agent_enroll", True)
 code, ans = agents.enroll("NEWPC", agents.enroll_key(), "10.0.0.50")
 check("the sign-up package adds computers to Global", code == 200 and any(d["name"] == "NEWPC" and d["org"] == 0 for d in db.list_devices()), (code, ans))
-pc = next(d for d in db.list_devices() if d["key"] == f"pc1@@{acme}")
+pc = next(d for d in wide(db.list_devices) if d["key"] == f"pc1@@{acme}")
 orgs.move_devices([pc], globex, with_data=False)
 check("a device moved without its data still keeps its agent's token", agents.token_owner(tok) == ("pc1", globex))
 
@@ -147,7 +149,7 @@ print("== the audit log: each organization its own, Global sees them all")
 with db.within(acme):
     audit.log("thing done", "in acme")
 audit.log("thing done", "in global")
-check("Global's audit log shows every organization's entries", {(r["detail"], r["org"]) for r in audit.recent() if r["action"] == "thing done"}
+check("Global's audit log shows every organization's entries", {(r["detail"], r["org"]) for r in wide(audit.recent) if r["action"] == "thing done"}
       == {("in acme", acme), ("in global", 0)})
 db.set_home(acme)
 check("an organization sees only its own", [r["detail"] for r in audit.recent() if r["action"] == "thing done"] == ["in acme"])
@@ -164,6 +166,7 @@ st = S.SettingsTab(); st.resize(1100, 800); st.show(); app.processEvents()
 titles = st.page_titles()
 check("Settings > Organizations is there in Global", "Organizations" in titles and not st.scope_note.isVisibleTo(st))
 op = next(p for p in st.pages if p.title == "Organizations")
+st.select_page("Organizations"); app.processEvents()
 check("it lists the organizations", [op.table.item(i, 0).text() for i in range(op.table.rowCount())] == ["Acme", "Globex"])
 db.set_home(acme); st.reload(); app.processEvents()
 check("inside an organization the line at the top says so", st.scope_note.isVisibleTo(st) and st.scope_note.text() == "Changes here only apply to this Organization.")
@@ -203,7 +206,7 @@ asked = []
 QMessageBox.question = staticmethod(lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.Yes)
 op.toggle_archive()
 check("Archive asks in the agreed words", asked and asked[-1] == ("Archive Initech? Its devices and history stay saved but are hidden, its schedules and alerts stop, "
-      "and it can only be viewed in the Global context. Restore it any time in Global from Settings > Organizations."), asked)
+      "and it can only be viewed, from the Overview in Global (Show archived). Restore it any time in Global from Settings > Organizations."), asked)
 check("...and archives it", orgs.get(init)["archived"] == 1 and op.archive_btn.text() == "Restore")
 op.toggle_archive()
 check("Restore brings it back", orgs.get(init)["archived"] == 0)
@@ -231,7 +234,7 @@ with db.within(acme):
                                                                        {"name": "D:", "numeric": 70.0, "status": "WARN", "text": "70%"}]),
                  Result("disky", "certificates", "OK", "", "", None, items=[]), Result("disky", "uptime", "OK", "1d", "", 1.0)])
     before = {c: db.items_of("disky", c) for c in ("disk", "certificates", "uptime")}
-orgs.move_devices([next(d for d in db.list_devices() if d["key"] == f"disky@@{acme}")], globex)
+orgs.move_devices([next(d for d in wide(db.list_devices) if d["key"] == f"disky@@{acme}")], globex)
 with db.within(globex):
     after = {c: db.items_of("disky", c) for c in ("disk", "certificates", "uptime")}
     check("the moved device's items arrive in order", [i["name"] for i in after["disk"][0]["items"]] == ["C:", "D:"]

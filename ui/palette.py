@@ -1,8 +1,11 @@
-"""Ctrl+K: type to jump to a section, tool, device, setting, check or action."""
+"""Ctrl+K: type to jump to a section, tool, device, setting, check or action. With Global picked, the devices of every organization are
+looked for as well, from two letters on (ui/finddevice.Search); they come after the rest."""
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
 from ui import watch
 from ui.theme import SPACE
+
+FOUND = 50                              # an organization's devices listed at most (Find a device has the rest)
 
 
 class CommandPalette(QDialog):
@@ -12,6 +15,7 @@ class CommandPalette(QDialog):
         self.setProperty("ownFrame", True)      # (ui.dialogframe: a small panel, not a window)
         self.setMinimumWidth(560)
         self.entries = []                       # (label, hint, callable)
+        self.search, self.open_found, self.n_found = None, None, 0
         self.box = QLineEdit()
         self.box.setPlaceholderText("Go to a section, tool, device or setting, or run an action...")
         self.list = QListWidget()
@@ -27,8 +31,13 @@ class CommandPalette(QDialog):
         self.list.itemActivated.connect(self.run_item)
         self.list.itemClicked.connect(self.run_item)
 
-    def set_entries(self, entries):
-        self.entries = entries
+    def set_entries(self, entries, open_found=None):
+        """open_found(organization, device name): also look for devices in every organization."""
+        self.entries, self.open_found = entries, open_found
+        if open_found and self.search is None:
+            from ui.finddevice import Search
+            self.search = Search(self, own=False)          # (Global's own are among the entries)
+            self.search.found.connect(self._found)
 
     def popup(self):
         self.box.clear()
@@ -44,6 +53,8 @@ class CommandPalette(QDialog):
 
     def hideEvent(self, e):
         watch.remove(self)
+        if self.search:
+            self.search.stop()
         super().hideEvent(e)
 
     def filter(self, text):
@@ -60,6 +71,21 @@ class CommandPalette(QDialog):
                 if shown >= 60:
                     break
         if self.list.count():
+            self.list.setCurrentRow(0)
+        self.n_found = 0
+        if self.search:
+            self.search.look(text if self.open_found and len(text.strip()) >= 2 else "")
+
+    def _found(self, part):
+        from core import db
+        for m in part[:max(0, FOUND - self.n_found)]:
+            it = QListWidgetItem(f"Device: {m['name']}    {m['host']}, {db.org_name(m['org'])}")
+            it.setData(Qt.ItemDataRole.UserRole, lambda m=m: self.open_found(m["org"], m["name"]))
+            self.list.addItem(it)
+            self.n_found += 1
+        if self.n_found >= FOUND:
+            self.search.stop()
+        if self.list.currentRow() < 0:
             self.list.setCurrentRow(0)
 
     def run_item(self, item):

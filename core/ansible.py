@@ -338,8 +338,6 @@ def build_inventory(devices):
         fp = db.path_of(dev)
         if fp:
             member(_ident(fp, "folder_"))
-        if db.several() and dev.get("org") is not None:     # Global: a group per organization too
-            member(_ident(db.org_name(dev["org"]), "org_"))
         if dev.get("location"):
             member(_ident(dev["location"], "location_"))
         for tag in db.split_tags(dev.get("tags")):
@@ -787,7 +785,7 @@ def device_login(name):
     """The control-node login taken from an Inventory device: its address, SSH port, user name and stored password."""
     dev = next((d for d in db.list_devices() if d["name"] == name), None)
     if dev is None:
-        raise BackendError(f"The Ansible server device '{name}' is not in the Inventory any more: choose another in Settings > Ansible.")
+        raise BackendError(f"The Ansible server device '{name}' is not among Global's own or Shared devices: choose another in Settings > Ansible.")
     dev = profiles.resolve(dev)
     return {"host": dev["host"], "port": int(dev.get("port") or 22) if vendors.get(dev["vendor"]).get("kind") == "ssh" else 22,
             "user": dev.get("username") or "", "password": profiles.secret(dev, "main") or "", "key_file": ""}

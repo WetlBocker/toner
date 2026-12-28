@@ -1103,8 +1103,8 @@ class FirmwareTab(QWidget):
 
     @staticmethod
     def blocked():
-        """In Global with organizations: the wizard works inside one organization."""
-        return db.several()
+        """In Global with organizations, when Global has no devices of its own."""
+        return db.above_orgs() and not db.list_devices()
 
     def refresh(self):
         """The window's lists changed (devices, the organization being looked at)."""

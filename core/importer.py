@@ -200,14 +200,14 @@ def _proxy(vendor, row, text):
 
 
 def finalize(dev):
-    """Resolve the names in an imported record into what the database stores: the folder path becomes an id, the
-    profile name an id, the jump host a reference. Returns the SNMP community to keep as a secret (or '').
+    """Resolve the names in an imported record into what the database stores: the profile name becomes an id, the jump host a
+    reference, both looked up in the organization being written to (its own and Global's Shared ones). Returns the SNMP community to keep as a secret (or '').
     Raises ValueError with a readable reason; nothing is created before everything checks out."""
     from core import db, profiles
     community = dev.pop("snmp_community", "")
     profile_name, jump_name = dev.pop("profile", ""), dev.pop("jump", "")
     if profile_name:
-        p = profiles.by_name(profile_name)
+        p = next((p for p in profiles.list_profiles() if p["name"].lower() == profile_name.lower()), None)
         if not p:
             raise ValueError(f"credential profile '{profile_name}' does not exist (create it in Settings > Credentials)")
         dev["profile_id"] = p["id"]

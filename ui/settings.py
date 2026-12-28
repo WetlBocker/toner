@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QPlainTextEdit, QScrollArea,
                                QSpinBox, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 from core import agents, audit, checks, custom, db, maintenance, notify, perms, proxy, reports, roles, vault
-from ui import theme
+from ui import groupnames, theme, viewonly
 from ui.kit import announce
 from ui.theme import SPACE
 from ui.nav import NAV_ITEM, PageDelegate, add_heading
@@ -49,6 +49,7 @@ GROUPS = [("Monitoring", ["General", "Thresholds", "Checks", "Monitoring profile
 
 
 LIST_WIDTH = 220
+SCOPE_NOTE = "Changes here only apply to this Organization."
 DIRTY = Qt.ItemDataRole.UserRole + 1          # on a list entry: the page has edits that are not saved yet
 
 # Pages about this computer or the whole program: an organization sees them, read-only, as "Managed by Global".
@@ -89,8 +90,9 @@ class _NavDelegate(PageDelegate):
 
 
 def _not_setting(w, page):
+    first = w
     while w is not None and w is not page:
-        if w.property("notSetting"):
+        if w.property("notSetting") or (w is not first and w.property("oneSetting")):
             return True
         w = w.parentWidget()
     return False
@@ -104,6 +106,9 @@ def signature(page):
     for w in page.findChildren(QWidget):
         if _not_setting(w, page):
             continue                                  # acts by its own buttons (Settings > Security's vault section)
+        if w.property("oneSetting"):
+            out.append(tuple(sorted(w.selected())))           # a GroupPicker: its ticks, not what it offers (the names arrive while the page is open)
+            continue
         if isinstance(w, QLineEdit):
             if w.isReadOnly() or (isinstance(w.parentWidget(), (QAbstractSpinBox, QComboBox)) and w.parentWidget().property("notSetting")):
                 continue                              # a read-only box shows something that follows (Agents' firewall command, Demarc's status), not a setting
@@ -217,6 +222,7 @@ class SettingsTab(QWidget):
         self.snaps = {}                                      # page index -> the page's settings in words, taken at the same time
         self._dirty = {}                                     # page index -> it differs from that
         self.stack = QStackedWidget()
+        self.late = set()                                     # pages to read when they are opened (see _waits)
         self.managed = {}                                     # page index -> its "Managed by Global" line
         self.role_lines = {}                                  # page index -> the line of a page the signed-in role may only view
         self.locked = set()                                   # those pages (disabled; never saved)
@@ -242,7 +248,7 @@ class SettingsTab(QWidget):
             hl.addWidget(p, 1)
             area.setWidget(holder)
             self.stack.addWidget(area)
-        self.scope_note = _banner("Changes here only apply to this Organization.")    # shown while an organization is picked
+        self.scope_note = _banner(SCOPE_NOTE)    # shown while an organization is picked
         self._fill_nav()
         from ui.nav import fold_button
         left = self.left = QWidget()
@@ -353,6 +359,24 @@ class SettingsTab(QWidget):
         i = self._index_of(row)
         if i is not None:
             self.stack.setCurrentIndex(i)
+            self._catch_up()
+
+    def _waits(self, i):
+        """A page that reads every organization's file (Page.every_org) is read when it is opened, not each time Settings is filled."""
+        p = self.pages[i]
+        if p.every_org and db.above_orgs() and not (p.isVisible() and self.isVisible()):
+            self.late.add(i)
+            return True
+        self.late.discard(i)
+        return False
+
+    def _catch_up(self):
+        """The page in view, if it was left for later."""
+        i = self.stack.currentIndex()
+        if i in self.late and self.isVisible():
+            self.late.discard(i)
+            self.pages[i].refresh()
+            self.rebase(only={i})
 
     def page_titles(self):
         """The pages in the order the list shows them."""
@@ -482,8 +506,9 @@ class SettingsTab(QWidget):
 
     def apply_org(self):
         """Global or an organization: the line at the top, read-only pages managed by Global, and the Organizations page."""
-        inside = db.home() != db.GLOBAL
+        inside, archived = db.home() != db.GLOBAL, viewonly.looking()
         self.scope_note.setVisible(inside)
+        self.scope_note.setText(viewonly.TIP if archived else SCOPE_NOTE)
         self.locked = {i for i in range(len(self.pages)) if self._role_locked(i)}
         for i, lab in self.role_lines.items():
             lab.setVisible(i in self.locked)
@@ -491,6 +516,9 @@ class SettingsTab(QWidget):
         for i, lab in self.managed.items():
             lab.setVisible(inside and i not in self.locked)
             self._set_changeable(self.pages[i], not inside and i not in self.locked)
+        if archived:                                          # looked at only (its own pages too)
+            for p in self.pages:
+                self._set_changeable(p, False)
         for p in self.pages:                                  # single settings about this computer on an organization's pages
             for w in p.findChildren(QWidget):
                 if w.property("globalOnly"):
@@ -510,6 +538,8 @@ class SettingsTab(QWidget):
         def spy(key):
             seen.add(key)
             return real(key)
+        if self._waits(i):
+            return
         db._raw_setting = spy
         try:
             self.pages[i].load()
@@ -521,7 +551,7 @@ class SettingsTab(QWidget):
         """In an organization: on each page, the settings it changes from Global, each with a Reset to Global link."""
         inside = db.home() != db.GLOBAL
         for i, lab in self.own_lines.items():
-            open_ = self.pages[i].title not in GLOBAL_PAGES and i not in self.locked    # a page the role may only view offers no reset
+            open_ = self.pages[i].title not in GLOBAL_PAGES and i not in self.locked and not viewonly.looking()    # a page the role may only view offers no reset
             keys = sorted(k for k in self.page_keys.get(i, ()) if inside and db.overridden(k)) if open_ else []
             lab.setText("<br>".join(f"<b>{KEY_LABELS.get(k, k.replace('_', ' ').capitalize())}</b> is set for this organization. "
                                     f"<a href='{k}'>Reset to Global</a>" for k in keys))
@@ -529,7 +559,7 @@ class SettingsTab(QWidget):
 
     def reset_to_global(self, i, key):
         """Forget the organization's own value of one setting: it follows Global again (right away)."""
-        if self._role_locked(i):                            # the link is a change to the page, like Save
+        if self._role_locked(i) or viewonly.looking():      # the link is a change to the page, like Save
             return
         db.follow_global(key)
         audit.log("setting reset to Global", KEY_LABELS.get(key, key))
@@ -538,6 +568,11 @@ class SettingsTab(QWidget):
         self.show_own()
         self.changed.emit()
         toast(self, f"{KEY_LABELS.get(key, key)} follows Global again.")
+
+    def shutdown(self):
+        """Toner closes or signs out: what is being gathered from every organization stops."""
+        groupnames.shutdown()
+        next(p for p in self.pages if isinstance(p, AgentsPage)).counts.shutdown()
 
     def reload(self, announce=True):
         """Show what is stored, discarding unsaved edits (and a look being previewed). announce=False: no `changed` signal, for a
@@ -555,13 +590,16 @@ class SettingsTab(QWidget):
 
     def refresh_dynamic(self):
         clean = [i for i in range(len(self.pages)) if i in self.baseline and signature(self.pages[i]) == self.baseline[i]]
-        for p in self.pages:
-            p.refresh()
+        for i, p in enumerate(self.pages):
+            if not self._waits(i):
+                p.refresh()
         self.rebase(only=set(clean))              # a list that refilled itself is not an edit
 
     def showEvent(self, e):
+        groupnames.names().ask()                  # (the pickers fill in as the organizations' names arrive)
         self.refresh_dynamic()
         super().showEvent(e)
+        self._catch_up()
 
     # ---------- asking before Save, and before leaving with unsaved edits
     def pending_changes(self):

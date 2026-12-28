@@ -6,7 +6,7 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 from core import agents, audit, db
-from ui import status as st
+from ui import status as st, viewonly
 from ui.kit import CommandBar, when_empty
 from ui.panels import fit_rows
 from ui.widgets import filling
@@ -161,8 +161,8 @@ class AgentFleet(QWidget):
 
     def _buttons(self):
         have = bool(self.table.selectionModel().selectedRows()) if self.table.rowCount() else False
-        self.revoke.setEnabled(have)
-        self.remove.setEnabled(have)
+        viewonly.gate(self.revoke, have)
+        viewonly.gate(self.remove, have)
 
     def _selected(self):
         return [self.table.item(i.row(), 0).data(DEVICE) for i in self.table.selectionModel().selectedRows()
@@ -174,6 +174,8 @@ class AgentFleet(QWidget):
             self.open_device.emit(item.data(DEVICE))
 
     def _revoke(self):
+        if viewonly.refused(self):
+            return
         names = self._selected()
         if names and QMessageBox.question(self, "Revoke", "Stop accepting the agent on: " + ", ".join(db.label_org(n) for n in names) + "?\n\nThe device stays in the "
                                           "inventory. To start again, make a new script for it, or remove it and run the package on the computer again.") == QMessageBox.StandardButton.Yes:
@@ -184,6 +186,8 @@ class AgentFleet(QWidget):
             self.refresh()
 
     def _remove(self):
+        if viewonly.refused(self):
+            return
         names = self._selected()
         if not names or QMessageBox.question(self, "Remove", "Delete " + ", ".join(db.label_org(n) for n in names) + " from Toner, with its reports and token?\n\n"
                                              "The agent on the computer is not uninstalled.") != QMessageBox.StandardButton.Yes:

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from core import audit, cmdrun, custom, db, discovery, listeners, nettools, oui, perms, pinger, profiles, reach, snmp
 from core import proxy, topology, vendors
 from core.threads import Thread
-from ui import plots
+from ui import plots, viewonly
 from ui.kit import CommandBar, Joined, StatusText, heading, when_empty
 from ui.tools import DevicePicker, reset_button, tool_form, tool_page
 from ui.panels import fit_rows
@@ -143,6 +143,7 @@ class DiscoveryTab(QWidget):
             w.setVisible(some)
 
     def refresh(self):
+        viewonly.gate(self.add_btn)
         keep_f, keep_p = self.folder.currentData(), self.profile.currentData()
         self.folder.clear()
         self.folder.addItem("(top level)", None)
@@ -250,6 +251,8 @@ class DiscoveryTab(QWidget):
         return out
 
     def add(self):
+        if viewonly.refused(self):
+            return
         rows = self.checked_rows()
         if not rows:
             toast(self, "Tick the devices to add first.")

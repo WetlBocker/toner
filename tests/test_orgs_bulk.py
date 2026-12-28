@@ -43,8 +43,11 @@ def names():
 def audit_rows():
     """Every organization's audit lines (an action is logged in the file of the organization being looked at)."""
     db.set_home(0)
-    with db.including_archived(True):
-        return [f"{r['action']} {r['detail']}" for r in audit.recent(500)]
+    out = []
+    for org in db.each_org(archived=True):
+        with db.within(org):
+            out += [f"{r['action']} {r['detail']}" for r in audit.recent(500) if r["org"] == org]
+    return out
 
 
 page = OP.OrganizationsPage()
@@ -75,7 +78,7 @@ orgs.set_current(beta)
 page.select_ids({acme, beta, con}); page.toggle_archive()
 check("asks once, in the agreed words", asked and asked[-1] == ("Archive organizations",
       "Archive 3 organizations? Acme, Beta and Contoso. Their devices and history stay saved but are hidden, their schedules and alerts stop, "
-      "and they can only be viewed in the Global context. Restore them any time in Global from Settings > Organizations."), asked[-1:])
+      "and they can only be viewed, from the Overview in Global (Show archived). Restore them any time in Global from Settings > Organizations."), asked[-1:])
 check("...and archives all three", all(orgs.get(o)["archived"] for o in (acme, beta, con)))
 check("the one picked in the sidebar switches to Global", db.home() == 0 and orgs.current() == 0)
 check("the window is told once", fired == [1], fired)
@@ -87,8 +90,8 @@ check("No leaves them as they are", not orgs.get(delta)["archived"])
 QMessageBox.question = staticmethod(lambda *a, **k: asked.append((a[1], a[2])) or QMessageBox.StandardButton.Yes)
 page.select_ids({delta}); page.toggle_archive()
 check("one organization still asks in its own words", asked[-1] == ("Archive organization",
-      "Archive Delta? Its devices and history stay saved but are hidden, its schedules and alerts stop, and it can only be viewed in the Global "
-      "context. Restore it any time in Global from Settings > Organizations.") and orgs.get(delta)["archived"], asked[-1:])
+      "Archive Delta? Its devices and history stay saved but are hidden, its schedules and alerts stop, and it can only be viewed, from the "
+      "Overview in Global (Show archived). Restore it any time in Global from Settings > Organizations.") and orgs.get(delta)["archived"], asked[-1:])
 
 print("== restoring several")
 n_asked = len(asked)

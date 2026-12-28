@@ -33,6 +33,11 @@ def rows(report):
 
 
 def make(report, folder, now):
+    with db.whole():
+        return _make(report, folder, now)
+
+
+def _make(report, folder, now):
     """Save the report into `folder` (a PDF from the window, HTML from the service). Returns its path, or '' when there is no scan yet."""
     found = rows(report)
     if not found:

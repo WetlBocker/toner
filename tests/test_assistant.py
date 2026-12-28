@@ -98,7 +98,8 @@ check("every organization's month side by side, Global first", [n for _o, n, _t 
 check("the installation's total adds them up", store.all_totals()["conversations"] == 2 and abs(store.all_totals()["cost"] - 2.042) < 1e-9 and store.all_totals()["tokens"] == 4500 + 1_000_000)
 with db.within(acme):
     check("an organization lists only its own", [r["id"] for r in store.list_conversations()] == [c1])
-check("Global lists every organization's, each with its organization", {r["org"] for r in store.list_conversations()} == {globex, acme} and len(store.list_conversations()) == 2)
+check("Global lists its own", store.list_conversations() == [])
+with db.whole(): check("...and Settings > Assistant every organization's, each with its organization", {r["org"] for r in store.list_conversations()} == {globex, acme} and len(store.list_conversations()) == 2)
 
 print("== the spend stop")
 check("under the limit nothing stops", not AI.spend_reached())
@@ -160,6 +161,11 @@ with db.within(acme):
     check("a wrong id is an error the model can read, not a failure", "error" in r and "no backup with id 999" in r["error"])
     r = tool("latest_results", device="nope")
     check("an unknown device is an error naming it", "error" in r and "nope" in r["error"] and "list_devices" in r["error"])
+    with db.within(globex): db.save_device({"name": "core-sw1", "vendor": "cisco", "host": "10.77.0.1", "platform": "cisco_ios", "username": "gx-admin", "enabled": 1})
+    for name in (f"core-sw1@@{globex}", f"core-sw1@@{acme}"):
+        r = tool("device_details", device=name)
+        check("another organization's device is out of reach, however it is named", "error" in r and "10.77.0.1" not in json.dumps(r), r)
+    with db.within(globex): db.delete_device(db.list_devices()[0]["id"])
     r = tool("firmware_check")
     check("firmware_check: nothing yet says where the results come from", r["results"] == [] and "Firmware Transfer" in r["note"])
     T.firmware_snapshot([{"key": "core-sw1", "name": "core-sw1", "host": "10.0.0.1", "platform": "cisco_ios", "version": "15.2(4)E7", "mode": "", "image": "c2960x.bin", "boot": ["flash:/c2960x.bin"],
@@ -425,6 +431,7 @@ check("the transcript: the question, the step as it happened, the answer and a l
       and panel.entries[2][1].strip() == "You are looking at core-sw1, which is failing." and panel.entries[3][1] == "2,000 tokens in, 200 out, USD 0.01", panel.entries)
 screen_seen = made[0].seen[1][1][2]["content"][0]["content"]
 check("the tool got what was on screen when Send was pressed: Inventory in Acme with core-sw1 selected", '"section": "Inventory"' in screen_seen and '"organization": "Acme Charter Schools"' in screen_seen and "core-sw1" in screen_seen, screen_seen[:200])
+w.automation.assistant_page.refresh()
 check("the conversation was created in Acme's file and the Automation/AI page lists it", panel.conv_id() is not None and panel.conv_id() in [r["id"] for r in store.list_conversations()] and panel.conv_id() in [r["id"] for r in w.automation.assistant_page.rows])
 check("Send and the input are back", panel.send_btn.isEnabled() and not panel.stop_btn.isEnabled() and panel.input.toPlainText() == "")
 w.set_org(globex); settle()

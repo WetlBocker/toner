@@ -2,6 +2,7 @@
 from core.sqldb import sqlite3
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from core import audit, db, importer, sessionimport, sessions
+from ui import viewonly
 from ui.toast import toast
 
 
@@ -10,7 +11,7 @@ class InventoryFiles:
 
     def export_file(self):
         """Write the inventory (or just the selected devices) to a file. Passwords and keys are never included."""
-        devs = self.selected_devices() or self._visible(self._listed())
+        devs = self.selected_devices() or self._visible(db.list_devices())
         path, _ = QFileDialog.getSaveFileName(self, "Export devices", "devices.csv",
                                               "CSV (*.csv);;JSON (*.json);;YAML (*.yaml)")
         if not path:
@@ -25,6 +26,8 @@ class InventoryFiles:
                                 "SNMP communities are not included.")
 
     def import_file(self):
+        if viewonly.refused(self):
+            return
         both = "Device lists and sessions (*.yaml *.yml *.json *.csv " + " ".join("*" + e for e in sessionimport.EXTENSIONS) + ")"
         path, _ = QFileDialog.getOpenFileName(self, "Import devices", "", f"{both};;{importer.FILE_FILTER};;{sessionimport.SESSION_FILTER}")
         if not path:
@@ -48,21 +51,20 @@ class InventoryFiles:
             label = importer.label(raw, i)
             try:
                 dev, secret = importer.normalize(raw)
-                community = importer.finalize(dev)
             except ValueError as e:
                 bad.append(f"{label}: {e}")
                 continue
             folder = [p for p in (dev.pop("folder", "") or "").replace("\\", "/").split("/") if p.strip()]
             ssh_pw = dev.pop("ssh_password", "")
-            ready.append((label, dev, (secret, ssh_pw), community, folder))
+            ready.append((label, dev, (secret, ssh_pw), folder))
         made = []
-        picks = orgassign.choose([(dev["name"], folder, "Device") for _l, dev, _s, _c, folder in ready], self, made)   # Global: whose each one is
+        picks = orgassign.choose([(dev["name"], folder, "Device") for _l, dev, _s, folder in ready], self, made)   # Global: whose each one is
         if picks is None:
             return
         if made:
             self.orgs_created.emit()
-        existing = {}
-        for (label, dev, (secret, ssh_pw), community, folder), org in zip(ready, picks):
+        existing, went, names = {}, {}, {}                    # went: {organization: devices}, for the message that offers to open it
+        for (label, dev, (secret, ssh_pw), folder), org in zip(ready, picks):
             with db.within(org):                              # an import only adds to the organization it goes to
                 here = db.target()
                 if here not in existing:
@@ -71,6 +73,7 @@ class InventoryFiles:
                     dupes.append(dev["name"])
                     continue
                 try:
+                    community = importer.finalize(dev)        # its profile and jump host are looked up where it goes
                     dev["folder_id"] = db.ensure_folder_path("/".join(orgassign.strip_top(folder, org)))
                     db.save_device({**dev, "org": here})
                 except sqlite3.IntegrityError:
@@ -87,6 +90,7 @@ class InventoryFiles:
                 if community:
                     db.set_secret(db.secret_name(dev["name"], "snmp"), community)
             added += 1
+            went[here], names[here] = went.get(here, 0) + 1, dev["name"]
         self.refresh()
         self.changed.emit()
         lines = [f"Imported {added} of {len(rows)} device(s)."]
@@ -96,10 +100,13 @@ class InventoryFiles:
             lines.append(f"\nSkipped, with reasons ({len(bad)}):")
             lines += [f"  \u2022 {b}" for b in bad[:12]] + ([f"  ...and {len(bad) - 12} more"] if len(bad) > 12 else [])
         QMessageBox.information(self, "Import", "\n".join(lines))
+        self.went_to(went, names)
         if made:
             toast(self, orgassign.created_text(made))
 
     def import_putty_here(self):
+        if viewonly.refused(self):
+            return
         found = sessionimport.putty_here()
         if not found.items and not found.skipped:
             QMessageBox.information(self, "Import", "No PuTTY sessions were found on this computer.")
@@ -163,6 +170,7 @@ class InventoryFiles:
             if answer is None:
                 return
         r = {"added": 0, "existing": 0, "folders": 0, "passwords": 0, "bad": []}
+        went, noun = {}, "session"
         new_ids = {}                                          # organization -> the ids of the sessions added there
         for org, items in by_org.items():                     # each organization gets only its own sessions
             with db.within(org):
@@ -171,13 +179,14 @@ class InventoryFiles:
                 r[k] += part[k]
             r["bad"] += part["bad"]
             new_ids[org] = part["ids"]
+            went[org] = part["added"]
         text = f"Imported {r['added']:,} sessions into Sessions ({r['folders']:,} folders created, {r['existing']:,} already there skipped)."
         if passwords:
             text += f" Passwords added for {r['passwords']:,} SSH sessions."
         lines = [text]
         if answer == "devices":
             d = {"added": 0, "existing": 0, "no_vendor": 0}
-            by_org_dev = {}
+            by_org_dev, went, noun = {}, {}, "device"
             for (i, item), (vendor, platform) in zip(as_devices, chosen):
                 by_org_dev.setdefault(picks[i], []).append({**item, "folder": orgassign.strip_top(list(item["folder"]), picks[i]),
                                                            "vendor": vendor, "platform": platform})
@@ -186,6 +195,7 @@ class InventoryFiles:
                     part = sessionimport.add_devices(items, passwords)
                 for k in d:
                     d[k] += part[k]
+                went[org] = part["added"]
                 r["bad"] += part["bad"]
             audit.log("devices imported", f"{found.source}: {d['added']} added, {d['no_vendor']} without a vendor")
             lines.append(f"Added {d['added']:,} devices to the device list ({d['existing']:,} were already there, "
@@ -210,5 +220,6 @@ class InventoryFiles:
             lines.append(f"\nSkipped, with reasons ({len(r['bad'])}):")
             lines += [f"  \u2022 {b}" for b in r["bad"][:12]] + ([f"  ...and {len(r['bad']) - 12} more"] if len(r["bad"]) > 12 else [])
         QMessageBox.information(self, "Import", "\n".join(lines))
+        self.went_to(went, noun=noun)
         if made:
             toast(self, orgassign.created_text(made))

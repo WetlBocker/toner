@@ -344,7 +344,7 @@ class NavStack(QWidget):
         self._slide = motion.animate(self, 320, step, on_done=done)
 
     def set_orgs(self, orgs, current=0):
-        """[(id, name, colour)]: the organizations besides Global (archived ones are not offered). Hidden while there are none."""
+        """[(id, name, colour)]: the organizations besides Global (archived ones are not offered, except the one being looked at). Hidden while there are none."""
         from PySide6.QtGui import QColor, QPixmap
         def dot(colour):
             pm = QPixmap(10, 10)

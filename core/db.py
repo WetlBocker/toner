@@ -1,4 +1,5 @@
 """SQLite storage: device inventory, settings, run history."""
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -171,8 +172,8 @@ ALL_DEVICES = "All devices"
 # Shared. Each organization has its own file with the same tables. Which file a call reads or writes:
 #   - inside `with within(org):` that organization's file (0 = the Global file);
 #   - otherwise the organization picked in the sidebar (set_home).
-# Lists (devices, results, ...) read more than one file: an organization sees its own rows plus Global's Shared ones, and Global
-# with no organization picked sees every file (see _files).
+# Lists (devices, results, ...) of an organization read two files: its own rows plus Global's Shared ones. Global's lists read the
+# Global file. The few that are about every organization ask for it with `with everywhere():` (see _files).
 GLOBAL = 0
 _home = GLOBAL
 _local = threading.local()
@@ -193,7 +194,9 @@ def org_path(org) -> Path:
 def target():
     """The organization whose file a write goes to (0 = Global)."""
     org = getattr(_local, "org", None)
-    return _home if org is None else org
+    if org is None:
+        return GLOBAL if getattr(_local, "every", False) else _home
+    return org
 
 
 def home():
@@ -207,14 +210,49 @@ def set_home(org):
     _invalidate_folders()
 
 
-def everything():
-    """True while Global is picked and no `within` narrows it: lists cover every organization."""
+def in_global():
+    """Global is picked, and no `within` narrows it."""
     return getattr(_local, "org", None) is None and _home == GLOBAL
 
 
+def everything():
+    """True inside `with everywhere():` (and no `within` in it): lists cover every organization, their devices keyed apart (dkey)."""
+    return getattr(_local, "org", None) is None and getattr(_local, "every", False)
+
+
 def several():
-    """everything(), and there are organizations: lists show an Organization column, filter and branches."""
+    """everything(), and there are organizations."""
     return everything() and bool(org_rows())
+
+
+class everywhere:
+    """`with db.everywhere():` lists on this thread cover Global and every organization that is not archived. With many organizations
+    that is a lot of files and memory, so it is for short lists and for what runs in the background, never for a section of the
+    window. A `within` inside it wins. Work handed to another thread does not have it."""
+
+    def __enter__(self):
+        self.prev = getattr(_local, "org", None), getattr(_local, "every", False)
+        _local.org, _local.every = None, True
+        return self
+
+    def __exit__(self, *exc):
+        _local.org, _local.every = self.prev
+        return False
+
+
+def whole():
+    """everywhere() while Global is picked, else the organization alone: for what covers all of what is being looked at."""
+    return everywhere() if in_global() else within(None)
+
+
+def above_orgs():
+    """Global is picked, and there are organizations: Settings lists say whose each item is."""
+    return in_global() and bool(_org_rows_kept())
+
+
+def each_org(archived=False):
+    """The organizations' numbers, Global's (0) first."""
+    return [GLOBAL] + [r["id"] for r in _org_rows_kept() if archived or not r["archived"]]
 
 
 class within:
@@ -235,7 +273,6 @@ class within:
 
 
 _orgs_cache = {"key": None, "at": 0.0, "rows": [], "names": {}}
-show_archived = False                 # Global's Organization filter can ask for archived organizations too
 
 
 def org_rows():
@@ -271,35 +308,15 @@ def org_name(org):
     return _orgs_cache["names"].get(int(org), f"Organization {org}")
 
 
-class including_archived:
-    """`with db.including_archived(on):` Global's lists on this thread also cover archived organizations (Global's Organization
-    filter asked for one: an archived organization can still be looked at there)."""
-
-    def __init__(self, on=True):
-        self.on = bool(on)
-
-    def __enter__(self):
-        self.prev = getattr(_local, "archived", False)
-        _local.archived = self.on or self.prev
-        return self
-
-    def __exit__(self, *exc):
-        _local.archived = self.prev
-        return False
-
-
 def archived_ids():
     return {r["id"] for r in org_rows() if r["archived"]}
 
 
 def _files():
     """[(org, shared_only)]: the files a list reads right now. shared_only: just the rows marked Shared (Global's, seen from an organization)."""
-    org = getattr(_local, "org", None)
-    if org is None:
-        org = _home
-        if org == GLOBAL:
-            every = show_archived or getattr(_local, "archived", False)
-            return [(GLOBAL, False)] + [(r["id"], False) for r in org_rows() if every or not r["archived"]]
+    if everything():
+        return [(o, False) for o in each_org()]
+    org = target()
     return [(org, False)] + ([(GLOBAL, True)] if org else [])
 
 
@@ -341,7 +358,8 @@ def gather_own(here, shared=None):
 def listing(here):
     """What a Settings list shows: in Global every organization's items (each with 'org'), in an organization its own plus
     Global's Shared ones."""
-    return gather(here) if everything() else gather_own(here)
+    with whole():
+        return gather(here) if everything() else gather_own(here)
 
 
 def dkey(name, org=None):
@@ -979,9 +997,15 @@ def list_devices(enabled_only=False):
 
 
 def find_device(key):
-    """The device a key (or plain name) from a list of the current view stands for, or None."""
-    with including_archived():
-        devs = list_devices()
+    """The device a key (or plain name) from a list of the current view stands for, or None. A key that names an organization
+    (qualified) is looked up there."""
+    name, org = split_key(key)
+    if org is not None:
+        if org not in each_org(archived=True):
+            return None                                                 # (removed since)
+        with within(org):
+            return next((d for d in list_devices() if d["name"] == name and d["org"] == org), None)
+    devs = list_devices()
     return next((d for d in devs if d["key"] == key), None) or next((d for d in devs if d["name"] == key), None)
 
 
@@ -1009,9 +1033,22 @@ def name_clash(name, org=None, ignore_id=None, shared=False):
                 return r["name"]
     return None
 
-def group_labels():
-    """Selectable groups: 'All devices', 'Vendor: x', 'Location: y', 'Folder: a/b'."""
-    devs = list_devices()
+GROUP_KINDS = ("Vendor", "Location", "Folder", "Tag")
+
+def sort_labels(labels):
+    """Group labels in the order the pickers list them: vendors, locations, folders, tags, each by name."""
+    return sorted(labels, key=lambda l: (GROUP_KINDS.index(l.partition(": ")[0]) if l.partition(": ")[0] in GROUP_KINDS else len(GROUP_KINDS),
+                                         l.lower(), l))
+
+def own_labels():
+    """The groups the devices in the file being written to form, without reading the devices one by one."""
+    with connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT DISTINCT vendor, location, folder_id, tags FROM devices")]
+    return group_labels(rows)[1:]
+
+def group_labels(devs=None):
+    """Selectable groups: 'All devices', 'Vendor: x', 'Location: y', 'Folder: a/b', 'Tag: z'."""
+    devs = list_devices() if devs is None else devs
     paths = folder_paths()
     folders = set()
     for d in devs:                        # a folder is offered if it, or anything under it, holds a device
@@ -1420,11 +1457,6 @@ def follow_global(key):
 # ---------- per-device thresholds and runtime options ----------
 OVERRIDE_RANK = {"Vendor": 0, "Tag": 1, "Location": 1, "Folder": 2, "Device": 3}      # more specific wins
 
-def override_scopes():
-    """Scopes a threshold override can target: vendors, locations, individual devices."""
-    labels = [l for l in group_labels()[1:]]
-    return labels + [f"Device: {d['name']}" for d in list_devices()]
-
 def bad_pair(key, warn, fail):
     """True if a WARN/FAIL pair contradicts itself (for 'lower is worse' checks FAIL must be the smaller number)."""
     if key in LOWER_IS_WORSE:
@@ -1647,6 +1679,22 @@ def set_setting(key, value):
 
 
 # ---------- history ----------
+_turn = threading.RLock()
+TURN_FROM, TURN_WAIT = 200, 5       # results a run needs to have to take turns, and how many seconds one waits for another at most
+
+@contextmanager
+def in_turn(size=TURN_FROM):
+    """Runs of different organizations are stored one after another in this process. Python gains nothing from storing several
+    at once: they hand the interpreter back and forth at every row (5 runs of 2,400 results took 3.6 s together, 0.6 s in turn)
+    and the window waits in the same line. Only a courtesy: small ones and the window's own thread never wait, and nobody waits
+    longer than TURN_WAIT, so a slow disk under one organization's file does not hold up the others for good."""
+    mine = size >= TURN_FROM and threading.current_thread() is not threading.main_thread() and _turn.acquire(timeout=TURN_WAIT)
+    try:
+        yield bool(mine)
+    finally:
+        if mine:
+            _turn.release()
+
 def save_run(results) -> int:
     """Store a run. Results from devices in other organizations' files (Global listing everything, Shared devices) are stored
     in those files, as runs of their own. Returns the id of the run in the file being written to (else the first one stored)."""
@@ -1655,10 +1703,11 @@ def save_run(results) -> int:
         groups.setdefault(getattr(r, "org", None), []).append(r)
     here = target()
     if set(groups) <= {None, here}:
-        return _save_run_here(results)
+        with in_turn(len(results)):
+            return _save_run_here(results)
     ids = {}
     for org, rows in groups.items():
-        with within(org):
+        with within(org), in_turn(len(rows)):
             ids[target()] = _save_run_here(rows)
     return ids.get(here, next(iter(ids.values())))
 

@@ -140,6 +140,7 @@ class RemoveDialog(QDialog):
 
 class OrganizationsPage(Page):
     title = "Organizations"
+    every_org = True
     acts = Page.NOW
     track = False                                  # nothing here waits for Save changes
     changed_orgs = Signal()
@@ -169,7 +170,6 @@ class OrganizationsPage(Page):
         self.put(note("Each organization keeps its own devices, checks, results, sessions and settings. Global lists them all. Select several (Ctrl or "
                       "Shift) to archive, restore or remove them together."),
                  CommandBar().add(self.new_btn, self.rename_btn, self.archive_btn, self.remove_btn, main=True), self.table, stretch=1)
-        self.load()
 
     def load(self):
         rows = orgs.list_orgs()
@@ -265,11 +265,11 @@ class OrganizationsPage(Page):
             return
         if several:
             text = (f"Archive {len(picked)} organizations? {listed(o['name'] for o in picked)}. Their devices and history stay saved but "
-                    "are hidden, their schedules and alerts stop, and they can only be viewed in the Global context. Restore them any "
+                    "are hidden, their schedules and alerts stop, and they can only be viewed, from the Overview in Global (Show archived). Restore them any "
                     "time in Global from Settings > Organizations.")
         else:
             text = (f"Archive {picked[0]['name']}? Its devices and history stay saved but are hidden, its schedules and alerts stop, and it "
-                    "can only be viewed in the Global context. Restore it any time in Global from Settings > Organizations.")
+                    "can only be viewed, from the Overview in Global (Show archived). Restore it any time in Global from Settings > Organizations.")
         if QMessageBox.question(self, "Archive organizations" if several else "Archive organization", text) == QMessageBox.StandardButton.Yes:
             for o in picked:
                 orgs.set_archived(o["id"], True)

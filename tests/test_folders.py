@@ -63,7 +63,8 @@ rules = [{"scope": "Folder: Chicago", "check": "cpu", "warn": 50, "fail": 60}, {
          {"scope": "Location: X", "check": "cpu", "warn": 1, "fail": 2}]
 check("threshold override: deeper folder beats shallower", db.thresholds_for(ds["sw1"], None, rules)["cpu"] == {"warn": 40, "fail": 55})
 check("...and the shallower applies to the rest", db.thresholds_for(ds["fw1"], None, rules)["cpu"] == {"warn": 50, "fail": 60})
-check("override scopes list folders", "Folder: Chicago/Core" in db.override_scopes())
+from ui import groupnames
+check("override scopes list folders", "Folder: Chicago/Core" in groupnames.scopes())
 check("folders are not part of exported settings / imports", "inventory_expanded" not in db.export_settings())
 
 print("== deleting a folder never deletes devices")

@@ -93,6 +93,16 @@ With an organization picked, nothing in this table changes.
 
 Adding a device from Global can still put it in any organization, and so can importing a file. Moving devices to another organization starts from the organization they are in.
 
+Settled while planning part 4:
+
+- An archived organization can still be looked at: **Show archived** above the list, then a click. Nothing in it can be changed, checked, backed up or scanned, and its schedules stay off while it is on screen. Tools and playbooks still work there, because they act on a device and not on what Toner has stored. The two that do write there, adding what Find devices found and Topology's Discover, are off. While one is on screen, Global's scheduled reports are made as if Global was picked. Toner opens on Global after a restart.
+- When devices are added or imported into another organization, the section says where they went and offers to open it. They would otherwise seem to vanish.
+- A group that a setting names stays ticked when no organization has it any more. Dropping it could turn "these groups" into "every device".
+- Pages in Settings that read every organization's file (the audit log, the organizations and their device counts, the agents) are read when they are opened, not when Toner starts.
+- Switching organization while a run, scan, discovery, backup, playbook or CVE check is going leaves it running. What it finds is kept in its own organization and never shown in the other. Discoveries used to be saved in whichever organization was on screen when they ended.
+- An import looks up profiles and jump hosts in the organization each device goes to.
+- Runs that end at the same moment are stored one after another. Five at once took 3.6 seconds and held the window for up to 0.3 seconds; in turn they take 0.6 seconds and hold it for less than 0.05.
+
 ### Searching every organization
 
 **Find a device** in Global looks for a name or address in one organization's file after another and lists matches as they turn up. Opening a match switches to its organization. A trial over all 100 files took 0.4 seconds the first time and about 0.01 seconds after that.

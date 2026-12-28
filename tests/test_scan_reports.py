@@ -86,7 +86,8 @@ with db.within(acme):
     dev("a1")
 db.save_scan(scan_rows("a1", org=acme))
 got = attempt(SR("rows"), "vuln_report"); got = got if isinstance(got, list) else []
-check("in Global the report covers every organization's devices, labelled with their organization", sorted({r.device for r in got}) == sorted({"gw", "sw", db.label_org(db.dkey("a1", acme))}), sorted({r.device for r in got}))
+with db.whole(): got = attempt(SR("rows"), "vuln_report"); got = got if isinstance(got, list) else []      # (as make reads them)
+check("in Global the report covers every organization's devices, labelled with their organization", sorted({r.device for r in got}) == sorted({"gw", "sw", db.label_org(db.qualified("a1", acme))}), sorted({r.device for r in got}))
 db.set_home(acme)
 got = attempt(SR("rows"), "vuln_report"); got = got if isinstance(got, list) else []
 check("in an organization, only that organization's devices", sorted({r.device for r in got}) == ["a1"], sorted({r.device for r in got}))

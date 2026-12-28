@@ -220,13 +220,14 @@ def _run(a, ready=None):
     db.init()
 
     if a.cmd in ("run", "backup"):
-        known = set(db.group_labels())
+        with db.everywhere():
+            known = set(db.group_labels())
         bad = [g for g in a.group if g not in known]
         if bad:
             print("Unknown group(s): " + ", ".join(bad) + "\nAvailable: " + ", ".join(sorted(known - {db.ALL_DEVICES})), file=sys.stderr)
             return 2
         fn = service.run_checks if a.cmd == "run" else service.run_backups
-        results = fn(a.group, do_notify=not a.no_notify, scheduled=False)
+        results = service.everywhere(fn, a.group, do_notify=not a.no_notify)
         if a.json:
             print(_as_json(results))
         else:
@@ -239,9 +240,11 @@ def _run(a, ready=None):
         return 1 if any(r.status == "ERROR" for r in results) else 0
 
     if a.cmd == "status":
+        with db.everywhere():
+            health = db.device_health()
         rows = [{"device": db.label_org(n), "status": v["status"], "checks": v["checks"], "checked": v["at"],
                  "problems": [{"check": c, "status": s, "message": m} for c, s, m in v["problems"]]}
-                for n, v in sorted(db.device_health().items())]
+                for n, v in sorted(health.items())]
         if a.json:
             print(json.dumps(rows, indent=2))
         else:

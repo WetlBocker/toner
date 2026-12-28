@@ -106,7 +106,7 @@ class ProfilesPage(Page):
         rows = profiles.listing()
         self.ids = [(p["id"], p["org"]) for p in rows]
         self.table.setRowCount(len(rows))
-        self.table.setColumnHidden(4, not db.several())
+        self.table.setColumnHidden(4, not db.above_orgs())
         for i, p in enumerate(rows):
             try:
                 s = json.loads(p.get("snmp") or "{}")
@@ -114,7 +114,7 @@ class ProfilesPage(Page):
                 s = {}
             users = profiles.users_of(p["id"], p["org"] if p["id"] > 0 else None)
             mine = p["org"] == db.target()
-            for j, v in enumerate([p["name"] + ("" if mine or db.everything() else "  (Shared)"), p.get("username") or "",
+            for j, v in enumerate([p["name"] + ("" if mine or db.in_global() else "  (Shared)"), p.get("username") or "",
                                    ("v" + str(s.get("version", "2c"))) if s else "-", f"{len(users)} device(s)" if users else "no devices",
                                    db.org_name(p["org"]) + ("  (Shared)" if p.get("shared") else "")]):
                 self.table.setItem(i, j, QTableWidgetItem(v))
@@ -132,7 +132,7 @@ class ProfilesPage(Page):
 
     def _mine(self, p):
         """A Shared profile seen from an organization is Global's: it is changed from Global."""
-        if p and not db.everything() and p.get("org") != db.target():
+        if p and not db.in_global() and p.get("org") != db.target():
             QMessageBox.information(self, "Credential profile", "Shared items are changed from Global.")
             return False
         return bool(p)

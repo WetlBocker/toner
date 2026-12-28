@@ -167,7 +167,7 @@ def after_run(orgs):
     """The organizations whose results were just stored, by whoever ran the checks. Never raises: the run itself went well."""
     for org in orgs:
         try:
-            with db.within(org):
+            with db.within(org), db.in_turn():
                 update()
         except Exception:
             log.exception("organization %s: its summary could not be worked out", org)

@@ -163,7 +163,8 @@ class Main(QMainWindow):
         self.results.check_done.connect(self.inventory.pane.check_done)
         self.results.run_finished.connect(self.inventory.pane.run_finished)
         self.results.run_finished.connect(self.dashboard.refresh)
-        self.dashboard.open_org.connect(lambda oid: self.tabs.org.setCurrentIndex(max(0, self.tabs.org.findData(oid))))   # (the switcher's own path)
+        self.dashboard.open_org.connect(self.set_org)
+        self.dashboard.open_found.connect(lambda org, name: self.dashboard.finder.hide() if self.open_found(org, name, details=True) else None)
         self.dashboard.attention_count.connect(lambda n, failing, words: self.tabs.setBadge(self.results, n, "FAIL" if failing else "WARN", words))
         self.inventory.changed.connect(self.tools.refresh)
         self.inventory.changed.connect(self.configs.refresh)
@@ -176,6 +177,9 @@ class Main(QMainWindow):
         self.inventory.open_ssh.connect(self.open_ssh_console)
         self.inventory.sessions_imported.connect(self.sessions.refresh)
         self.inventory.orgs_created.connect(lambda: (self.refresh_orgs(), self.inventory.refresh(), self.settings.refresh_dynamic()))
+        self.inventory.open_org.connect(self.open_found)
+        self.sessions.open_org.connect(self.open_found)
+        self.scanning.open_org.connect(self.open_found)
         self.inventory.open_rdp_tab.connect(self.open_rdp_console)
         self.inventory.open_details.connect(self.open_device_view)
         self.inventory.run_checks.connect(self.results.run_devices)
@@ -257,7 +261,7 @@ class Main(QMainWindow):
         while_alive(self, AI.add_listener, AI.remove_listener, lambda on, text: self.ai_state_changed.emit(on, text))
         self.automation.assistant_page.open_requested.connect(self.open_assistant_conversation)
         self.automation.assistant_page.settings_requested.connect(lambda: (self.go("Settings"), self.settings.select_page("AI")))
-        self.assistant.turn_done.connect(self.automation.assistant_page.refresh)
+        self.assistant.turn_done.connect(self.automation.assistant_page.refresh_when_seen)
         from ui.statusstrip import StatusStrip
         self.strip = StatusStrip(self)
         status = QStatusBar()
@@ -272,6 +276,7 @@ class Main(QMainWindow):
         self.results.device_done.connect(self.dashboard.device_done)
         self.scanning.progress.connect(self.strip.on_progress)
         self.results.run_finished.connect(self.strip.refresh)
+        self.dashboard.org_board.totals.connect(self.strip.on_totals)
         self.palette = CommandPalette(self)
         self.palette_shortcut = QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
         for i in range(min(9, tabs.count())):
@@ -391,7 +396,7 @@ class Main(QMainWindow):
         if not connected and self.assistant_open():
             self.show_assistant(False)
         self.assistant.show_model()
-        self.automation.assistant_page.refresh()
+        self.automation.assistant_page.refresh_when_seen()
         self._place_ai_button()
 
     PANEL_MS = 220                                                      # the panel's slide and fade
@@ -695,36 +700,50 @@ class Main(QMainWindow):
         from core import orgs
         was = db.home()
         db.set_home(orgs.current())
-        self.tabs.set_orgs([(o["id"], o["name"], o["colour"]) for o in orgs.list_orgs(archived=False)], db.home())
+        self.fill_switcher()
         if db.home() != was:
             self._show_org()
         else:
             self.set_titles()
             self._redraw_lists()                           # in Global, a removed or archived organization's rows must go
 
+    def fill_switcher(self):
+        """The organizations to pick from, and an archived one while it is on screen."""
+        from core import orgs
+        from ui import viewonly
+        here = db.home()
+        self.tabs.set_orgs([(o["id"], viewonly.named(o["id"]), o["colour"]) for o in orgs.list_orgs()
+                            if not o["archived"] or o["id"] == here], here)
+
     def set_titles(self):
         """Each section's title says where you are ('Inventory', 'Tools > Subnet Calculator'). The organization is in the sidebar's switcher;
-        while the sidebar is folded to icons it is named over the title instead, as the switcher can't be read then."""
-        from core import orgs
+        while the sidebar is folded to icons it is named over the title instead, as the switcher can't be read then. An archived one is
+        always named there."""
+        from ui import viewonly
         self.tabs.show_org(db.home())
-        named = self.tabs.org.isHidden() or self.tabs.names_organization()       # (hidden: there is only Global)
+        named = not viewonly.looking() and (self.tabs.org.isHidden() or self.tabs.names_organization())      # (hidden: there is only Global)
         for attr, title in self.HEADERS:
             section = getattr(self, attr)
             page = section.page_name() if hasattr(section, "page_name") else ""
             self.headers[attr].set_page(page)
         self._page_context()
         for h in (*self.headers.values(), self.dashboard.header, self.results.header, self.scanning.header):
-            h.set_org("" if named else orgs.name(db.home()))
+            h.set_org("" if named else viewonly.named(db.home()))
 
     def set_org(self, org):
-        """The switcher: every section shows that organization (Global: all of them). Unsaved settings belong to the one being left."""
+        """Every section shows that organization, or Global. Unsaved settings belong to the one being left. An archived one is only
+        looked at (ui/viewonly.py), and is in the switcher for as long."""
         from core import orgs
-        if org == db.home():
+        from ui import viewonly
+        if org == db.home() or (org and orgs.get(org) is None):
             return
         if not self.settings.confirm_leave("switching organization", reload=False):
-            self.tabs.set_orgs([(o["id"], o["name"], o["colour"]) for o in orgs.list_orgs(archived=False)], db.home())
+            self.fill_switcher()
             return
+        archived = viewonly.looking() or viewonly.looking(org)
         orgs.set_current(org)
+        if archived:
+            self.fill_switcher()
         self._show_org()
 
     def _show_org(self):
@@ -734,10 +753,27 @@ class Main(QMainWindow):
         self.settings_applied(lists=False)             # being looked at runs through the sections)
         self._redraw_lists()
 
+    def open_found(self, org, name="", details=False):
+        """Go to an organization (as the switcher does: it may be refused over unsaved settings) and to a device there, by name.
+        True when it is on screen."""
+        self.set_org(org)
+        if db.home() != org:
+            return False
+        dev = db.find_device(name) if name else None
+        if dev:
+            self.go("Inventory")
+            self.inventory.select_device(dev["id"], dev["org"])
+            if details:
+                self.open_device_view(dev)
+        return bool(dev)
+
     def _redraw_lists(self):
         self.results.reset_view()
         self.scanning.reset_view()
+        self.inventory.pane.run_finished()             # a run still going is of the organization before
+        self.dashboard.run_started([])
         self.tools.topology.reset_view()
+        self.sessions.elsewhere.clear()
         self.sessions.refresh()
         self.inventory.org_switched()
         self.inventory.changed.emit()                  # everything that follows the inventory refills itself, the headers too
@@ -821,7 +857,7 @@ class Main(QMainWindow):
             self.open_device_view(dev)
 
     def open_device_view(self, dev):
-        key = dev.get("key") or dev["name"]
+        key = db.qualified(dev["name"], dev.get("org"))        # two organizations can have a device of the same name
         view = self.views.get(key)
         if view is None:
             view = DeviceView(dev, self)
@@ -845,6 +881,7 @@ class Main(QMainWindow):
         self.configs.refresh()
 
     def open_palette(self):
+        from core import orgs
         entries = []
         can = perms.allowed
         for i in range(self.tabs.count()):
@@ -877,12 +914,15 @@ class Main(QMainWindow):
                 entries.append((f"Playbook: {pb['name']}", "edit in Tools > Playbook Editor", lambda n=pb["name"]: self.edit_playbook(n)))
         except Exception:
             log.exception("could not list the playbooks for the search")
-        whose = (lambda x: f"  ({db.org_name(x['org'])})") if db.several() else (lambda x: "")      # Global: whose it is
         for s in sessions.list_sessions() if can("tool:sessions") else []:
-            entries.append((f"Session: {s['name']}{whose(s)}", " - ".join(x for x in (sessions.NAMES[s["kind"]], sessions.path_of(s)) if x),
+            entries.append((f"Session: {s['name']}", " - ".join(x for x in (sessions.NAMES[s["kind"]], sessions.path_of(s)) if x),
                             lambda s=s: (self.go("Sessions"), self.sessions.open_session(s["id"], s["org"]))))
+        if db.above_orgs():                                              # Global: go to an organization, or look for a device in all of them
+            entries.append(("Find a device", "in every organization", lambda: (self.go("Overview"), self.dashboard.find_device())))
+            entries.append(("Check organizations", "run the checks of those you choose", lambda: (self.go("Overview"), self.dashboard._check_orgs())))
+            entries += [(f"Organization: {o['name']}", o["code"], lambda o=o: self.open_found(o["id"])) for o in orgs.list_orgs(archived=False)]
         for d in db.list_devices():
-            entries.append((f"Device: {d['name']}{whose(d)}", d["host"], lambda d=d: self.open_device_view(d)))
+            entries.append((f"Device: {d['name']}", d["host"], lambda d=d: self.open_device_view(d)))
             if d["vendor"] in ("cisco", "juniper", "arista", "hpe", "mikrotik") and can("tool:sessions"):
                 entries.append((f"SSH to {d['name']}", d["host"], lambda d=d: self.open_ssh_console(d)))
             if d["vendor"] == "windows" and can("tool:rdp"):
@@ -900,7 +940,7 @@ class Main(QMainWindow):
                 if label not in shown:
                     shown.add(label)
                     entries.append((f"Check: {label}", "Settings > Checks", lambda: (self.go("Settings"), self.settings.select_page("Checks"))))
-        self.palette.set_entries(entries)
+        self.palette.set_entries(entries, (lambda org, name: self.open_found(org, name, details=True)) if db.above_orgs() else None)
         self.palette.popup()
 
     # ---------- tray and background running
@@ -962,25 +1002,28 @@ class Main(QMainWindow):
             QApplication.quit()
 
     def on_run_finished(self):
-        self.notifier.handle_run(self.results.results, self.results.last_ran, self.results.last_scheduled)
+        self.notifier.handle_run(self.results.ran, self.results.last_ran, self.results.last_scheduled)
 
     def on_background_run(self, org, results, ran, scheduled=True):
-        """An organization's checks or backups finished in the background (stored already): alert, and refresh what shows them, which is
-        Global, or the organization itself when it is the one being looked at (Check organizations, then a click on its row)."""
+        """An organization's checks or backups finished in the background (stored already): alert, and refresh what shows them: its row
+        in Global's list, or every section when it is the one being looked at (Check organizations, then a click on its row)."""
         if results:
             self.notifier.handle_run(results, ran, scheduled)
-        if db.everything() or org == db.home():         # many organizations finishing together: one refresh, a moment after the first
-            if getattr(self, "_global_timer", None) is None:
-                self._global_timer = QTimer(self)      # the window's own timer (it goes with the window)
-                self._global_timer.setSingleShot(True)
-                self._global_timer.timeout.connect(self._refresh_global)
-            if not self._global_timer.isActive():
-                self._global_timer.start(self.GLOBAL_WAIT)
+        if org != db.home():
+            if db.in_global():
+                self.dashboard.org_board.look([org])
+        else:
+            if getattr(self, "_soon_timer", None) is None:
+                self._soon_timer = QTimer(self)      # the window's own timer (it goes with the window)
+                self._soon_timer.setSingleShot(True)
+                self._soon_timer.timeout.connect(self._refresh_sections)
+            if not self._soon_timer.isActive():
+                self._soon_timer.start(self.SOON)
 
-    GLOBAL_WAIT = 3000                                 # ms
+    SOON = 3000                                 # ms
 
-    def _refresh_global(self):
-        self.results.load_stored() if self.results.stored or not db.everything() else None
+    def _refresh_sections(self):
+        self.results.load_stored()
         self.inventory.update_values()
         self.dashboard.refresh()
         self.history.refresh()
@@ -1001,10 +1044,11 @@ class Main(QMainWindow):
 
     def _scan_ended(self):
         """An organization's scheduled scan has ended: the Scanning page shows its newest; in Global, once the last one is over."""
-        QTimer.singleShot(1000, self, lambda: None if db.everything() and self.scheduler.scanning_now() else self.scanning.reload())
+        QTimer.singleShot(1000, self, lambda: None if db.in_global() and self.scheduler.scanning_now() else self.scanning.reload())
 
     def do_housekeeping(self):
         from core import scanreports, scansched
+        from ui import viewonly
         # Each report on its own: one that fails (a full folder) is logged and tried again next time (every 30 minutes, as the service
         # retries each tick), and never stops another report, the scheduled scan or the certificate check.
         def scan_waits():      # the scan reports wait for a scheduled scan that is due or still running, and are the schedule's owner's to make
@@ -1013,8 +1057,9 @@ class Main(QMainWindow):
             (label, lambda r=r: not scan_waits() and scanreports.due(r), lambda r=r: scanreports.generate_scheduled(r)) for r, (label, _t, _w) in scanreports.KINDS.items()]
         for label, due, generate in made:
             try:
-                if due():
-                    path = generate()
+                # an archived organization is only looked at: no report of its own, and Global's are made meanwhile as if Global was picked
+                with db.everywhere() if viewonly.looking() else db.within(None):
+                    path = generate() if due() else ""
                     if path:
                         log.info("%s saved to %s", label, path)
                         audit.log(f"{label.lower()} made", path)
@@ -1098,8 +1143,9 @@ class Main(QMainWindow):
         self.update_tray()
         if lists:
             self.inventory.refresh()
-        self.results.repopulate()
-        self.scanning.repopulate()
+        for tab in (self.results, self.scanning):
+            if lists or tab.running():
+                tab.repopulate()
         self.history.show_rows()
         self.sessions.apply_settings()
         self.scheduler.apply()
@@ -1175,6 +1221,9 @@ class Main(QMainWindow):
             self._quitting = self._signing_out = False
             event.ignore()
             return
+        for search in (self.palette.search, self.dashboard.finder and self.dashboard.finder.search):
+            if search:
+                search.stop()                  # a look through the organizations' files
         for v in list(self.views.values()):
             v.close()
         self.assistant.shutdown()      # a question still being answered is stopped
@@ -1184,10 +1233,11 @@ class Main(QMainWindow):
         self.configs.shutdown()
         self.results.shutdown()        # a health-check run or a scan still going: it would go on reaching devices after Sign out
         self.scanning.shutdown()
+        self.settings.shutdown()
         self.dashboard.org_board.shutdown()    # the organizations' summaries still being worked out wait for the next start
         self.scheduler.shutdown()
-        if getattr(self, "_global_timer", None) is not None:
-            self._global_timer.stop()
+        if getattr(self, "_soon_timer", None) is not None:
+            self._soon_timer.stop()
         agents.stop()
         demarc.stop()
         if not self._signing_out:

@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QLineEdit, QPushButton, QTableWidget, QTabWidget, QToolButton, QTreeWidget,
                                QTreeWidgetItem)
 from core import checks, custom, db, display, jobs
+from ui import groupnames
 from ui.widgets import GroupPicker
 from ui.kit import CommandBar, Switch, heading, when_empty
 from ui.theme import SPACE
@@ -209,6 +210,7 @@ class ThresholdsPage(Page):
         super().__init__()
         form = self.form
         self.spins, self.resets = {}, {}
+        groupnames.names().ready.connect(self.refresh)                 # (an override can be for a group of any organization)
         grouped = {k for _t, keys in db.THRESHOLD_GROUPS for k in keys}
         for group, keys in db.THRESHOLD_GROUPS + [("Other", [k for k in db.DEFAULT_THRESHOLDS if k not in grouped])]:
             keys = [k for k in keys if k in db.DEFAULT_THRESHOLDS]
@@ -284,7 +286,7 @@ class ThresholdsPage(Page):
         r = self.table.rowCount()
         self.table.insertRow(r)
         sc = QComboBox()
-        scopes = db.override_scopes()
+        scopes = groupnames.scopes()
         sc.addItems(scopes + ([scope] if scope and scope not in scopes else []))
         if scope:
             sc.setCurrentText(scope)
@@ -326,7 +328,7 @@ class ThresholdsPage(Page):
                 self.add_row(rule["scope"], rule["check"], rule["warn"], rule["fail"])
 
     def refresh(self):
-        scopes = db.override_scopes()
+        scopes = groupnames.scopes()
         for r in range(self.table.rowCount()):
             combo = self.table.cellWidget(r, 0)
             cur = combo.currentText()
@@ -443,8 +445,7 @@ class AutomationPage(Page):
     def load(self):
         self.enabled.setChecked(bool(db.get_setting("schedule_enabled")))
         self.minutes.setValue(int(db.get_setting("schedule_minutes")))
-        self.groups.set_labels(db.group_labels()[1:])
-        self.groups.set_selected(db.get_setting("schedule_groups"))
+        groupnames.offer(self.groups, db.get_setting("schedule_groups"))
         self.on_start.setChecked(bool(db.get_setting("schedule_on_start")))
         self.at_once.setValue(int(db.get_setting("checks_at_once")))
         self.form.setRowVisible(self.at_once, db.home() == db.GLOBAL and bool(db.org_rows()))
@@ -453,9 +454,7 @@ class AutomationPage(Page):
         self.sweep_ports.setEnabled(self.sweep.isChecked())
 
     def refresh(self):
-        keep = self.groups.selected()
-        self.groups.set_labels(db.group_labels()[1:])
-        self.groups.set_selected(keep)
+        groupnames.offer(self.groups)
 
     def save(self):
         db.set_setting("schedule_enabled", self.enabled.isChecked())

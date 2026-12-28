@@ -27,9 +27,11 @@ def _in_table(w):
 def _is_input(w):
     p = w
     while p is not None:
-        if p.property("notSetting"):
+        if p.property("notSetting") or (p is not w and p.property("oneSetting")):
             return False
         p = p.parentWidget()
+    if w.property("oneSetting"):
+        return True
     if isinstance(w, QLineEdit):
         return not isinstance(w.parentWidget(), (QAbstractSpinBox, QComboBox)) and not w.isReadOnly()      # the box inside a spin box is part of it
     if isinstance(w, QAbstractButton):
@@ -50,6 +52,8 @@ def chosen(combo):
 
 def _value(w):
     """The text a person would read for this control."""
+    if w.property("oneSetting"):                                # a GroupPicker
+        return ", ".join(sorted(w.selected())) or w.all_text
     if isinstance(w, QLineEdit):
         if w.echoMode() != QLineEdit.EchoMode.Normal:
             return "(set)" if w.text() else "(empty)"

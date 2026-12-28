@@ -1,9 +1,11 @@
 """Settings pages: custom checks, configuration backups and the audit log."""
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 from core import audit, custom, db
+from ui import groupnames
 from ui.widgets import EmptyHint, GroupPicker
 from ui.kit import CommandBar, Switch, when_empty
 from ui.settings_base import Page, actions, note, spin
@@ -43,7 +45,7 @@ class CheckDialog(QDialog):
         self.warn.setPlaceholderText("off")
         self.fail.setPlaceholderText("off")
         self.scope = GroupPicker(all_text="All devices", noun="groups")
-        self.scope.set_labels(db.group_labels()[1:])
+        groupnames.offer(self.scope)
         self.enabled = QCheckBox("Enabled")
         self.enabled.setChecked(True)
         from ui.orgfield import OrgField, show_row
@@ -87,7 +89,7 @@ class CheckDialog(QDialog):
             self.warn.setText("" if chk.get("warn") is None else f"{chk['warn']:g}")
             self.fail.setText("" if chk.get("fail") is None else f"{chk['fail']:g}")
             self.unit.setText(chk.get("unit") or "")
-            self.scope.set_selected(chk.get("scope") or [])
+            groupnames.offer(self.scope, chk.get("scope") or [])
             self.enabled.setChecked(bool(chk.get("enabled", 1)))
             o = chk.get("options") or {}
             self.seconds.setValue(int(o.get("seconds", 10)))
@@ -240,10 +242,10 @@ class CustomChecksPage(Page):
         self.hint.setVisible(not self.rows)
         kinds = dict(custom.KINDS)
         self.table.setRowCount(len(self.rows))
-        self.table.setColumnHidden(5, not db.several())
+        self.table.setColumnHidden(5, not db.above_orgs())
         for i, c in enumerate(self.rows):
             what = c["target"] if c["kind"] in ("ssh", "snmp", "http") else (f"port {c['port'] or 443}" if c["kind"] in ("tcp", "tls") else (f"iperf3 port {c['port'] or 5201}" if c["kind"] == "iperf" else ""))
-            shared = "" if c["org"] == db.target() or db.everything() else "  (Shared)"
+            shared = "" if c["org"] == db.target() or db.in_global() else "  (Shared)"
             for j, v in enumerate([c["name"] + shared, kinds.get(c["kind"], c["kind"]), what,
                                    ", ".join(c["scope"]) or "all devices", "yes" if c["enabled"] else "no",
                                    db.org_name(c["org"]) + ("  (Shared)" if c.get("shared") else "")]):
@@ -273,7 +275,7 @@ class CustomChecksPage(Page):
             self._save(dlg)
 
     def _mine(self, c):
-        if c and not db.everything() and c.get("org") != db.target():
+        if c and not db.in_global() and c.get("org") != db.target():
             QMessageBox.information(self, "Custom check", "Shared items are changed from Global.")
             return False
         return bool(c)
@@ -307,7 +309,6 @@ class BackupsPage(Page):
         self.hours = spin(1, 720, " hours", choices=(6, 12, 24, 168))
         self.on_start = Switch("Also back up shortly after Toner starts")
         self.groups = GroupPicker()
-        self.groups.set_labels(db.group_labels()[1:])
         self.keep = spin(0, 1000, " versions", choices=(0, 5, 10, 30, 90))
         self.keep.setSpecialValueText("keep everything")
         self.mask = Switch("Mask passwords, keys and SNMP communities in stored copies")
@@ -329,13 +330,10 @@ class BackupsPage(Page):
         self.on_start.setChecked(bool(db.get_setting("backup_on_start")))
         self.keep.setValue(int(db.get_setting("backup_keep")))
         self.mask.setChecked(bool(db.get_setting("backup_mask")))
-        self.groups.set_labels(db.group_labels()[1:])
-        self.groups.set_selected(db.get_setting("backup_groups"))
+        groupnames.offer(self.groups, db.get_setting("backup_groups"))
 
     def refresh(self):
-        keep = self.groups.selected()
-        self.groups.set_labels(db.group_labels()[1:])
-        self.groups.set_selected(keep)
+        groupnames.offer(self.groups)
 
     def save(self):
         db.set_setting("backup_enabled", self.enabled.isChecked())
@@ -349,6 +347,7 @@ class BackupsPage(Page):
 # ------------------------------------------------------------------ Audit log
 class AuditPage(Page):
     title = "Audit log"
+    every_org = True
     acts = "A record of what was changed, by whom and when."
     track = False                                  # its filter box is not a setting
 
@@ -374,13 +373,25 @@ class AuditPage(Page):
         self.lay.setStretchFactor(self.table, 1)
         self.put(self.info)
         when_empty(self.table, "Nothing to show", "No entry matches, or nothing was recorded yet")
-        self.search.textChanged.connect(self.refresh)
+        self.search.textChanged.connect(self._typed)
         self.rows = []
+        self.pause = QTimer(self)
+        self.pause.setSingleShot(True)
+        self.pause.setInterval(300)
+        self.pause.timeout.connect(self.refresh)
+
+    def _typed(self, _text):
+        """With Global picked every organization's file is read: once, when the typing pauses."""
+        self.pause.start() if db.above_orgs() else self.refresh()
+
+    def _read(self):
+        with db.whole():
+            return audit.recent(1000, self.search.text().strip())
 
     def refresh(self, *_):
-        self.rows = audit.recent(1000, self.search.text().strip())
+        self.rows = self._read()
         self.table.setRowCount(len(self.rows))
-        self.table.setColumnHidden(3, not db.several())          # Global lists every organization's entries
+        self.table.setColumnHidden(3, not db.above_orgs())          # Global lists every organization's entries
         for i, r in enumerate(self.rows):
             for j, v in enumerate([r["at"], r["actor"], r["action"], db.org_name(r["org"]), r["detail"]]):
                 self.table.setItem(i, j, QTableWidgetItem(v or ""))
@@ -396,7 +407,7 @@ class AuditPage(Page):
         if path:
             with open(path, "w", newline="", encoding="utf-8") as fh:
                 w = csv.writer(fh)
-                several = db.several()                     # the organization column only where there are organizations
+                several = db.above_orgs()                     # the organization column only where there are organizations
                 w.writerow(["when", "who", "action"] + (["organization"] if several else []) + ["detail"])
                 for r in self.rows:
                     w.writerow([r["at"], r["actor"], r["action"]] + ([db.org_name(r["org"])] if several else []) + [r["detail"]])

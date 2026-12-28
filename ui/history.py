@@ -22,7 +22,7 @@ from ui.toast import toast
 from ui.kit import CommandBar
 from ui.theme import SPACE
 from ui.widgets import EmptyHint, FlowLayout, GroupPicker, StatusDelegate, flow, remember_sizes
-from ui.finder import FilterButton, SearchBox, device_sections, listed_devices, shown_devices, wants_archived
+from ui.finder import FilterButton, SearchBox, device_sections, shown_devices
 from ui import chartspec
 from ui.timerange import TimeRange
 from ui.webchart import ChartView, fit_text
@@ -715,7 +715,7 @@ class HistoryTab(QWidget):
     def __init__(self):
         super().__init__()
         self.range = TimeRange()                                            # one range for the table, the exports and Over time
-        self._read = None                                                   # (archived too?, the range's rows, their cells) from the last read
+        self._read = None                                                   # (the range's rows, their cells) from the last read
         self._stale = False                                                 # a re-read was asked for while the page was hidden
         self._no_runs, self._drawn = False, None                            # nothing stored at all; the (device, checks) Over time shows
         self.range.changed.connect(self._range_changed)
@@ -743,7 +743,7 @@ class HistoryTab(QWidget):
         self.check_keys = {}                     # label -> shown name (core.chartkinds.shown_name)
         self.find = SearchBox("Search devices", "Type part of a name, address, vendor, location, tag or detail. Several words must all match.",
                               page=self)
-        self.funnel = FilterButton(lambda: device_sections(listed_devices(self.funnel)))
+        self.funnel = FilterButton(lambda: device_sections(db.list_devices()))
         self.find.textChanged.connect(lambda _t: self.group_changed())
         self.funnel.changed.connect(self.group_changed)
         from ui.overtime import CheckPanels                     # (ui.overtime draws with this module's charts)
@@ -848,7 +848,7 @@ class HistoryTab(QWidget):
         """The devices the search box and the funnel leave (within the client being looked at), or None for every device."""
         if not self.find.words() and not self.funnel.active():
             return scope.names()
-        return {d["key"] for d in shown_devices(listed_devices(self.funnel), self.find, self.funnel)}
+        return {d["key"] for d in shown_devices(db.list_devices(), self.find, self.funnel)}
 
     @staticmethod
     def _base(device):
@@ -861,9 +861,8 @@ class HistoryTab(QWidget):
 
     def refresh(self, reload_groups=True):
         names = self._group_names()
-        with db.including_archived(wants_archived(self.funnel)):
-            checks = db.device_all_checks()
-            self.devs = {d["key"]: d for d in db.list_devices()}                 # for the charts' vendors and limits, read once here
+        checks = db.device_all_checks()
+        self.devs = {d["key"]: d for d in db.list_devices()}                     # for the charts' vendors and limits, read once here
         self.vendors = {k: d["vendor"] for k, d in self.devs.items()}
         self.map = {d: c for d, c in checks.items() if names is None or self._base(d) in names}
         self._fill_compare()
@@ -891,23 +890,21 @@ class HistoryTab(QWidget):
 
     def show_rows(self, reread=True):
         """The checks table: every stored row in the time range, newest first, for the devices the search box and the funnel leave.
-        The range is read again only when asked (a refresh, a new range) or when the funnel turns archived organizations on or off."""
-        archived = wants_archived(self.funnel)
+        The range is read again only when asked (a refresh, a new range)."""
         if reread and self._read is not None and not self.isVisible():
             self._stale = True                                  # read once when the page is shown again (showEvent)
             return
-        if reread or self._read is None or self._read[0] != archived:
-            with db.including_archived(archived):
-                rows = db.results_between(*self.range.span(), limit=db.HISTORY_CAP + 1)
-                none_at_all = not rows and db.last_run() is None
+        if reread or self._read is None:
+            rows = db.results_between(*self.range.span(), limit=db.HISTORY_CAP + 1)
+            none_at_all = not rows and db.last_run() is None
             self.capped.setText(f"Showing the newest {db.HISTORY_CAP:,} results. Narrow the time range to see older ones.")
             self.capped.setVisible(len(rows) > db.HISTORY_CAP)
             self._no_runs = none_at_all
             rows = rows[:db.HISTORY_CAP]
-            self._read = (archived, rows, RowsModel.cells_of(rows))
+            self._read = (rows, RowsModel.cells_of(rows))
             self._stale = False
         names = self._group_names()
-        _a, rows, cells = self._read
+        rows, cells = self._read
         keep = [i for i, r in enumerate(rows) if names is None or self._base(r["device"]) in names]
         self.model.set_rows([rows[i] for i in keep], [cells[i] for i in keep])
         self.empty.set_text(*(("No runs yet", "Press Run checks (Results tab) to start the history") if self._no_runs else
@@ -946,8 +943,7 @@ class HistoryTab(QWidget):
 
     def draw_compare(self):
         """Each device's latest reading of the picked check, drawn as its kind (a device's vendor can change it: TrueNAS disks are
-        SMART health), into a fresh page under the pickers. Read as the checks list was: with archived organizations when the funnel
-        asks for them."""
+        SMART health), into a fresh page under the pickers."""
         shown = self.compare_check.currentData()
         stored = stored_names(shown, self.compare_names) if shown else []
         names = self._group_names()
@@ -956,16 +952,15 @@ class HistoryTab(QWidget):
         lay = QVBoxLayout(body)
         lay.setContentsMargins(0, 0, 0, 0)
         self.compare_gauges, self.compare_rings, self.compare_table, self.compare_detail = [], [], None, None
-        with db.including_archived(wants_archived(self.funnel)):
-            rows = [r for r in db.latest_per_device(stored) if mine(r["device"])] if stored else []
-            kinds = {}
-            for r in rows:
-                kinds.setdefault(across_kind(r["check_name"], rows, self._vendor(r["device"])), []).append(r)
-            if shown and across_kind(shown) == "firmware":
-                kinds.setdefault("firmware", [])                     # devices that only have a version read (software_of)
-            for kind in ("gauges", "rings", "certs", "environment", "firmware", "table", "health"):
-                if kind in kinds:
-                    getattr(self, "_across_" + kind)(lay, shown, stored, kinds[kind], mine)
+        rows = [r for r in db.latest_per_device(stored) if mine(r["device"])] if stored else []
+        kinds = {}
+        for r in rows:
+            kinds.setdefault(across_kind(r["check_name"], rows, self._vendor(r["device"])), []).append(r)
+        if shown and across_kind(shown) == "firmware":
+            kinds.setdefault("firmware", [])                     # devices that only have a version read (software_of)
+        for kind in ("gauges", "rings", "certs", "environment", "firmware", "table", "health"):
+            if kind in kinds:
+                getattr(self, "_across_" + kind)(lay, shown, stored, kinds[kind], mine)
         if not (self.compare_gauges or self.compare_rings or self.compare_table):
             view = ChartView(min_height=240)
             view.setAccessibleName("Values across devices")
@@ -1138,8 +1133,7 @@ class HistoryTab(QWidget):
 
     def draw_failures(self):
         days = int(self.fail_period.currentData() or 7)
-        with db.including_archived(wants_archived(self.funnel)):
-            rows = db.problems(days)
+        rows = db.problems(days)
         names = self._group_names()
         if names is not None:
             rows = [r for r in rows if self._base(r["device"]) in names]

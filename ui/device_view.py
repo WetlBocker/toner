@@ -18,7 +18,7 @@ from ui.theme import SPACE
 from ui.timerange import TimeRange
 from ui.vulntab import VulnTab
 from ui.widgets import FlowLayout, GroupPicker, StatusDelegate
-from ui import chartspec, status as st, theme
+from ui import chartspec, status as st, theme, viewonly
 from ui.webchart import ChartView, fit_text
 
 
@@ -351,7 +351,9 @@ class DeviceView(QDialog):
         self.buttons["snmp"].setVisible(perms.allowed("tool:snmp"))
         self.buttons["services"].setVisible(d["vendor"] == "windows")
         self.buttons["services"].setToolTip("List the computer's services, and start, stop or restart them")
-        self.buttons["backup"].setEnabled(backup.supported(d))
+        if not (self.job and self.job.isRunning()):
+            self._enable()
+        viewonly.gate(self.buttons["edit"], org=d.get("org"))
         self.buttons["snmp"].setEnabled(profiles.snmp_configured(d) or vendors.is_snmp(d["vendor"]))
         self.buttons["web"].setEnabled(True)
         if d.get("kid"):                                     # a console's device: dials, history and trends only
@@ -523,6 +525,8 @@ class DeviceView(QDialog):
     # ---------- actions
     def act(self, key):
         d = self.dev
+        if key in ("checks", "backup") and viewonly.refused(self, d.get("org")):
+            return
         if key == "checks":
             self._run(lambda: run_one(profiles.resolve(d), db.thresholds_for(d), db.runtime_options()), self._checks_done, "Running checks...")
         elif key == "backup":
@@ -568,8 +572,8 @@ class DeviceView(QDialog):
         self.job.start()
 
     def _enable(self):
-        self.buttons["checks"].setEnabled(True)
-        self.buttons["backup"].setEnabled(backup.supported(self.dev))
+        viewonly.gate(self.buttons["checks"], org=self.dev.get("org"))
+        viewonly.gate(self.buttons["backup"], backup.supported(self.dev), self.dev.get("org"))
 
     def _checks_done(self, res):
         self._enable()

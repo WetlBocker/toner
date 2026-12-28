@@ -321,7 +321,7 @@ check("each organization gets only its own devices", in_org(ja, lambda: [(d["nam
       and db._devices_here() == [])
 check("the stored passwords come along", in_org(koch, lambda: keyring.get_password(db.SERVICE, db.secret_name("CINCIB-9300X-CORE"))) == "Core!pass")
 check("a refused host is still skipped, with its reason", "typo-host: Host must be an IP address or DNS name" in told[-1] and "typo-host" not in kd)
-check("the device list shows them straight away", inv.table.topLevelItemCount() > 0)
+check("the page says where they went", inv.elsewhere.isVisibleTo(inv) and "device" in inv.elsewhere.text.text() and len(inv.elsewhere.buttons) == 2, inv.elsewhere.text.text())
 ks = {s["name"]: s for s in in_org(koch, sessions._sessions_here)}
 check("each session is linked to the device made from it, and the result says so", "\nLinked 6 sessions to inventory devices with the same name." in told[-1]
       and ks["CINCIB-9300X-CORE"]["device"] == "CINCIB-9300X-CORE" and ks["dc01"]["device"] == "dc01"

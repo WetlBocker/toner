@@ -12,7 +12,7 @@ from core import advisories, brand, db, reports, scope
 from core.threads import Thread
 from ui import chartspec, cvecheck
 from ui.theme import SPACE
-from ui.finder import listed_devices, shown_devices
+from ui.finder import shown_devices
 from drivers.base import SEVERITY
 from ui.results import ROLE, ResultsTab
 from ui.toast import toast
@@ -35,6 +35,7 @@ class ScanWorker(Thread):
 
 
 class ScanningTab(ResultsTab):
+    open_org = Signal(int)                     # Check CVEs in Global: go to this organization
     TITLE, RUN, RUN_TIP, COLUMNS_KEY = "Scanning", "Scan", "Looks up known vulnerabilities for the devices shown", "scanning_columns"
     HINT = ("No scans yet", "Choose devices and press Scan")
     CHIP_NOUN = ""
@@ -50,7 +51,7 @@ class ScanningTab(ResultsTab):
             menu.addAction(text, lambda _=False, t=text, p=pattern, f=fn, o=open_after: self.export(t, p, f, o))
         self.export_btn.setMenu(menu)
         self.cve_btn = QPushButton(cvecheck.TITLE)
-        self.cve_btn.setToolTip("Checks whether the devices shown are affected by the CVEs you enter")
+        self._cve_tip()
         self.cve_btn.clicked.connect(self.check_cves)
         self.bar.insert_after(self.run_btn, self.cve_btn)
         self.cve_dialog = None
@@ -80,14 +81,42 @@ class ScanningTab(ResultsTab):
         self.draw_charts()
         self.table.itemExpanded.connect(self._open_group)
 
+    cve_btn = None                                  # (the list is filled once before there is one)
+
+    def _cve_tip(self):
+        if self.cve_btn is not None:
+            self.cve_btn.setToolTip("Checks how many devices of each organization are affected by the CVEs you enter" if db.above_orgs()
+                                    else "Checks whether the devices shown are affected by the CVEs you enter")
+
     def check_cves(self):
         """The Check CVEs dialog, for the devices shown; kept, so a check still running carries on while it is closed."""
         if self.cve_dialog is None:
             self.cve_dialog = cvecheck.CveCheckDialog(
-                lambda: scope.keep(shown_devices(listed_devices(self.funnel, enabled_only=True), self.find, self.funnel)), self)
+                lambda: scope.keep(shown_devices(db.list_devices(enabled_only=True), self.find, self.funnel)), self)
+            self.cve_dialog.open_org.connect(self.open_org_cves)
         self.cve_dialog.show()
         self.cve_dialog.raise_()
         self.cve_dialog.activateWindow()
+
+    def reset_view(self):
+        """Another organization was picked: what Check CVEs found in the one before goes too."""
+        super().reset_view()
+        if self.cve_dialog is not None:
+            self.cve_dialog.reset()
+
+    def open_org_cves(self, org):
+        """A row of Check CVEs in Global was double-clicked: that organization's devices, one by one."""
+        dlg = self.cve_dialog
+        if org:
+            self.open_org.emit(org)
+        if db.home() == org and not dlg.running():             # (not when unsaved settings kept Toner where it was)
+            dlg.check(own=True)
+
+    def shutdown(self):
+        super().shutdown()
+        if self.cve_dialog is not None and self.cve_dialog.running():
+            self.cve_dialog.stop()
+            self.cve_dialog.worker.wait(5000)
 
     _vendors = {}                                   # device key -> vendor, read once per repopulate (a lookup per row loads every device)
 
@@ -95,8 +124,8 @@ class ScanningTab(ResultsTab):
         return advisories.advisory_url(r.check, self._vendors.get(r.device) or self._vendors.get(r.device.split("@@")[0], ""))
 
     def repopulate(self):
-        with db.including_archived():
-            devs = db.list_devices()
+        self._cve_tip()
+        devs = db.list_devices()
         self._vendors = {d["key"]: d.get("vendor") or "" for d in devs}
         self._vendors.update({d["name"]: d.get("vendor") or "" for d in devs if d["name"] not in self._vendors})
         self._lazy = {}
@@ -221,7 +250,7 @@ class ScanningTab(ResultsTab):
         return ScanWorker(devices)
 
     def _save(self):
-        db.save_scan(self.results)
+        db.save_scan(self.ran)
 
     def shown_rows(self):
         """The rows on screen, device by device, worst first: what an export holds."""

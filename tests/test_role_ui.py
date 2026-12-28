@@ -114,7 +114,7 @@ w.ai_button.click()
 w.open_assistant_conversation(1, db.home())
 check("Tech with ai off: no other way opens the panel", not w.assistant.isVisible())
 got = []
-w.palette.set_entries = got.extend; w.palette.popup = lambda: None
+w.palette.set_entries = lambda entries, _open=None: got.extend(entries); w.palette.popup = lambda: None
 w.open_palette()
 words = [e[0] for e in got]
 check("Tech: the palette lists no hidden section or tool", "Go to Sessions" not in words and "Tool: SNMP" not in words and "New session" not in words

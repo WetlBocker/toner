@@ -39,7 +39,7 @@ def list_profiles():
 def listing():
     """For Settings > Credentials: in Global every organization's profiles (each with 'org'), in an organization its own plus
     Global's Shared ones (their ids negative, as its devices refer to them)."""
-    return list_profiles() if not db.everything() else db.gather(_profiles_here)
+    return db.listing(_profiles_here)
 
 
 def get(pid, org=None):

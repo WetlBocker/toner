@@ -32,7 +32,7 @@ print("== folders imported as organizations")
 from ui import orgassign
 rows = [("sw1", ["Acme", "Core"], "Device"), ("sw2", ["acme"], "Device"), ("fw", ["Beta"], "Device"), ("top", [], "Device"),
         ("g1", ["Global"], "Device"), ("s1", ["Shared"], "Device")]
-check("with no organizations yet, the step is still asked when the import has folders", db.everything() and not db.several())
+check("with no organizations yet, the step is still asked when the import has folders", db.in_global() and not db.above_orgs())
 od = orgassign.OrgAssignDialog(rows)
 check("the drop-down offers New Organization", od.pick.findText("New Organization") >= 0 and od.pick.itemData(od.pick.findText("New Organization")) == orgassign.NEW)
 check("the button is called Import All Folders as New Organizations", od.all_new.text() == "Import All Folders as New Organizations" and od.all_new.isEnabled())
@@ -96,7 +96,7 @@ with db.within(0):
 check("the window is told (the switcher reloads) and a toast says so", fired and toasts and toasts[-1] == "Created 1 organization: Delta.", (fired, toasts))
 orgassign.OrgAssignDialog.exec = real_exec
 
-print("== right-click an organization in Global's Inventory: Add Device")
+print("== right-click a folder: Add Device")
 from PySide6.QtWidgets import QMenu
 inv.resize(1200, 700); inv.show(); inv.refresh(); app.processEvents()
 menus = []
@@ -113,27 +113,23 @@ def right_click(match):
     it = next(inv.table.topLevelItem(i) for i in range(inv.table.topLevelItemCount()) if inv.table.topLevelItem(i).text(0).startswith(match))
     inv.table.clearSelection(); it.setSelected(True); inv.table.setCurrentItem(it)
     inv.show_menu(inv.table.visualItemRect(it).center()); return it
-right_click("Delta")
-check("the organization's menu starts with Add Device", menus and menus[-1][0] == "Add Device", menus[-1:])
+ho_id = db.create_folder("HQ", None); inv.refresh()
+right_click("HQ")
+check("a folder's menu starts with Add Device", menus and menus[-1][0] == "Add Device", menus[-1:])
 inv.add()
-check("Add Device opens with that organization chosen", opened and opened[-1].get("org") == delta, opened[-1:])
-right_click("Global")
-check("on the Global branch too", menus[-1][0] == "Add Device")
+check("from a folder in Global's list, Global is chosen, and the folder", opened[-1].get("org") == INV.GLOBAL_ONLY_CHOICE and opened[-1].get("folder_id") == ho_id, opened[-1:])
+inv.table.clearSelection(); inv.add()
+check("with nothing selected the organization is still to be chosen", opened[-1].get("org") is None, opened[-1:])
+db.set_home(delta); inv.org_switched(); app.processEvents()
+core_id = db.ensure_folder_path("Core")
+core = right_click("Core")
 inv.add()
-check("...with Global chosen", opened[-1].get("org") == INV.GLOBAL_ONLY_CHOICE, opened[-1:])
-dl = right_click("Delta"); dl.setExpanded(True); app.processEvents()
-core = next(dl.child(i) for i in range(dl.childCount()) if dl.child(i).text(0).startswith("Core"))
-inv.table.clearSelection(); core.setSelected(True); inv.table.setCurrentItem(core)
-inv.show_menu(inv.table.visualItemRect(core).center())
-inv.add()
-with db.within(delta):
-    core_id = db.ensure_folder_path("Core")
-check("on a folder inside an organization: that organization and that folder", menus[-1][0] == "Add Device" and opened[-1].get("org") == delta
-      and opened[-1].get("folder_id") == core_id, (menus[-1], opened[-1:]))
-dev_item = next(core.child(i) for i in range(core.childCount())) if core.childCount() else None
-if dev_item is not None:
-    inv.table.clearSelection(); dev_item.setSelected(True); inv.show_menu(inv.table.visualItemRect(dev_item).center())
-    check("a device's own menu does not offer it", "Add Device" not in menus[-1], menus[-1])
+check("in an organization: that folder", menus[-1][0] == "Add Device" and opened[-1].get("folder_id") == core_id and opened[-1].get("org") is None, (menus[-1], opened[-1:]))
+core.setExpanded(True); dev_item = core.child(0)
+inv.table.clearSelection(); dev_item.setSelected(True); inv.show_menu(inv.table.visualItemRect(dev_item).center())
+check("a device's own menu does not offer it", "Add Device" not in menus[-1], menus[-1])
+check("...but moving it to another organization", "Move to organization..." in menus[-1], menus[-1])
+db.set_home(0); inv.org_switched()
 INV.DeviceDialog = real_dd
 INV.QMenu = real_menu
 empty = orgs.create("Empty Org", "EMPTY"); inv.refresh(); app.processEvents()
@@ -330,5 +326,6 @@ ES.unsent = lambda: 1
 w._quitting = True; ev = QCloseEvent(); w.closeEvent(ev)
 check("...one change", said[-1] == "1 change hasn't reached Bitwarden yet and will be lost if Toner closes. Close anyway?", said[-1:])
 ES.unsent, ES.active = real_unsent, real_active
+w.dashboard.org_board.shutdown()          # (the window is not closed here: its reader ends first)
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)

@@ -570,9 +570,21 @@ class AssistantOverviewPage(QWidget):
         self.table.itemDoubleClicked.connect(lambda *_: self._open())
         self.table.itemSelectionChanged.connect(self._buttons)
         self.ask = lambda n: QMessageBox.question(self, "Delete conversation", f"Delete {'this conversation' if n == 1 else f'these {n} conversations'}?") == QMessageBox.StandardButton.Yes
-        self.refresh()
+        self._stale = True
+
+    def refresh_when_seen(self):
+        """Something here changed: read it again now if the page is on screen, else when it is next opened (it reads every organization's file)."""
+        self._stale = True
+        if self.isVisible():
+            self.refresh()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._stale:
+            self.refresh()
 
     def refresh(self):
+        self._stale = False
         provider = AI.provider_id()
         s = AI.state()
         self.provider.setText(f"<b>Provider:</b> {AI.PROVIDERS[provider]['label']}&nbsp;&nbsp;&nbsp;&nbsp;<b>Model:</b> {s.get('model') or AI.model_for(provider)}")
@@ -585,7 +597,7 @@ class AssistantOverviewPage(QWidget):
         else:
             self.connection.setText(f"<b>Connection:</b> checking…")
         every = store.every_org_totals()
-        total = store.all_totals()
+        total = store.add_up(every)
         limit = AI.spend_limit()
         here = store.month_totals()
         self.here.setText(f"<b>This organization this month:</b> {here['conversations']} conversation{'s' if here['conversations'] != 1 else ''}, "
@@ -593,7 +605,7 @@ class AssistantOverviewPage(QWidget):
         self.everywhere.setText(f"<b>All organizations this month:</b> {fmt_tokens(total['tokens'])} tokens, "
                                 f"USD {AI.money(total['cost'])} of {AI.money(limit)} across all organizations" if limit > 0 else
                                 f"<b>All organizations this month:</b> {fmt_tokens(total['tokens'])} tokens, USD {AI.money(total['cost'])} across all organizations (no limit set)")
-        in_global = db.everything()
+        in_global = db.in_global()
         self.here.setVisible(not in_global)
         self.orgs_table.setVisible(in_global)
         self.orgs_head.setVisible(in_global)
@@ -612,16 +624,17 @@ class AssistantOverviewPage(QWidget):
             self.orgs_table.resizeColumnsToContents()
             fit_rows(self.orgs_table)                         # (it ends under its last row: the conversations get the rest)
         n = len(db.list_devices())
-        name = "Global (every organization)" if in_global else db.org_name(db.home())
+        name = "Global's own and Shared devices" if in_global else db.org_name(db.home())
         self.sees.setText(f"<b>What it can see:</b> {name}, {n} device{'s' if n != 1 else ''}. It reads " + "; ".join(T.what_it_sees()) +
                           ". Passwords are masked everywhere. " + ("It changes nothing." if AI.commands_allowed() else "It only reads."))
-        self.rows = store.list_conversations()
+        with db.whole():                                      # (in Global every organization's conversations)
+            self.rows = store.list_conversations()
         with filling(self.table):
             self.table.setColumnHidden(0, False)
             self.table.setRowCount(len(self.rows))
             for i, r in enumerate(self.rows):
                 title = r["title"] or "(untitled)"
-                if in_global and db.several():
+                if db.above_orgs():
                     title += f"  ({db.org_name(r['org'])})"
                 for j, v in enumerate([title, r["started"], r["turns"], fmt_tokens(r["tokens_in"] + r["tokens_out"]), AI.money(r["cost"]) if r["cost"] >= 0.005 or not r["cost"] else f"{r['cost']:.4f}"]):
                     self.table.setItem(i, j, QTableWidgetItem(str(v)))
