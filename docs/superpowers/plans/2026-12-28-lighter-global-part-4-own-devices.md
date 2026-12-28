@@ -110,5 +110,5 @@
 - [x] Measure with 100 organizations of 500 (limits in the spec, "Speed it has to reach"): opening on Global, memory, the longest freeze while another organization's run ends, the first match.
 - [x] README, the help pages and the spec ("Settled while planning part 4").
 - [x] Light and dark screenshots of the Overview, Find a device, Check CVEs, Settings > Agents.
-- [ ] One fresh reviewer on the whole branch; fix what is found, each with a test.
+- [x] One fresh reviewer on the whole branch; fix what is found, each with a test.
 - [ ] The full suite.
