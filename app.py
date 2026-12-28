@@ -877,12 +877,11 @@ class Main(QMainWindow):
                 entries.append((f"Playbook: {pb['name']}", "edit in Tools > Playbook Editor", lambda n=pb["name"]: self.edit_playbook(n)))
         except Exception:
             log.exception("could not list the playbooks for the search")
-        whose = (lambda x: f"  ({db.org_name(x['org'])})") if db.several() else (lambda x: "")      # Global: whose it is
         for s in sessions.list_sessions() if can("tool:sessions") else []:
-            entries.append((f"Session: {s['name']}{whose(s)}", " - ".join(x for x in (sessions.NAMES[s["kind"]], sessions.path_of(s)) if x),
+            entries.append((f"Session: {s['name']}", " - ".join(x for x in (sessions.NAMES[s["kind"]], sessions.path_of(s)) if x),
                             lambda s=s: (self.go("Sessions"), self.sessions.open_session(s["id"], s["org"]))))
         for d in db.list_devices():
-            entries.append((f"Device: {d['name']}{whose(d)}", d["host"], lambda d=d: self.open_device_view(d)))
+            entries.append((f"Device: {d['name']}", d["host"], lambda d=d: self.open_device_view(d)))
             if d["vendor"] in ("cisco", "juniper", "arista", "hpe", "mikrotik") and can("tool:sessions"):
                 entries.append((f"SSH to {d['name']}", d["host"], lambda d=d: self.open_ssh_console(d)))
             if d["vendor"] == "windows" and can("tool:rdp"):
@@ -965,22 +964,25 @@ class Main(QMainWindow):
         self.notifier.handle_run(self.results.results, self.results.last_ran, self.results.last_scheduled)
 
     def on_background_run(self, org, results, ran, scheduled=True):
-        """An organization's checks or backups finished in the background (stored already): alert, and refresh what shows them, which is
-        Global, or the organization itself when it is the one being looked at (Check organizations, then a click on its row)."""
+        """An organization's checks or backups finished in the background (stored already): alert, and refresh what shows them: its row
+        in Global's list, or every section when it is the one being looked at (Check organizations, then a click on its row)."""
         if results:
             self.notifier.handle_run(results, ran, scheduled)
-        if db.everything() or org == db.home():         # many organizations finishing together: one refresh, a moment after the first
-            if getattr(self, "_global_timer", None) is None:
-                self._global_timer = QTimer(self)      # the window's own timer (it goes with the window)
-                self._global_timer.setSingleShot(True)
-                self._global_timer.timeout.connect(self._refresh_global)
-            if not self._global_timer.isActive():
-                self._global_timer.start(self.GLOBAL_WAIT)
+        if org != db.home():
+            if db.in_global():
+                self.dashboard.org_board.look([org])
+        else:
+            if getattr(self, "_soon_timer", None) is None:
+                self._soon_timer = QTimer(self)      # the window's own timer (it goes with the window)
+                self._soon_timer.setSingleShot(True)
+                self._soon_timer.timeout.connect(self._refresh_sections)
+            if not self._soon_timer.isActive():
+                self._soon_timer.start(self.SOON)
 
-    GLOBAL_WAIT = 3000                                 # ms
+    SOON = 3000                                 # ms
 
-    def _refresh_global(self):
-        self.results.load_stored() if self.results.stored or not db.everything() else None
+    def _refresh_sections(self):
+        self.results.load_stored()
         self.inventory.update_values()
         self.dashboard.refresh()
         self.history.refresh()
@@ -1001,7 +1003,7 @@ class Main(QMainWindow):
 
     def _scan_ended(self):
         """An organization's scheduled scan has ended: the Scanning page shows its newest; in Global, once the last one is over."""
-        QTimer.singleShot(1000, self, lambda: None if db.everything() and self.scheduler.scanning_now() else self.scanning.reload())
+        QTimer.singleShot(1000, self, lambda: None if db.in_global() and self.scheduler.scanning_now() else self.scanning.reload())
 
     def do_housekeeping(self):
         from core import scanreports, scansched
@@ -1186,8 +1188,8 @@ class Main(QMainWindow):
         self.scanning.shutdown()
         self.dashboard.org_board.shutdown()    # the organizations' summaries still being worked out wait for the next start
         self.scheduler.shutdown()
-        if getattr(self, "_global_timer", None) is not None:
-            self._global_timer.stop()
+        if getattr(self, "_soon_timer", None) is not None:
+            self._soon_timer.stop()
         agents.stop()
         demarc.stop()
         if not self._signing_out:

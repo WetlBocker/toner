@@ -29,6 +29,7 @@ OID = Qt.ItemDataRole.UserRole + 2            # the organization a row stands fo
 COUNTING = "Counting..."                      # its first summary is still being worked out
 TRIES = 3                                     # times one is worked out in a row while its organization keeps changing
 LOOK_EVERY, LOOK_BUSY = 15_000, 5_000         # ms between looks at what changed (by the queue, the service or the command line); while something runs
+ADDED = ("devices", "enabled", "ok", "any_warning", "bad", "both")
 DOING = {"checks": "Checking", "backup": "Backing up", "scan": "Scanning"}
 WHEN = 6                                      # Last run, which says how far along a job is while there is one
 
@@ -158,6 +159,7 @@ class _Item(QTreeWidgetItem):
 class OrgBoard(QWidget):
     open_org = Signal(int)                   # a row was clicked or Enter pressed: switch Toner to that organization
     counted = Signal(str)                    # "3 of 52 need attention" or "all 52 OK", for the panel's title row
+    totals = Signal(dict)                    # every summary added up (ADDED), the newest "last_run", and how many are "left" to count
 
     def __init__(self, page=None):
         super().__init__()
@@ -363,6 +365,19 @@ class OrgBoard(QWidget):
             parts = [f"all {len(rows)} OK"] if all(s["status"] == "OK" for s in known) else [f"0 of {len(rows)} need attention"]
         self.summary = ", ".join(parts)
         self.counted.emit(self.summary)
+        self.add_up()
+
+    def add_up(self):
+        """Tell the cards over the list."""
+        known = [self.known[o] for o, _n, _c in self.listed if o in self.known]
+        self.totals.emit({**{k: sum(s[k] for s in known) for k in ADDED}, "last_run": max((s["last_run"] for s in known), default=""),
+                          "left": len(self.listed) - len(known)})
+
+    def sort_by(self, what=""):
+        """The most first in a column ("devices", "failing", "warned"); "": worst first, as the list is by itself. A card was clicked."""
+        c = {"failing": 3, "warned": 4, "devices": 5}.get(what, -1)
+        self.tree.header().setSortIndicator(c, Qt.SortOrder.DescendingOrder if c >= 0 else Qt.SortOrder.AscendingOrder)
+        self.tree.scrollToTop()
 
     def _add_lines(self, item):
         """The problems under a row, made when it is first unfolded (five for each of a hundred organizations take a while to draw)."""

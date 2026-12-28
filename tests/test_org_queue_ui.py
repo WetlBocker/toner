@@ -117,7 +117,7 @@ def one_fails(groups=None, on_result=None, **k):
     res = [Result("sw", "ha", "FAIL", "", "not in sync", org=db.target())]; db.save_run(res); orgsummary.after_run([db.target()]); return res
 service.run_checks = one_fails; sent = []; notify.process_run = lambda results, ran, scheduled, **k: sent.append((ran, scheduled))
 wrong = []; _sys.excepthook = lambda kind, value, tb: wrong.append(f"{kind.__name__}: {value}")
-A.Main.GLOBAL_WAIT = 100
+A.Main.SOON = 100
 w = A.Main(); w.show(); until(lambda: w.scheduler.engine._looked)
 w.dashboard.check_orgs.emit([ids["New"]]); w.tabs.org.setCurrentIndex(w.tabs.org.findData(ids["New"]))
 check("(the organization is picked while it is being checked)", db.home() == ids["New"])
