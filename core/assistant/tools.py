@@ -96,14 +96,28 @@ def mask(text, values=None):
 
 
 def masked(obj, values=None):
-    """A copy of a result (dict, list, str) with every string masked."""
+    """A copy of a result (dict, list, str) with every string masked. Which secrets are in it at all is found once for the whole of it:
+    a vault can hold 50,000, and trying each on every string of a device list took half a minute."""
+    text = "\n".join(_strings(obj))
+    here = tuple(v for v in (secrets() if values is None else values) if v and v in text)
+
+    def copy(o):
+        if isinstance(o, str):
+            return mask(o, here)
+        if isinstance(o, dict):
+            return {k: copy(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [copy(v) for v in o]
+        return o
+    return copy(obj)
+
+
+def _strings(obj):
     if isinstance(obj, str):
-        return mask(obj, values)
-    if isinstance(obj, dict):
-        return {k: masked(v, values) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [masked(v, values) for v in obj]
-    return obj
+        yield obj
+    elif isinstance(obj, (dict, list, tuple)):
+        for v in obj.values() if isinstance(obj, dict) else obj:
+            yield from _strings(v)
 
 
 # ---------------------------------------------------------------- helpers

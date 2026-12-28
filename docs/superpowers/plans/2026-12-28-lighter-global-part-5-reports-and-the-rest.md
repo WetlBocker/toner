@@ -93,7 +93,7 @@
 
 ### Task 6: measure, describe, review
 
-- [ ] With 100 organizations and 50,000 devices: the metrics page first and second read, its memory; the three summary reports; a round of per-organization reports in the window, with the longest pause; `status`.
+- [x] With 100 organizations and 50,000 devices: the metrics page first and second read, its memory; the three summary reports; a round of per-organization reports in the window, with the longest pause; `status`.
 - [x] README ("Global and the organizations", "Without the window", the reports, the Assistant), spec "Settled while planning part 5", screenshots of Settings > Reports and of each report.
 - [x] One fresh reviewer reads the whole change; fix what it finds.
-- [ ] The full suite.
+- [x] The full suite.
