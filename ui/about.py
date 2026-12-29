@@ -458,7 +458,7 @@ class AboutTab(QWidget):
             return
         updates.set_pending(rel, path_or_msg, sha)
         audit.log("update downloaded", f"{rel.version} verified (sha256 {sha[:12]}...)")
-        self.status.setText(f"Version {rel.version} was downloaded and its checksum matched.")
+        self.status.setText(f"Version {rel.version} was downloaded and its " + ("signature and checksum" if updates.KEYS else "checksum") + " matched.")
         if install_after:
             self.install_now()
         else:

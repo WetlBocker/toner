@@ -8,9 +8,7 @@ manifest's number; the newest pair is the one in use, and a file is never change
 
 It is fetched when it is used: refresh() before a scan, as often as Settings > Scanning says. When that fails the copy here keeps working,
 and without one Scanning asks the sources online as it did before (core/advisories.py). Nothing about the devices is sent anywhere for it."""
-import base64
 import functools
-import hashlib
 import json
 import logging
 import lzma
@@ -23,10 +21,8 @@ from typing import NamedTuple
 from urllib.parse import quote
 
 import requests
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from core import db, updates
+from core import db, signedfile, updates
 from core.sqldb import sqlite3
 from core.tonercve import lookup as reader
 from core.tonercve.versions import SCHEMES, parse
@@ -63,25 +59,14 @@ def now():
 
 
 # ---------------------------------------------------------------- the signed manifest
-def key_id(key):
-    return hashlib.sha256(base64.b64decode(key)).hexdigest()[:16]
-
-
 def _opened(raw):
     """The manifest in a signed file's bytes. UpdateError unless a key of ours signed exactly this text."""
     try:
-        box = json.loads(raw)
-        text, signatures = box["payload"], box["signatures"]
-    except (ValueError, KeyError, TypeError):
+        return signedfile.opened(raw, KEYS)
+    except signedfile.Unreadable:
         raise updates.UpdateError("The CVE database's manifest could not be read. Try again later.") from None
-    if isinstance(text, str) and isinstance(signatures, dict):
-        for key in KEYS:
-            try:
-                Ed25519PublicKey.from_public_bytes(base64.b64decode(key)).verify(base64.b64decode(signatures[key_id(key)]), text.encode())
-                return json.loads(text)
-            except (KeyError, ValueError, TypeError, InvalidSignature):
-                continue
-    raise updates.UpdateError("The CVE database is not signed with a key this Toner knows, so it was not used.")
+    except signedfile.NotSigned:
+        raise updates.UpdateError("The CVE database is not signed with a key this Toner knows, so it was not used.") from None
 
 
 # ---------------------------------------------------------------- the copy on this computer
