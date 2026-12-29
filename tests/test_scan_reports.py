@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "sr%d.db" % int(time.time())); os.environ["APPDATA"] = SP
 from core import audit, db, notify, periods, service, trends
 db.init()
-db.set_setting("cve_update", "manual")                      # no CVE database is fetched here
+db.set_setting("cve_update", "manual"); db.set_setting("rules_update", "manual")      # no CVE database and no rules are fetched here
 import keyring
 STORE = {}
 keyring.set_password = lambda s, u, p: STORE.__setitem__((s, u), p); keyring.get_password = lambda s, u: STORE.get((s, u)); keyring.delete_password = lambda s, u: STORE.pop((s, u), None)

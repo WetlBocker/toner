@@ -617,9 +617,9 @@ vendor's own page for each. Toner brings a copy, so there are always rules. It c
 unless Settings > Scanning says otherwise, so a new rule doesn't have to wait for a new Toner. New rules are switched on when they arrive
 and marked as new for 60 days. A rule keeps its place: one that was switched off stays off, and accepted findings stay accepted.
 
-Every release is signed, and Toner uses only one signed with a key it carries, never an older one than it had. **This version carries no key
-yet, so it downloads no rules and uses the ones it brought.** A rule can only answer: it has no access to files, the network or anything
-else on the computer, and one that fails or takes too long shows N/A while the others go on. Nothing about your devices is sent anywhere.
+Every release is signed, and Toner uses only one signed with a key it carries, never an older one than it had. A rule can only answer: it
+has no access to files, the network or anything else on the computer, and one that fails or takes too long shows N/A while the others go on.
+Nothing about your devices is sent anywhere.
 
 ### OpenSSL
 

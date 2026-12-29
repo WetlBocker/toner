@@ -53,7 +53,7 @@ CVES = [
     {"cve": "CVE-2025-0030"}, {"cve": "CVE-2025-0031", "status": "Received"}, {"cve": "CVE-2025-0032", "status": "Rejected"}]
 F.install(F.database(CVES))
 cvedb.now = lambda: datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
-db.set_setting("cve_update", "manual"); db.set_setting("scan_enabled", True)
+db.set_setting("cve_update", "manual"); db.set_setting("rules_update", "manual"); db.set_setting("scan_enabled", True)
 
 asked = []
 class Resp:
