@@ -87,7 +87,7 @@ print("== a newer one")
 check("it is the latest release's, on GitHub", K.URL == "https://github.com/WetlBocker/toner-rule-pack/releases/latest/download/toner-rules.json" and K.HOSTS == updates.ALLOWED_HOSTS)
 check("once a day unless changed, kept for the whole program", db.get_setting("rules_update") == "daily" and {"rules_update", "rules_checked", "rules_sequence", "rules_error"} <= db.GLOBAL_ONLY)
 SHIPPED = K.KEYS
-check("Toner carries a key, and it can be read as one", SHIPPED and all(len(base64.b64decode(k, validate=True)) == 32 for k in SHIPPED), SHIPPED)
+check("the key shipped is the one the rule releases are signed with", [updates.signedfile.key_id(k) for k in SHIPPED] == ["6d56f6d58435d84b"], SHIPPED)
 K.URL, K.HOSTS, updates.ALLOW_HTTP, K.KEYS = base + "/r.json", ("127.0.0.1",), True, ()
 def said():
     try: return K.update()

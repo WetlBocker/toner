@@ -858,9 +858,9 @@ Each release includes `SHA256SUMS.txt` with the SHA-256 of every file.
 **Check for updates** looks at the newest GitHub release (daily if "Check for updates automatically" is ticked, or when you press the
 button). A newer version puts a dot next to About with its release notes and **Download and install**, **View release** and **Skip
 this version**. The installer comes from GitHub over HTTPS only, its SHA-256 is compared with the one GitHub published, and only
-then is it run (a mismatch, or a release with no checksum, is never run). A copy that knows an update key (`KEYS` in
-`core/updates.py`) also wants the release signed with it: the checksum comes from the release page, the signing key doesn't, so
-someone who can change a release still can't have it installed. Your inventory, history and saved passwords are kept.
+then is it run (a mismatch, or a release with no checksum, is never run). The release must also be signed with the key Toner carries
+(`KEYS` in `core/updates.py`): the checksum comes from the release page, the signing key doesn't, so someone who can change a
+release still can't have it installed. Your inventory, history and saved passwords are kept.
 **Install updates automatically** installs a verified update when you close Toner. Copies run from source or unzipped can check but
 not install.
 
@@ -894,7 +894,7 @@ To publish: raise `VERSION` in `core\version.py`, build, then create a GitHub re
 
 **Signing releases.** `python packaging/sign_release.py new <file>` makes the key, once, somewhere outside the repository. Put the
 file's text into the secret `TONER_UPDATE_KEY` of the `release` environment on GitHub (Settings > Environments; make yourself a
-required reviewer, so nothing is signed without you), keep the file offline, and add the public key it prints to `KEYS` in
+required reviewer, so nothing is signed without you, and allow the tags `v*` only), keep the file offline, and add the public key it prints to `KEYS` in
 `core/updates.py`. The Release workflow then signs the installer and the AppImage, and stops if it can't. From the first release
 that carries the key, Toner installs signed releases only, so one published by hand needs its `.sig` file too:
 `python packaging/sign_release.py sign <installer>` with the key in `TONER_UPDATE_KEY`.

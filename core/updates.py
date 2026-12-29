@@ -39,9 +39,9 @@ APPIMAGE = re.compile(r"^Toner-(\d+(?:\.\d+){1,3})-x86_64\.AppImage$", re.I)
 SETUP = WINDOWS_SETUP if sys.platform == "win32" else APPIMAGE   # what this system downloads from a release
 CHUNK = 65536
 PRODUCT = "toner"                                               # what a signature must be for
-# The public keys a release may be signed with (made by packaging/sign_release.py). Empty: releases are checked by checksum only.
+# The public keys a release may be signed with (made by packaging/sign_release.py; with none, by checksum only).
 # To change the key, ship the new one beside the old one first: a copy only knows the keys it came with.
-KEYS = ()
+KEYS = ("DkAlL9xF5EP3Gwbvg/8gPu6q3ybtPRhf0+nc/8omhyE=",)
 SIG_MAX = 16 * 1024
 
 
