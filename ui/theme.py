@@ -85,6 +85,7 @@ def tokens(look=None, ctx=None, points=BASE_POINT_SIZE):
     t["chev_down"] = icons.png_path("chev-down", t["muted"])
     t["chev_on"] = icons.png_path("chev-down", t["accent_text"])
     t["check"] = icons.png_path("check", t["accent_text"])
+    t["check_some"] = icons.png_path("minus", t["accent_text"])
     t["chev_right"] = icons.png_path("chev-right", t["muted"], 12)      # (12: a tree draws them at their own size)
     t["chev_open"] = icons.png_path("chev-down", t["muted"], 12)
     t["tab_close"] = icons.png_path("close", t["muted"], 20)
@@ -239,6 +240,7 @@ QRadioButton::indicator:disabled { border-color: %(scroll)s; background: %(bg)s;
 QListView::indicator, QTreeView::indicator, QTableView::indicator { width: %(check_px)spx; height: %(check_px)spx; border: 1px solid %(edge)s; border-radius: %(r_check)spx; background: %(input)s; }
 QListView::indicator:hover, QTreeView::indicator:hover, QTableView::indicator:hover { border-color: %(accent)s; }
 QListView::indicator:checked, QTreeView::indicator:checked, QTableView::indicator:checked { background: %(accent)s; border-color: %(accent)s; image: url(%(check)s); }
+QTreeView::indicator:indeterminate { background: %(accent)s; border-color: %(accent)s; image: url(%(check_some)s); }
 
 /* ---- lists, tables, trees ---- */
 QTreeView, QTableView, QListView, QTreeWidget, QTableWidget, QListWidget {

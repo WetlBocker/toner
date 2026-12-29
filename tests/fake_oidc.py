@@ -123,12 +123,13 @@ class FakeProvider:
                 self.wfile.write(body)
 
             def body(self):
-                return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                return self._body
 
             def handle_any(self):
+                # Read first, whatever the answer: answering over an unread POST body resets the connection on Windows
+                self._body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 path = self.path.split("?")[0]
                 if prov.force:
-                    self.body()                 # read first: answering over an unread POST body resets the connection on Windows
                     self.send_json({}, prov.force)
                 elif path == "/.well-known/openid-configuration":
                     self.send_json(prov.meta())

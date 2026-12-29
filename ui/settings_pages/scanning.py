@@ -3,13 +3,14 @@ is fetched, the optional Cisco PSIRT account and NVD key (both kept in the vault
 with them."""
 import threading
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QComboBox, QLineEdit, QListWidget, QListWidgetItem, QPushButton
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
 
-from core import advisories, db, hardening, periods
+from core import advisories, db, periods
 from ui import groupnames
 from ui.cvedata import EVERY, CveDatabase
 from ui.kit import Switch
+from ui.rulelist import RuleList
 from ui.settings_base import Page, result_line
 from ui.widgets import GroupPicker
 
@@ -18,7 +19,7 @@ DATABASE_NOTE = ("Versions are looked up in this copy, on this computer, for eve
 CISCO_NOTE = ("Optional. With an account, Cisco devices are looked up at Cisco PSIRT first. From apiconsole.cisco.com: register an application of type Service with the Client Credentials grant and the Cisco PSIRT "
               "openVuln API ticked; no redirect URL is needed.")
 NVD_NOTE = "Optional. Only used when there is no CVE database here and NIST is asked online. Raises NIST's rate limit from 5 to 50 requests every 30 seconds. Free at nvd.nist.gov/developers/request-an-api-key."
-RULES_NOTE = "Each scan also reads a device's newest configuration backup against these rules. Untick a rule to leave it out of every scan."
+RULES_NOTE = "Each scan also reads a device's newest configuration backup against these rules. Untick a rule, or a whole vendor, to leave it out of every scan."
 SCHEDULE_NOTE = ("Scans the chosen devices for vulnerabilities and hardening while Toner or its background service is running. "
                  "The results are on the Scanning page.")
 SAVED = "saved; leave blank to keep"
@@ -62,17 +63,7 @@ class ScanningPage(Page):
         form.add("Cisco PSIRT client secret", self.cisco_secret)
         form.add("NVD API key", self.nvd_key, NVD_NOTE)
         form.add("Test these accounts", self.test_btn, self.result)
-        self.rules = QListWidget()
-        for _vendor, heading, _fmt, _parse, rules in hardening.GROUPS:
-            head = QListWidgetItem(heading)
-            head.setFlags(Qt.ItemFlag.NoItemFlags)                  # a heading: not tickable, not selectable
-            self.rules.addItem(head)
-            for key, label, sev, _test in rules:
-                it = QListWidgetItem(f"{label}  ({sev})")
-                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                it.setData(Qt.ItemDataRole.UserRole, key)
-                self.rules.addItem(it)
-        self.rules.setMinimumHeight(self.rules.sizeHintForRow(0) * 12 + 8)
+        self.rules = RuleList()
         form.section("Configuration hardening")
         form.add("Rules", self.rules, RULES_NOTE, wide=True)
         self.test_btn.clicked.connect(self.test)
@@ -85,9 +76,7 @@ class ScanningPage(Page):
         self.database.refresh()
         self.schedule.setCurrentIndex(max(0, self.schedule.findData(db.get_setting("scan_schedule"))))
         groupnames.offer(self.groups, db.get_setting("scan_groups"))
-        off = hardening.rules_off()
-        for it in self._rule_items():
-            it.setCheckState(Qt.CheckState.Unchecked if it.data(Qt.ItemDataRole.UserRole) in off else Qt.CheckState.Checked)
+        self.rules.load(db.get_setting("hardening_off") or [])
         for box, kind in ((self.cisco_id, "psirt_id"), (self.cisco_secret, "psirt_secret"), (self.nvd_key, "nvd_key")):
             box.clear()
             box.setPlaceholderText(SAVED if advisories.get_secret(kind) else "")
@@ -99,7 +88,7 @@ class ScanningPage(Page):
         self.database.refresh()
         db.set_setting("scan_schedule", self.schedule.currentData())
         db.set_setting("scan_groups", self.groups.selected())
-        db.set_setting("hardening_off", [it.data(Qt.ItemDataRole.UserRole) for it in self._rule_items() if it.checkState() != Qt.CheckState.Checked])
+        db.set_setting("hardening_off", self.rules.off())
         for box, kind in ((self.cisco_id, "psirt_id"), (self.cisco_secret, "psirt_secret"), (self.nvd_key, "nvd_key")):
             typed = box.text().strip()
             if typed:
@@ -110,9 +99,10 @@ class ScanningPage(Page):
     def refresh(self):
         self.database.refresh()
         groupnames.offer(self.groups)
+        self.rules.order()
 
-    def _rule_items(self):
-        return [it for it in (self.rules.item(i) for i in range(self.rules.count())) if it.data(Qt.ItemDataRole.UserRole)]
+    def describe_extra(self):
+        return self.rules.describe()
 
     def test(self):
         if self._testing:
