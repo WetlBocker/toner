@@ -191,7 +191,7 @@ backup.store("g-sw", cfg(extra="\n!\nservice password-encryption\nusername ops p
              mask=False)
 g_sw = [d for d in db.list_devices() if d["name"] == "g-sw"][0]
 def type7():
-    return next((r.status, r.message) for r in hardening.scan(g_sw) if r.check == "Hardening: " + hardening.LABELS["type 7"])
+    return next((r.status, r.message) for r in hardening.scan(g_sw) if r.check == "Hardening: " + hardening.names()["type 7"])
 got = type7()
 check("masking off, an Admin: the type 7 password is judged", got[0] == "WARN" and got[1].startswith("type 7 (reversible) secrets: "), got)
 msgs = [r.message for r in hardening.scan(g_sw)]

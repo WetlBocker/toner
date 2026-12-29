@@ -87,7 +87,8 @@ check("the Scanning page's export holds both, one section for each device", {"Wh
 
 print("== more than 40 devices")
 from core import hardening, orgs, reportlarge as L
-check("every serious hardening rule can be said in plain words", {l for _k, l, s, _t in hardening.RULES if s == "FAIL"} == set(L.RULE), {l for _k, l, s, _t in hardening.RULES if s == "FAIL"} ^ set(L.RULE))
+serious = {r.name for r in hardening.rules() if r.severity == "FAIL"}
+check("every serious hardening rule can be said in plain words", serious == set(hardening.plain()) and all(all(p) for p in hardening.plain().values()), serious ^ set(hardening.plain()))
 def flat(parts):
     for p in parts:
         yield p

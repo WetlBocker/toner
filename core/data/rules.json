@@ -1,0 +1,2998 @@
+{
+ "schema": 1,
+ "level": 1,
+ "version": "2026.12.29",
+ "common": "# What the scripts of every vendor share. Toner reads this file first, then the vendor's own.\n\n\ndef na(reason):\n    \"\"\"The rule can't be answered, or doesn't apply: shown as N/A with the reason.\"\"\"\n    return (\"na\", reason)\n\n\ndef warn(reason):\n    \"\"\"A lesser finding of a FAIL rule.\"\"\"\n    return (\"warn\", reason)\n\n\ndef unique(items):\n    \"\"\"The items once each, in order.\"\"\"\n    return list({i: True for i in items})\n\n\ndef first(pattern, items):\n    \"\"\"Group 1 of the first item that `pattern` fits, or None.\"\"\"\n    for i in items:\n        m = match(pattern, i)\n        if m:\n            return m[1]\n    return None\n\n\ndef number(text, otherwise):\n    return int(text) if text != None and text.isdigit() else otherwise\n\n\ndef count(items, one, many):\n    return \"%d %s\" % (len(items), one if len(items) == 1 else many)\n\n\ndef some_of(bad, every, what, example):\n    return \"%d of %d %s: %s\" % (len(bad), len(every), what, example)\n\n\ndef joined(findings):\n    \"\"\"The findings as one, or None (the rule is kept) when there are none.\"\"\"\n    return \"; \".join(findings) or None\n\n\ndef as_list(value):\n    return value if type(value) == \"list\" else [value]\n\n\ndef simple(check):\n    \"\"\"A rule that needs no script (`check:` in a vendor's .yaml).\n    when: only asked when this is present.   require / forbid: this must be, or must not be, there (a list of require: any one will do).\n    setting with is / is_not: its value, or `default` when it isn't written.\"\"\"\n    if \"when\" in check and not present(check[\"when\"]):\n        return None\n    value = \"\"\n    if \"require\" in check:\n        kept = any([present(x) for x in as_list(check[\"require\"])])\n    elif \"forbid\" in check:\n        kept = not any([present(x) for x in as_list(check[\"forbid\"])])\n    else:\n        value = setting(*check[\"setting\"])\n        value = check.get(\"default\", \"\") if value == None else value\n        kept = value in as_list(check[\"is\"]) if \"is\" in check else value not in as_list(check[\"is_not\"])\n    return None if kept else check[\"finding\"].replace(\"{value}\", value)\n",
+ "vendors": [
+  {
+   "id": "cisco",
+   "name": "Cisco (IOS, IOS XE, NX-OS, ASA)",
+   "config": "Cisco",
+   "format": "cisco",
+   "script": "# Cisco: IOS, IOS XE, NX-OS and ASA. lines(pattern) gives the lines that begin like that, in any case.\nIOS = \"cisco_ios\"\nXE = \"cisco_xe\"\nNXOS = \"cisco_nxos\"\nASA = \"cisco_asa\"\nASA_HIDES = \"the ASA prints it as *****\"\n\n\ndef is_switch():\n    return present(r\"\\s*switchport\\b\")\n\n\ndef access_ports():\n    return [(head, body) for head, body in blocks(\"interface \") if \"switchport mode access\" in body]\n\n\ndef communities():\n    \"\"\"The lines that define SNMP communities. NX-OS gives a community's access list a line of its own, which is not another community; an ASA\n    also names one on the line of each host (`snmp-server host inside 10.0.0.5 community X version 2c`).\"\"\"\n    found = [l for l in lines(r\"snmp-server community \") if not search(r\" use-(ipv[46])?acl \", l)]\n    return found + (lines(r\"snmp-server host .* community \") if platform == ASA else [])\n\n\ndef masked_hosts():\n    \"\"\"An ASA's SNMP host lines in a masked backup: the mask hides everything after the interface.\"\"\"\n    return lines(r\"snmp-server host \\S+ <masked>\")\n\n\ndef any_masked(found):\n    return any([\"<masked>\" in l for l in found])\n\n\ndef telnet():\n    if platform == ASA:\n        hits = lines(r\"telnet \\d\")\n        return \"%d telnet line%s allow it: %s\" % (len(hits), \"s\" if len(hits) != 1 else \"\", quote(hits[0])) if hits else None\n    if platform == NXOS:\n        return \"feature telnet is on\" if present(r\"feature telnet$\") else None\n    bad = []\n    for head, body in blocks(\"line vty\"):\n        inputs = [b for b in body if b.startswith(\"transport input\")]\n        if not inputs:\n            bad.append(head + \" has no transport input (the default allows telnet)\")\n        elif any([search(r\"\\b(telnet|all)\\b\", b) for b in inputs]):\n            bad.append(\"%s: %s\" % (head, quote(inputs[0])))\n    return joined(bad)\n\n\ndef web_ui():\n    limited = present(r\"ip http access-class \") or present(r\"ip http secure-active-session-modules none$\")      # limited, or with every page off\n    if present(r\"ip http secure-server$\") and not limited:\n        return \"ip http secure-server is on with no ip http access-class: add one, or set no ip http secure-server\"\n    return None\n\n\ndef snmp_community():\n    found = communities()\n    write = [l for l in found if search(r\"(?i)\\bRW\\b\" + (r\"|\\bgroup (network|vdc)-admin\\b\" if platform == NXOS else \"\"), l)]\n    if write:\n        return \"read-write community: \" + quote(write[0])\n    weak = [l for l in found if search(r\"(?i) community (public|private)(\\s|$)\", l)]\n    if weak:\n        return \"well-known community: \" + quote(weak[0])\n    if any([\"*****\" in l for l in found]):\n        return na(\"%s; whether one is public or private cannot be told, %s\" % (count(found, \"community\", \"communities\"), ASA_HIDES))\n    if platform == ASA:\n        found = found + masked_hosts()\n    if any_masked(found):\n        return na(\"%s; whether one is public, private or read-write cannot be told, %s\" % (count(found, \"community\", \"communities\"), MASKED))\n    return None\n\n\ndef enable_password():\n    return \"enable password is set and enable secret is not\" if present(r\"enable password \") and not present(r\"enable secret \") else None\n\n\ndef vty_login():\n    aaa = present(r\"aaa new-model$\")            # with it on, IOS prints no login line for the default method\n    bad = [head for head, body in blocks(\"line vty\") if \"no login\" in body or not (aaa or pick(r\"login\\b\", body))]\n    if bad:\n        return \"no login on \" + \", \".join(bad) + (\"\" if aaa else \"; aaa new-model is off\")\n    return None if aaa else \"aaa new-model is off\"\n\n\ndef type7():\n    weak = lines(r\".*\\b(password|key) 7 \\S\")\n    if weak:\n        return \"type 7 (reversible) secrets: \" + quote(weak[0])\n    if not present(r\"service password-encryption$\"):\n        return \"service password-encryption is off\"\n    return na(\"service password-encryption is on; whether type 7 secrets remain cannot be told, \" + MASKED) if masked else None\n\n\ndef type5():\n    weak = lines(r\".*\\bsecret 5 \\S\")\n    if weak:\n        return \"type 5 (MD5) secrets: \" + quote(weak[0])\n    return na(\"whether type 5 secrets remain cannot be told, \" + MASKED) if masked and present(r\".*\\bsecret <masked>\") else None\n\n\ndef ssh2():\n    if platform != ASA:\n        return None if present(r\"ip ssh version 2$\") else \"ip ssh version 2 is not set\"\n    version = lines(r\"ASA Version \\d+\\.\\d+\")\n    if version:\n        m = match(r\"(?i)ASA Version (\\d+)\\.(\\d+)\", version[0])\n        if (int(m[1]), int(m[2])) >= (9, 16):   # version 1 and the command are gone from 9.16\n            return None\n    return None if present(r\"ssh version 2$\") else \"ssh version 2 is not set\"\n\n\ndef exec_timeout():\n    if platform == ASA:\n        console = lines(r\"console timeout (\\d+)\")\n        if console and not console[0].endswith(\" 0\"):\n            return None\n        return (quote(console[0]) if console else \"console timeout 0 (the default)\") + \" never times out\"\n    bad = []\n    for head, body in blocks(\"line \"):\n        if not head.startswith((\"line con\", \"line vty\", \"line aux\")):\n            continue\n        written = [b for b in body if b.startswith(\"exec-timeout\")]\n        m = match(r\"exec-timeout (\\d+)(?: (\\d+))?$\", written[0]) if written else None       # no line at all: the default, 10 minutes\n        seconds = int(m[1]) * 60 + int(m[2] or 0) if m else 600\n        if not seconds:\n            bad.append(\"%s: %s never times out\" % (head, quote(written[0])))\n        elif seconds > 600:\n            bad.append(\"%s: %s is over 10 minutes\" % (head, quote(written[0])))\n    return joined(bad)\n\n\ndef logging_host():\n    pattern = {NXOS: r\"logging server \", ASA: r\"logging host \"}.get(platform, r\"logging (host |\\d)\")\n    if not present(pattern):\n        return \"no logging host\"\n    return \"logging host is set but logging enable is not, so nothing is sent\" if platform == ASA and not present(r\"logging enable$\") else None\n\n\ndef services():\n    bad = []\n    if not present(r\"no ip source-route$\"):\n        bad.append(\"ip source-route is on (the default)\")\n    for pattern, what in ((r\"service (tcp|udp)-small-servers$\", \"service tcp-small-servers\"), (r\"ip finger$\", \"ip finger\"),\n                          (r\"ip bootp server$\", \"ip bootp server\"), (r\"service pad$\", \"service pad\"), (r\"service config$\", \"service config\")):\n        if present(pattern):\n            bad.append(what + \" is on\")\n    if any([\"ip directed-broadcast\" in body for _head, body in blocks(\"interface \")]):\n        bad.append(\"ip directed-broadcast is on\")\n    return joined(bad)\n\n\ndef snmp_acl():\n    found = communities()\n    if any_masked(found):\n        return na(\"%s; whether each has an access list cannot be told, %s\" % (count(found, \"community\", \"communities\"), MASKED))\n    if platform == NXOS:\n        listed = [l.split()[2] for l in lines(r\"snmp-server community \\S+ use-(ipv[46])?acl \")]\n        loose = [l for l in found if l.split()[2] not in listed]\n    else:\n        loose = [l for l in found if not match(r\"(?i)snmp-server community \\S+ (view \\S+ )?(RO|RW)\\s+\\S\", l)]\n    return \"%d of %d without an access list: %s\" % (len(loose), len(found), quote(loose[0])) if loose else None\n\n\ndef access_class():\n    if platform == ASA:\n        hits = lines(r\"(ssh|http) 0\\.0\\.0\\.0 0\\.0\\.0\\.0 \")\n        return \"management from anywhere: \" + quote(hits[0]) if hits else None\n    bad = [head for head, body in blocks(\"line vty\") if not pick(r\"access-class \\S+ in\\b\", body)]\n    return \"no access-class on \" + \", \".join(bad) if bad else None\n\n\ndef lockout():\n    if platform != ASA and present(r\"login block-for \\d\"):\n        return None\n    return None if present(r\"aaa local authentication attempts max-fail \\d\") else \"aaa local authentication attempts max-fail is not set\"\n\n\ndef snmp_v2c():\n    found = communities()\n    users = lines(r\"snmp-server user .* v3\\b\")\n    if platform == ASA and not found and masked_hosts():\n        return na(\"whether version 1 or 2c is in use cannot be told, \" + MASKED)\n    return \"%s (version 1 or 2c); %s\" % (count(found, \"community\", \"communities\"), count(users, \"SNMPv3 user\", \"SNMPv3 users\")) if found else None\n\n\ndef log_timestamps():\n    if platform == ASA:\n        return None if present(r\"logging timestamp\") else \"logging timestamp is not set\"\n    return None if present(r\"service timestamps log datetime\") else \"service timestamps log datetime is not set\"\n\n\ndef smart_install():\n    if not (is_switch() or present(r\"spanning-tree mode |switch \\d+ provision \")):      # a switch with every port at its default has no switchport line\n        return na(NOT_SWITCH)\n    return None if present(r\"no vstack$\") else \"no vstack is not set (Smart Install is on by default on IOS switches)\"\n\n\ndef icmp_redirects():\n    routed = [(head, body) for head, body in blocks(\"interface \") if pick(r\"ip address \\d\", body) and not head.startswith(\"interface Loopback\")]\n    parts = []\n    for want in [\"no ip redirects\"] + ([\"no ip proxy-arp\"] if platform != NXOS else []):\n        bad = [head for head, body in routed if want not in body]\n        if bad:\n            parts.append(some_of(bad, routed, \"routed interfaces without \" + want, bad[0]))\n    return joined(parts)\n\n\ndef bgp_neighbors_without_password(body):\n    if platform == NXOS:\n        return max(len(pick(r\"neighbor \\S+$\", body)) - len(pick(r\"password \", body)), 0)\n    peers = unique([b.split()[1] for b in pick(r\"neighbor \\S+ remote-as \", body)])\n    with_password = [b.split()[1] for b in pick(r\"neighbor \\S+ password \", body)]\n    groups = {b.split()[1]: b.split()[3] for b in pick(r\"neighbor \\S+ peer-group \\S+$\", body)}\n    return len([p for p in peers if p not in with_password and groups.get(p) not in with_password])\n\n\ndef routing_auth():\n    parts = []\n    interfaces = blocks(\"interface \")\n    every_line = [b for _head, body in interfaces for b in body]\n    for head, body in blocks(\"router bgp\"):\n        missing = bgp_neighbors_without_password(body)\n        if missing:\n            parts.append(\"%s: %d neighbor%s without a password\" % (head, missing, \"s\" if missing != 1 else \"\"))\n    for protocol, pattern in ((\"ospf\", r\"(ip )?ospf (authentication|message-digest-key)\"), (\"eigrp\", r\"(ip )?authentication (mode|key-chain) eigrp\"),\n                              (\"rip\", r\"(ip )?rip authentication\")):\n        for head, body in blocks(\"router \" + protocol):\n            if not (pick(pattern, every_line) or pick(r\"(area \\S+ )?authentication\", body) or pick(r\"authentication (mode|key-chain)\", body)):\n                parts.append(head + \": no authentication\")\n    for head, body in interfaces:\n        for protocol in (\"standby\", \"vrrp\", \"glbp\"):\n            groups = [b.split()[1] for b in pick(protocol + r\" \\d+ (ip|address|ipv4)\\b\", body)]\n            if platform == NXOS:\n                groups += [b.split()[1] for b in pick(protocol + r\" \\d+$\", body)]\n            bad = [g for g in unique(groups) if not pick(\"%s %s authentication\" % (protocol, g), body) and not pick(r\"authentication \", body)]\n            if bad:\n                parts.append(\"%s: %s %s without authentication\" % (head, protocol, bad[0]))\n    return joined(parts)\n\n\ndef ntp_auth():\n    if not present(r\"ntp server \"):\n        return None\n    missing = [w for w in (\"ntp authenticate\", \"ntp trusted-key\") if not present(w + r\"\\b\")]\n    return \" and \".join(missing) + \" not set\" if missing else None\n\n\ndef dhcp_snooping():\n    if not is_switch():\n        return na(NOT_SWITCH)\n    if platform == NXOS:\n        if not (present(r\"feature dhcp$\") and present(r\"ip dhcp snooping$\")):\n            return \"feature dhcp with ip dhcp snooping is not set\"\n    elif not present(r\"ip dhcp snooping$\"):\n        return \"ip dhcp snooping is not set\"\n    return None if present(r\"ip dhcp snooping vlan \") else \"ip dhcp snooping is on but ip dhcp snooping vlan is not set, so no VLAN is covered\"\n\n\ndef arp_inspection():\n    if not is_switch():\n        return na(NOT_SWITCH)\n    return None if present(r\"ip arp inspection vlan \") else \"ip arp inspection vlan is not set\"\n\n\ndef bpdu_guard():\n    if not is_switch():\n        return na(NOT_SWITCH)\n    if present(r\"spanning-tree (portfast|port type edge) bpduguard default$\"):\n        return None\n    ports = access_ports()\n    bad = [head for head, body in ports if \"spanning-tree bpduguard enable\" not in body]\n    return some_of(bad, ports, \"access ports without bpduguard\", bad[0]) if bad else None\n\n\ndef port_security():\n    if not is_switch():\n        return na(NOT_SWITCH)\n    ports = access_ports()\n    bad = [head for head, body in ports if \"switchport port-security\" not in body]\n    return some_of(bad, ports, \"access ports without port security\", bad[0]) if bad else None\n\n\ndef vtp():\n    if not is_switch():\n        return na(NOT_SWITCH)\n    if platform == NXOS and not present(r\"feature vtp$\"):\n        return None\n    return None if present(r\"vtp mode (transparent|off)$\") else \"vtp mode transparent or off is not set (server is the default)\"\n\n\ndef vlan1():\n    if not is_switch():\n        return na(NOT_SWITCH)\n    parts = []\n    trunks = [(head, body) for head, body in blocks(\"interface \") if \"switchport mode trunk\" in body]\n    bad = [head for head, body in trunks if not pick(r\"switchport trunk native vlan (?!1$)\\d+$\", body)]\n    if bad:\n        parts.append(some_of(bad, trunks, \"trunks with native VLAN 1\", bad[0]))\n    for head, body in blocks(\"interface Vlan1\"):\n        if head == \"interface Vlan1\" and pick(r\"ip address \\S\", body) and \"shutdown\" not in body:\n            parts.append(\"interface Vlan1 has an address\")\n    return joined(parts)\n\n\ndef acl_any():\n    inside = [b.split()[1] for _head, body in blocks(\"interface \") if \"security-level 100\" in body for b in pick(r\"nameif \\S\", body)]\n    used = []                                   # the lists applied anywhere but to an inside interface, where permitting everything out is usual\n    for group in lines(r\"access-group \\S+ \"):\n        w = group.split()\n        if not (len(w) >= 5 and w[3] == \"interface\" and w[4] in inside):\n            used.append(w[1])\n    hits = [l for l in lines(r\"access-list \\S+ (extended )?permit ip any[46]? any[46]?(\\s|$)\") if l.split()[1] in used and not search(r\"\\binactive\\b\", l)]\n    return \"%s everything: %s\" % (count(hits, \"line permits\", \"lines permit\"), quote(hits[0])) if hits else None\n\n\ndef threat_detection():\n    parts = []\n    if present(r\"no threat-detection basic-threat$\"):\n        parts.append(\"threat-detection basic-threat is off\")\n    if present(r\"\\s*set connection random-sequence-number disable$\"):\n        parts.append(\"TCP sequence randomization is off\")\n    return joined(parts)\n\n\ndef log_debug():\n    hits = lines(r\"logging server \\S+ 7\\b\" if platform == NXOS else r\"logging trap (debugging|7)$\")\n    return quote(hits[0]) + \" (level 7)\" if hits else None\n",
+   "rules": [
+    {
+     "id": "telnet",
+     "name": "Telnet allowed on VTY lines",
+     "severity": "FAIL",
+     "why": "Telnet sends the user name, the password and everything typed in clear text, so anyone on the path can read them.",
+     "fix": "IOS and IOS XE: transport input ssh under every line vty. NX-OS: no feature telnet. ASA: remove the telnet lines (clear configure telnet).",
+     "script": "telnet",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ],
+     "plain": [
+      "Device sign-ins sent unencrypted",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "http",
+     "name": "HTTP server on",
+     "severity": "FAIL",
+     "why": "The web server sends sign-ins and pages in clear text.",
+     "fix": "no ip http server",
+     "check": {
+      "forbid": "ip http server$",
+      "finding": "ip http server is on"
+     },
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Harden Cisco IOS Devices",
+       "https://www.cisco.com/c/en/us/support/docs/ip/access-lists/13608-21.pdf"
+      ]
+     ],
+     "plain": [
+      "Device web pages without encryption",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "web ui",
+     "name": "Web UI open to any address",
+     "severity": "FAIL",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe"
+     ],
+     "why": "The web UI has had flaws that needed no sign-in, and it answers every address until an access list limits it.",
+     "fix": "ip http access-class with a list of the management addresses, or no ip http secure-server when the web UI isn't used.",
+     "script": "web_ui",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ]
+     ],
+     "plain": [
+      "Device web pages open to every address",
+      "Anyone who can reach the device can try to sign in."
+     ]
+    },
+    {
+     "id": "snmp community",
+     "name": "SNMP community public, private or read-write",
+     "severity": "FAIL",
+     "why": "A community works like a password. public and private are the first that are tried, and a read-write one can change the device.",
+     "fix": "Remove the community. Use SNMPv3, or a read-only community with a name that can't be guessed and an access list.",
+     "script": "snmp_community",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "enable password",
+     "name": "enable password instead of enable secret",
+     "severity": "FAIL",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "enable password is stored in clear text or in a form that is reversed in seconds. enable secret is stored as a hash.",
+     "fix": "Set enable secret, then no enable password.",
+     "script": "enable_password",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Harden Cisco IOS Devices",
+       "https://www.cisco.com/c/en/us/support/docs/ip/access-lists/13608-21.pdf"
+      ]
+     ],
+     "plain": [
+      "Administrator passwords stored in a weak form",
+      "Whoever sees the configuration can work the password out."
+     ]
+    },
+    {
+     "id": "vty login",
+     "name": "VTY lines without login, or no aaa new-model",
+     "severity": "FAIL",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe"
+     ],
+     "why": "Without a login on the lines, or with AAA off, someone may get in without an account of their own, and nothing records who it was.",
+     "fix": "aaa new-model with a login method, and no \"no login\" on any line vty.",
+     "script": "vty_login",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ]
+     ],
+     "plain": [
+      "Weak or missing sign-in for administrators",
+      "Someone may get in without an account of their own."
+     ]
+    },
+    {
+     "id": "acl any",
+     "name": "Access list permitting ip any any",
+     "severity": "FAIL",
+     "platforms": [
+      "cisco_asa"
+     ],
+     "why": "A list that permits everything makes the firewall pass whatever arrives on that interface.",
+     "fix": "Replace the permit ip any any line with the addresses and services that are needed.",
+     "script": "acl_any",
+     "links": [
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ],
+     "plain": [
+      "A firewall rule that lets everything through",
+      "The firewall does not protect what is behind it."
+     ]
+    },
+    {
+     "id": "type 7",
+     "name": "Type 7 passwords, or service password-encryption off",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe"
+     ],
+     "why": "Type 7 is reversible: whoever sees the configuration can read the password. Without service password-encryption, passwords stand in clear text.",
+     "fix": "service password-encryption, and move the passwords to a secret (type 8 or 9).",
+     "script": "type7",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Harden Cisco IOS Devices",
+       "https://www.cisco.com/c/en/us/support/docs/ip/access-lists/13608-21.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "type 5",
+     "name": "Type 5 (MD5) secrets",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe"
+     ],
+     "why": "Type 5 is MD5, which is quick to guess offline once someone has the configuration.",
+     "fix": "Set the secret again as type 8 or 9: algorithm-type scrypt secret.",
+     "script": "type5",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ]
+     ]
+    },
+    {
+     "id": "ssh version",
+     "name": "SSH not forced to version 2",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_asa"
+     ],
+     "why": "Version 1 of SSH has known weaknesses.",
+     "fix": "IOS and IOS XE: ip ssh version 2. ASA before 9.16: ssh version 2.",
+     "script": "ssh2",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "exec-timeout",
+     "name": "exec-timeout never or over 10 minutes on console or VTY lines",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_asa"
+     ],
+     "why": "A session left open stays signed in for whoever comes to the keyboard next.",
+     "fix": "exec-timeout 10 0 or less on the console and VTY lines. ASA: console timeout 10.",
+     "script": "exec_timeout",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "access-class",
+     "name": "VTY lines without an access-class",
+     "severity": "WARN",
+     "why": "Without an access list, every address that reaches the device can try to sign in.",
+     "fix": "IOS, IOS XE and NX-OS: access-class with the management addresses, in, on every line vty. ASA: name the management networks in the ssh and http lines instead of 0.0.0.0 0.0.0.0.",
+     "script": "access_class",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "lockout",
+     "name": "No lockout after failed logins",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_asa"
+     ],
+     "why": "Without a limit, passwords can be guessed for as long as it takes.",
+     "fix": "aaa local authentication attempts max-fail 5, or on IOS and IOS XE login block-for.",
+     "script": "lockout",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "accounting",
+     "name": "No AAA accounting",
+     "severity": "WARN",
+     "why": "Without accounting there is no record on another system of who signed in and what they changed.",
+     "fix": "aaa accounting for exec and commands to a TACACS+ or RADIUS server.",
+     "check": {
+      "require": "aaa accounting ",
+      "finding": "no aaa accounting"
+     },
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "banner",
+     "name": "No login banner",
+     "severity": "WARN",
+     "why": "A notice before sign-in says that only authorised use is allowed, which some countries need before misuse can be acted on.",
+     "fix": "banner login or banner motd, without details about the device.",
+     "check": {
+      "require": "banner (login|motd)\\b",
+      "finding": "no banner login or banner motd"
+     },
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "logging",
+     "name": "No logging host",
+     "severity": "WARN",
+     "why": "Messages kept only on the device are lost when it restarts, and can be cleared by whoever got in.",
+     "fix": "IOS and IOS XE: logging host. NX-OS: logging server. ASA: logging host and logging enable.",
+     "script": "logging_host",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "log debug",
+     "name": "Syslog at debugging level",
+     "severity": "WARN",
+     "why": "Debug messages can flood the log server and the device's processor, and hide the ones that matter.",
+     "fix": "IOS, IOS XE and ASA: logging trap informational. NX-OS: level 6 or lower on the logging server line.",
+     "script": "log_debug",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "log timestamps",
+     "name": "Log timestamps off",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_asa"
+     ],
+     "why": "Without the date and time on each message, events can't be put in order or compared with other devices.",
+     "fix": "IOS and IOS XE: service timestamps log datetime msec. ASA: logging timestamp.",
+     "script": "log_timestamps",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "ntp",
+     "name": "No NTP server",
+     "severity": "WARN",
+     "why": "With a clock that drifts, log times are wrong and certificates can fail.",
+     "fix": "ntp server with at least two servers.",
+     "check": {
+      "require": "ntp server ",
+      "finding": "no ntp server"
+     },
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "ntp auth",
+     "name": "NTP not authenticated",
+     "severity": "WARN",
+     "why": "Without authentication, someone who can answer as the time server can change the device's clock.",
+     "fix": "ntp authenticate, ntp authentication-key and ntp trusted-key, with the key on each ntp server line.",
+     "script": "ntp_auth",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "services",
+     "name": "ip source-route, tcp-small-servers, ip finger or directed-broadcast on",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe"
+     ],
+     "why": "These old services aren't needed any more, and have been used to map networks, amplify attacks and get around filters.",
+     "fix": "no ip source-route, no service tcp-small-servers, no service udp-small-servers, no ip finger, no ip bootp server, no service pad, no service config, and no ip directed-broadcast on each interface.",
+     "script": "services",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Harden Cisco IOS Devices",
+       "https://www.cisco.com/c/en/us/support/docs/ip/access-lists/13608-21.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "smart install",
+     "name": "Smart Install not disabled",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios"
+     ],
+     "why": "Smart Install has no sign-in. Attackers have used it to copy and replace configurations.",
+     "fix": "no vstack. When the release doesn't have that command, block TCP port 4786 with an access list.",
+     "script": "smart_install",
+     "links": [
+      [
+       "Cisco Smart Install security advisory",
+       "https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/cisco-sa-20180409-smi"
+      ]
+     ]
+    },
+    {
+     "id": "snmp acl",
+     "name": "SNMP community without an access list",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "Without an access list, every address that knows or guesses the community can read the device.",
+     "fix": "IOS and IOS XE: put an access list at the end of the snmp-server community line. NX-OS: snmp-server community NAME use-ipv4acl LIST.",
+     "script": "snmp_acl",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ]
+     ]
+    },
+    {
+     "id": "snmp v2c",
+     "name": "SNMP version 1 or 2c in use",
+     "severity": "WARN",
+     "why": "Versions 1 and 2c send the community and all the answers in clear text.",
+     "fix": "Set up SNMPv3 users with authentication and encryption, then remove the communities.",
+     "script": "snmp_v2c",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ],
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "icmp redirects",
+     "name": "ICMP redirects or proxy ARP on routed interfaces",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "Redirects can be used to steer traffic through another computer, and proxy ARP hides wrong addressing and lets hosts reach further than intended.",
+     "fix": "no ip redirects and no ip proxy-arp on each routed interface.",
+     "script": "icmp_redirects",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ]
+     ]
+    },
+    {
+     "id": "routing auth",
+     "name": "Routing protocol without authentication",
+     "severity": "WARN",
+     "why": "Without a password, another router on the network can join and give out false routes, or take over the gateway address.",
+     "fix": "A password or key chain for each BGP neighbor, and for OSPF, EIGRP, RIP, HSRP, VRRP and GLBP.",
+     "script": "routing_auth",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ]
+     ]
+    },
+    {
+     "id": "threat detection",
+     "name": "Threat detection or TCP sequence randomization off",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_asa"
+     ],
+     "why": "These protections are on by default. Without them the ASA doesn't notice scans and floods, and connections can be guessed.",
+     "fix": "threat-detection basic-threat, and remove set connection random-sequence-number disable.",
+     "script": "threat_detection",
+     "links": [
+      [
+       "Cisco Firewall Best Practices Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/firewall_best_practices"
+      ]
+     ]
+    },
+    {
+     "id": "dhcp snooping",
+     "name": "DHCP snooping off",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "Any computer on the switch can answer as a DHCP server and send others through itself.",
+     "fix": "ip dhcp snooping, ip dhcp snooping vlan for the user VLANs, and ip dhcp snooping trust on the uplinks. NX-OS also needs feature dhcp.",
+     "script": "dhcp_snooping",
+     "links": [
+      [
+       "Catalyst 9300: Configuring DHCP",
+       "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-12/configuration_guide/ip/b_1712_ip_9300_cg/configuring_dhcp.html"
+      ],
+      [
+       "Nexus 9000: Configuring Dynamic ARP Inspection",
+       "https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/102x/configuration/Security/cisco-nexus-9000-nx-os-security-configuration-guide-102x/m-configuring-dai.html"
+      ]
+     ]
+    },
+    {
+     "id": "arp inspection",
+     "name": "Dynamic ARP inspection off",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "A computer can claim another's address and read its traffic.",
+     "fix": "ip arp inspection vlan for the user VLANs, with ip arp inspection trust on the uplinks. It relies on DHCP snooping, so turn that on first.",
+     "script": "arp_inspection",
+     "links": [
+      [
+       "Catalyst 9300: Configuring Dynamic ARP Inspection",
+       "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-17/configuration_guide/sec/b_1717_sec_9300_cg/configuring_dynamic_arp_inspection.html"
+      ],
+      [
+       "Nexus 9000: Configuring Dynamic ARP Inspection",
+       "https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/102x/configuration/Security/cisco-nexus-9000-nx-os-security-configuration-guide-102x/m-configuring-dai.html"
+      ]
+     ]
+    },
+    {
+     "id": "bpdu guard",
+     "name": "BPDU guard off on access ports",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "A switch plugged into an access port can change the spanning tree, which can cut off the network or draw traffic to it.",
+     "fix": "IOS and IOS XE: spanning-tree portfast bpduguard default. NX-OS: spanning-tree port type edge bpduguard default.",
+     "script": "bpdu_guard",
+     "links": [
+      [
+       "Catalyst 9300: Configuring Optional Spanning-Tree Features",
+       "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-16/configuration_guide/lyr2/b_1716_lyr2_9300_cg/configuring_optional_spanning_tree_features.html"
+      ]
+     ]
+    },
+    {
+     "id": "port security",
+     "name": "Access ports without port security",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "Without a limit on addresses, one port can fill the switch's address table, which makes it send traffic to every port.",
+     "fix": "switchport port-security with a maximum on each access port. Ports with 802.1X may not need it.",
+     "script": "port_security",
+     "links": [
+      [
+       "Cisco IOS XE Software Hardening Guide",
+       "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
+      ],
+      [
+       "Cisco Guide to Securing NX-OS Software Devices",
+       "https://sec.cloudapps.cisco.com/security/center/resources/securing_nx_os.html"
+      ]
+     ]
+    },
+    {
+     "id": "vtp",
+     "name": "VTP not transparent or off",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "A switch with a higher revision number can overwrite or delete every VLAN.",
+     "fix": "vtp mode transparent or vtp mode off.",
+     "script": "vtp",
+     "links": [
+      [
+       "Catalyst 9300: Configuring VTP",
+       "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-3/configuration_guide/vlan/b_173_vlan_9300_cg/configuring_vtp.html"
+      ]
+     ]
+    },
+    {
+     "id": "vlan 1",
+     "name": "VLAN 1 in use",
+     "severity": "WARN",
+     "platforms": [
+      "cisco_ios",
+      "cisco_xe",
+      "cisco_nxos"
+     ],
+     "why": "VLAN 1 carries control traffic and is on every trunk by default. As the native VLAN it makes VLAN hopping possible.",
+     "fix": "Give trunks an unused native VLAN, and move the management address to a VLAN of its own.",
+     "script": "vlan1",
+     "links": [
+      [
+       "Catalyst 9300: Configuring VLAN Trunks",
+       "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-16/configuration_guide/vlan/b_1716_vlan_9300_cg/configuring_vlan_trunks.html"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fortinet",
+   "name": "FortiGate",
+   "config": "FortiOS",
+   "format": "fortios",
+   "script": "# FortiGate, over a full configuration backup. FortiOS prints only values that differ from the default, so what isn't there is the default.\n# entries(section) gives [{\"name\", \"own\", \"set\": {setting: value}}]; `name` starts with the VDOM's when there are several, `own` never does.\nANYWHERE = [\"0.0.0.0 0.0.0.0\", \"0.0.0.0/0\", \"::/0\", \"\"]         # what a full configuration prints for a trusted host that is not set\nMANAGEMENT = [\"https\", \"ssh\", \"http\", \"telnet\", \"snmp\", \"fgfm\"]\n\n\ndef setting_or(section, key, default):\n    value = setting(section, key)\n    return default if value == None else value\n\n\ndef common(words, others):\n    \"\"\"Whether a space-separated value holds one of the others.\"\"\"\n    return any([w in others for w in words.split()])\n\n\ndef wan_interfaces():\n    \"\"\"The interfaces that face the internet, and the zones with one in them: by role or name (wan1), as an SD-WAN member that is not a VPN\n    tunnel, or, when no role says LAN or DMZ, by a public address or a default route to a public gateway.\"\"\"\n    interfaces = entries(\"system interface\")\n    inner = [i[\"own\"] for i in interfaces if i[\"set\"].get(\"role\") in (\"lan\", \"dmz\")]\n    tunnels = [t[\"own\"] for t in entries(\"vpn ipsec phase1-interface\")] + [i[\"own\"] for i in interfaces if i[\"set\"].get(\"type\") == \"tunnel\"]\n    members = [m[\"set\"] for m in entries(\"members\") if m[\"set\"].get(\"interface\")]              # config system sdwan > config members\n    wan = [i[\"own\"] for i in interfaces if i[\"set\"].get(\"role\") == \"wan\" or i[\"name\"].startswith(\"wan\")]\n    wan += [m[\"interface\"] for m in members if m[\"interface\"] not in tunnels and m[\"interface\"] not in inner]\n    wan += [i[\"own\"] for i in interfaces if is_public_ip(i[\"set\"].get(\"ip\", \"\").split(\" \")[0]) and i[\"own\"] not in inner]\n    for route in entries(\"router static\"):\n        s = route[\"set\"]\n        if s.get(\"device\") and s.get(\"status\") != \"disable\" and s.get(\"dst\", \"\") in ANYWHERE and is_public_ip(s.get(\"gateway\", \"\")) \\\n           and s[\"device\"] not in tunnels and s[\"device\"] not in inner:\n            wan.append(s[\"device\"])\n    zones = [m.get(\"zone\") or \"virtual-wan-link\" for m in members if m[\"interface\"] in wan]\n    zones += [z[\"own\"] for z in entries(\"system zone\") if common(z[\"set\"].get(\"interface\", \"\"), wan)]\n    return wan + zones\n\n\ndef wan_admin():\n    wan = wan_interfaces()\n    return joined([\"%s: set allowaccess %s\" % (i[\"name\"], i[\"set\"][\"allowaccess\"]) for i in entries(\"system interface\")\n                   if i[\"name\"] in wan and common(i[\"set\"].get(\"allowaccess\", \"\"), MANAGEMENT)])\n\n\ndef telnet_http():\n    bad = [\"%s: set allowaccess %s\" % (i[\"name\"], i[\"set\"][\"allowaccess\"]) for i in entries(\"system interface\")\n           if common(i[\"set\"].get(\"allowaccess\", \"\"), [\"telnet\", \"http\"])]\n    if setting(\"system global\", \"admin-telnet\") == \"enable\":\n        bad.append(\"set admin-telnet enable\")\n    return joined(bad)\n\n\ndef policy_any():\n    wan = wan_interfaces() + [\"any\"]\n    bad = []\n    for p in entries(\"firewall policy\"):\n        s = p[\"set\"]\n        if s.get(\"action\") == \"accept\" and s.get(\"status\", \"enable\") != \"disable\" and common(s.get(\"srcintf\", \"\"), wan) \\\n           and \"all\" in s.get(\"srcaddr\", \"\").split() and \"all\" in s.get(\"dstaddr\", \"\").split() and \"ALL\" in s.get(\"service\", \"\").split():\n            bad.append(\"policy %s%s: accept all from %s\" % (p[\"name\"], \" \" + s[\"name\"] if s.get(\"name\") else \"\", s[\"srcintf\"]))\n    return joined(bad)\n\n\ndef trusthost():\n    admins = entries(\"system admin\")\n    bad = [a[\"name\"] for a in admins if not any([k.startswith((\"trusthost\", \"ip6-trusthost\")) and v not in ANYWHERE for k, v in a[\"set\"].items()])]\n    return \"%d of %d admins without trusted hosts: %s\" % (len(bad), len(admins), \", \".join(bad)) if bad else None\n\n\ndef default_admin():\n    return 'account \"admin\" exists' if \"admin\" in [a[\"name\"] for a in entries(\"system admin\")] else None\n\n\ndef idle_timeout():\n    minutes = setting_or(\"system global\", \"admintimeout\", \"5\")\n    return \"set admintimeout \" + minutes if number(minutes, 0) > 10 else None\n\n\ndef weak_tls():\n    parts = []\n    if setting(\"system global\", \"strong-crypto\") == \"disable\":\n        parts.append(\"set strong-crypto disable\")\n    if setting_or(\"system global\", \"ssl-static-key-ciphers\", \"enable\") != \"disable\":\n        parts.append(\"ssl-static-key-ciphers is not disabled (enable is the default)\")\n    return joined(parts)\n\n\ndef enabled_communities():\n    return [c for c in entries(\"system snmp community\") if c[\"set\"].get(\"status\", \"enable\") != \"disable\"]\n\n\ndef snmp_v2c():\n    on = enabled_communities()\n    users = entries(\"system snmp user\")\n    return \"%s enabled; %s\" % (count(on, \"SNMP v1/v2c community\", \"SNMP v1/v2c communities\"), count(users, \"SNMPv3 user\", \"SNMPv3 users\")) if on else None\n\n\ndef logging_to(*names):\n    \"\"\"The settings of those of these log destinations that are on.\"\"\"\n    return [s for name in names for s in own(\"log %s setting\" % name)[:1] if s.get(\"status\") == \"enable\"]\n\n\ndef syslog():\n    servers = logging_to(\"syslogd\", \"syslogd2\", \"syslogd3\", \"syslogd4\")\n    if not servers:                             # logs that go to FortiAnalyzer or FortiGate Cloud leave the device too, encrypted by default\n        elsewhere = logging_to(\"fortianalyzer\", \"fortianalyzer2\", \"fortianalyzer3\", \"fortianalyzer-cloud\", \"fortiguard\")\n        return None if elsewhere else \"config log syslogd setting: status is not enable\"\n    for s in servers:\n        mode = s.get(\"mode\", \"udp\")\n        if mode == \"udp\":\n            return \"set mode udp (unencrypted)\"\n        if s.get(\"enc-algorithm\", \"disable\") == \"disable\":\n            return \"set enc-algorithm disable\" if \"enc-algorithm\" in s else \"set mode %s, enc-algorithm is disable (the default)\" % mode\n    return None\n\n\ndef ntp_sync():\n    sync = setting(\"system ntp\", \"ntpsync\")\n    return None if sync == \"enable\" else \"set ntpsync disable\" if sync else \"ntpsync is not enabled (disable is the default)\"\n\n\ndef auto_install():\n    bad = [k for k in (\"auto-install-config\", \"auto-install-image\") if setting(\"system auto-install\", k) != \"disable\"]\n    return \" and \".join(bad) + \" not set to disable\" if bad else None\n\n\ndef lockout():\n    tries, seconds = setting_or(\"system global\", \"admin-lockout-threshold\", \"3\"), setting_or(\"system global\", \"admin-lockout-duration\", \"60\")\n    if number(tries, 0) > 3 or number(seconds, 900) < 900:\n        return \"admin-lockout-threshold %s, admin-lockout-duration %s: set them to 3 and 900 under config system global\" % (tries, seconds)\n    return None\n\n\ndef password_length():\n    length = setting_or(\"system password-policy\", \"minimum-length\", \"8\")\n    return \"minimum-length %s: set minimum-length 15 under config system password-policy\" % length if number(length, 15) < 15 else None\n\n\ndef password_complexity():\n    off = [k for k in (\"min-upper-case-letter\", \"min-lower-case-letter\", \"min-number\", \"min-non-alphanumeric\")\n           if number(setting(\"system password-policy\", k), 0) < 1]\n    return \", \".join(off) + \" 0: set min-upper-case-letter, min-lower-case-letter, min-number and min-non-alphanumeric to 1 under config system password-policy\" if off else None\n\n\ndef snmp_public():\n    names = [c[\"set\"].get(\"name\", \"\") for c in enabled_communities()]\n    bad = [\"community %s: rename it under config system snmp community\" % n for n in names if n.lower() in (\"public\", \"private\")]\n    if not bad and \"<masked>\" in names:\n        return na(\"the community name, \" + MASKED)\n    return joined(bad)\n\n\ndef snmp_v3():\n    return joined([\"user %s: security-level %s: set security-level auth-priv under config system snmp user\" % (u[\"name\"], u[\"set\"].get(\"security-level\", \"no-auth-no-priv\"))\n                   for u in entries(\"system snmp user\") if u[\"set\"].get(\"security-level\", \"no-auth-no-priv\") == \"no-auth-no-priv\"])\n\n\ndef own_ntp_servers():\n    \"\"\"The servers when the device uses its own (FortiGuard NTP is the default type).\"\"\"\n    return [s[\"set\"] for s in entries(\"ntpserver\")] if setting(\"system ntp\", \"type\") == \"custom\" else []\n\n\ndef ntp_auth():\n    servers = own_ntp_servers()\n    bad = [s for s in servers if s.get(\"authentication\") != \"enable\"]\n    return \"%d of %d NTP servers without authentication: set authentication enable under config ntpserver\" % (len(bad), len(servers)) if bad else None\n\n\ndef ntp_servers():\n    return \"one NTP server: add a second under config system ntp, config ntpserver\" if len(own_ntp_servers()) == 1 else None\n\n\ndef event_log():\n    filters = own(\"log eventfilter\")            # the device's, and each VDOM's\n    off = [k for k in (\"event\", \"system\", \"user\") if any([s.get(k) == \"disable\" for s in filters])]\n    return \", \".join(off) + \" disable: set event, system and user enable under config log eventfilter\" if off else None\n\n\ndef tls_version():\n    versions = setting_or(\"system global\", \"admin-https-ssl-versions\", \"\")\n    return \"admin-https-ssl-versions %s: set admin-https-ssl-versions tlsv1-2 tlsv1-3 under config system global\" % versions if common(versions, [\"tlsv1-0\", \"tlsv1-1\"]) else None\n\n\ndef ldap():\n    return joined([s[\"name\"] + \": set secure ldaps under config user ldap\" for s in entries(\"user ldap\") if s[\"set\"].get(\"secure\", \"disable\") not in (\"ldaps\", \"starttls\")])\n\n\ndef ssl_vpn():\n    # nothing set is any address, and it listens nowhere without an interface; `status` is on by default\n    on = [i for s in own(\"vpn ssl settings\")    # the device's, and each VDOM's\n          if s.get(\"status\", \"enable\") != \"disable\" and \"all\" in (s.get(\"source-address\") or \"all\").split() and s.get(\"source-address-negate\") != \"enable\"\n          for i in s.get(\"source-interface\", \"\").split()]\n    return \"SSL VPN is on for %s from any address: limit source-address under config vpn ssl settings, or turn it off\" % \", \".join(unique(on)) if on else None\n\n\ndef two_factor():\n    admins = [a for a in entries(\"system admin\") if a[\"set\"].get(\"remote-auth\") != \"enable\"]        # a remote server may ask for the second factor itself\n    bad = [a[\"name\"] for a in admins if a[\"set\"].get(\"two-factor\", \"disable\") in (\"disable\", \"\")]\n    return \"%d of %d admins without two-factor: %s: set two-factor under config system admin\" % (len(bad), len(admins), \", \".join(bad)) if bad else None\n",
+   "rules": [
+    {
+     "id": "fg wan admin",
+     "name": "Admin access on a WAN interface",
+     "severity": "FAIL",
+     "why": "The sign-in page of a firewall that faces the internet is found and tried within hours, and flaws in it need no password at all.",
+     "fix": "Remove https, ssh, http, telnet, snmp and fgfm from allowaccess on the WAN interface. Manage it over a VPN, or with a local-in policy for known addresses.",
+     "script": "wan_admin",
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ],
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ]
+     ],
+     "plain": [
+      "Firewall management open to the internet",
+      "Anyone on the internet can try to sign in."
+     ]
+    },
+    {
+     "id": "fg telnet http",
+     "name": "Telnet or HTTP admin access",
+     "severity": "FAIL",
+     "why": "Both send the administrator's password in clear text.",
+     "fix": "Remove telnet and http from allowaccess on every interface, and set admin-telnet disable under config system global.",
+     "script": "telnet_http",
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ],
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ]
+     ],
+     "plain": [
+      "Device sign-ins sent unencrypted",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "fg policy any",
+     "name": "Policy accepting everything from a WAN interface",
+     "severity": "FAIL",
+     "why": "A policy that accepts every address and service from the internet leaves what is behind the firewall unprotected.",
+     "fix": "Limit the policy to the destination and services that are needed, or disable it.",
+     "script": "policy_any",
+     "links": [
+      [
+       "FortiOS Best Practices: Policies",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/862226/policies"
+      ]
+     ],
+     "plain": [
+      "A firewall rule that lets the internet in",
+      "The firewall does not protect what is behind it."
+     ]
+    },
+    {
+     "id": "fg trusthost",
+     "name": "Admins without trusted hosts",
+     "severity": "WARN",
+     "why": "Without trusted hosts, an administrator's account can be tried from any address.",
+     "fix": "Set trusthost1 and further ones for every administrator, to the management networks.",
+     "script": "trusthost",
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ],
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ]
+     ]
+    },
+    {
+     "id": "fg default admin",
+     "name": "Default \"admin\" account present",
+     "severity": "WARN",
+     "why": "Everyone knows this name, so only the password has to be guessed.",
+     "fix": "Create an administrator with another name, sign in with it, then delete or rename admin.",
+     "script": "default_admin",
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ],
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ]
+     ]
+    },
+    {
+     "id": "fg idle timeout",
+     "name": "Admin idle timeout over 10 minutes",
+     "severity": "WARN",
+     "why": "A session left open stays signed in for whoever comes to the keyboard next.",
+     "fix": "set admintimeout 10 or less under config system global.",
+     "script": "idle_timeout",
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "fg weak tls",
+     "name": "Weak TLS settings",
+     "severity": "WARN",
+     "why": "Old ciphers and static keys let recorded traffic be decrypted later.",
+     "fix": "set strong-crypto enable and set ssl-static-key-ciphers disable under config system global.",
+     "script": "weak_tls",
+     "links": [
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ]
+     ]
+    },
+    {
+     "id": "fg snmp v2c",
+     "name": "SNMP v1/v2c community enabled",
+     "severity": "WARN",
+     "why": "Versions 1 and 2c send the community and all the answers in clear text.",
+     "fix": "Set up a user under config system snmp user with security-level auth-priv, then remove the communities.",
+     "script": "snmp_v2c",
+     "links": [
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ],
+      [
+       "FortiOS Administration Guide: SNMP v3 users",
+       "https://docs.fortinet.com/document/fortigate/7.4.0/administration-guide/457149/snmp-v3-users"
+      ]
+     ]
+    },
+    {
+     "id": "fg syslog",
+     "name": "No syslog server, or syslog unencrypted",
+     "severity": "WARN",
+     "why": "Logs kept only on the firewall are soon overwritten. Sent over UDP they can be read and changed on the way.",
+     "fix": "Under config log syslogd setting: set status enable, set mode reliable and set enc-algorithm high.",
+     "script": "syslog",
+     "links": [
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ],
+      [
+       "FortiOS CLI Reference: config log syslogd setting",
+       "https://docs.fortinet.com/document/fortigate/7.4.8/cli-reference/141516630/config-log-syslogd-setting"
+      ]
+     ]
+    },
+    {
+     "id": "fg ntp",
+     "name": "NTP sync off",
+     "severity": "WARN",
+     "why": "With a clock that drifts, log times are wrong, and certificates and two-factor codes can fail.",
+     "fix": "set ntpsync enable under config system ntp.",
+     "script": "ntp_sync",
+     "links": [
+      [
+       "FortiOS Best Practices: Basic configuration",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/432273/basic-configuration"
+      ]
+     ]
+    },
+    {
+     "id": "fg password policy",
+     "name": "Password policy off",
+     "severity": "WARN",
+     "why": "Without a policy an administrator can choose any password, however short.",
+     "fix": "set status enable under config system password-policy.",
+     "check": {
+      "setting": [
+       "system password-policy",
+       "status"
+      ],
+      "is": "enable",
+      "finding": "config system password-policy: status is not enable"
+     },
+     "links": [
+      [
+       "FortiOS Hardening: Enable password policies",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/280807/enable-password-policies"
+      ]
+     ]
+    },
+    {
+     "id": "fg private data",
+     "name": "Private data encryption off",
+     "severity": "WARN",
+     "why": "Without it, the passwords and keys in a configuration file are protected by a key that is the same on every FortiGate.",
+     "fix": "set private-data-encryption enable under config system global. Keep the key: a backup can't be restored on another unit without it.",
+     "check": {
+      "setting": [
+       "system global",
+       "private-data-encryption"
+      ],
+      "is": "enable",
+      "finding": "set private-data-encryption enable is not set"
+     },
+     "links": [
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ]
+     ]
+    },
+    {
+     "id": "fg auto install",
+     "name": "USB auto-install on",
+     "severity": "WARN",
+     "why": "Someone who can plug in a USB drive and restart the unit can load their own configuration or firmware.",
+     "fix": "set auto-install-config disable and set auto-install-image disable under config system auto-install.",
+     "script": "auto_install",
+     "links": [
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ]
+     ]
+    },
+    {
+     "id": "fg dos",
+     "name": "No DoS policy",
+     "severity": "WARN",
+     "why": "Without a DoS policy a flood reaches the firewall's session table and the servers behind it.",
+     "fix": "Add a DoS policy for the WAN interface under config firewall DoS-policy. Start with monitoring to find fitting thresholds.",
+     "check": {
+      "require": [
+       "firewall DoS-policy",
+       "firewall DoS-policy6"
+      ],
+      "finding": "no DoS policy"
+     },
+     "links": [
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ],
+      [
+       "FortiOS Administration Guide: DoS policy",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/771644/dos-policy"
+      ]
+     ]
+    },
+    {
+     "id": "fg lockout",
+     "name": "Admin lockout too short",
+     "severity": "WARN",
+     "why": "After a short lockout, guessing goes on almost without a pause.",
+     "fix": "set admin-lockout-threshold 3 and set admin-lockout-duration 900 under config system global.",
+     "script": "lockout",
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "fg password length",
+     "name": "Admin password minimum under 15",
+     "severity": "WARN",
+     "why": "Short passwords are guessed quickly.",
+     "fix": "set minimum-length 15 under config system password-policy.",
+     "script": "password_length",
+     "links": [
+      [
+       "FortiOS Hardening: Enable password policies",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/280807/enable-password-policies"
+      ]
+     ]
+    },
+    {
+     "id": "fg password complexity",
+     "name": "Password character rules off",
+     "severity": "WARN",
+     "why": "Without character rules, simple words are accepted as passwords.",
+     "fix": "Under config system password-policy set min-upper-case-letter, min-lower-case-letter, min-number and min-non-alphanumeric to 1.",
+     "script": "password_complexity",
+     "links": [
+      [
+       "FortiOS Hardening: Enable password policies",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/280807/enable-password-policies"
+      ]
+     ]
+    },
+    {
+     "id": "fg banner",
+     "name": "No pre-login banner",
+     "severity": "WARN",
+     "why": "A notice before sign-in says that only authorised use is allowed, which some countries need before misuse can be acted on.",
+     "fix": "set pre-login-banner enable under config system global.",
+     "check": {
+      "setting": [
+       "system global",
+       "pre-login-banner"
+      ],
+      "is": "enable",
+      "finding": "pre-login-banner is not enabled: set pre-login-banner enable under config system global"
+     },
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ],
+      [
+       "FortiOS CLI Reference: config system global",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/339914554/config-system-global"
+      ]
+     ]
+    },
+    {
+     "id": "fg snmp public",
+     "name": "SNMP community public or private",
+     "severity": "FAIL",
+     "why": "public and private are the first communities that are tried.",
+     "fix": "Rename the community under config system snmp community, or move to SNMPv3.",
+     "script": "snmp_public",
+     "links": [
+      [
+       "FortiOS Administration Guide: SNMP v3 users",
+       "https://docs.fortinet.com/document/fortigate/7.4.0/administration-guide/457149/snmp-v3-users"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "fg snmp v3",
+     "name": "SNMPv3 user without authentication",
+     "severity": "WARN",
+     "why": "A user with no authentication gives SNMPv3 none of its protection.",
+     "fix": "set security-level auth-priv for the user under config system snmp user, with an authentication and a privacy password.",
+     "script": "snmp_v3",
+     "links": [
+      [
+       "FortiOS Administration Guide: SNMP v3 users",
+       "https://docs.fortinet.com/document/fortigate/7.4.0/administration-guide/457149/snmp-v3-users"
+      ]
+     ]
+    },
+    {
+     "id": "fg ntp auth",
+     "name": "NTP servers without authentication",
+     "severity": "WARN",
+     "why": "Without authentication, someone who can answer as the time server can change the firewall's clock.",
+     "fix": "set authentication enable with a key for each server under config ntpserver.",
+     "script": "ntp_auth",
+     "links": [
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ]
+     ]
+    },
+    {
+     "id": "fg ntp servers",
+     "name": "Only one NTP server",
+     "severity": "WARN",
+     "why": "With one server, the clock drifts when it is away, and a wrong server isn't noticed.",
+     "fix": "Add a second server under config system ntp, config ntpserver.",
+     "script": "ntp_servers",
+     "links": [
+      [
+       "FortiOS Best Practices: Basic configuration",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/432273/basic-configuration"
+      ]
+     ]
+    },
+    {
+     "id": "fg event log",
+     "name": "Event logging off",
+     "severity": "WARN",
+     "why": "Without event logs there is no record of sign-ins and changes.",
+     "fix": "set event, system and user enable under config log eventfilter.",
+     "script": "event_log",
+     "links": [
+      [
+       "FortiOS Best Practices: Logging and reporting",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/691328/logging-and-reporting"
+      ]
+     ]
+    },
+    {
+     "id": "fg tls version",
+     "name": "Old TLS on the web UI",
+     "severity": "WARN",
+     "why": "TLS 1.0 and 1.1 are outdated and have known weaknesses.",
+     "fix": "set admin-https-ssl-versions tlsv1-2 tlsv1-3 under config system global.",
+     "script": "tls_version",
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "fg ldap",
+     "name": "LDAP without TLS",
+     "severity": "WARN",
+     "why": "Plain LDAP sends the passwords of everyone who signs in, and the FortiGate's own, in clear text.",
+     "fix": "set secure ldaps and choose the CA certificate under config user ldap.",
+     "script": "ldap",
+     "links": [
+      [
+       "FortiOS Best Practices: Hardening",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/best-practices/555436/hardening"
+      ],
+      [
+       "FortiOS Administration Guide: Configuring an LDAP server",
+       "https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/102264/configuring-an-ldap-server"
+      ]
+     ]
+    },
+    {
+     "id": "fg ssl vpn",
+     "name": "SSL VPN open to any address",
+     "severity": "WARN",
+     "why": "SSL VPN has been a frequent way in. Open to every address, it can be tried from anywhere.",
+     "fix": "Limit source-address under config vpn ssl settings to the countries or addresses that need it, or move to IPsec and turn it off.",
+     "script": "ssl_vpn",
+     "links": [
+      [
+       "FortiOS Administration Guide: SSL VPN security best practices",
+       "https://docs.fortinet.com/document/fortigate/7.4.7/administration-guide/947829/ssl-vpn-security-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "fg two factor",
+     "name": "Admins without two-factor",
+     "severity": "WARN",
+     "why": "A password that was guessed or leaked is then enough to manage the firewall.",
+     "fix": "set two-factor for each administrator under config system admin.",
+     "script": "two_factor",
+     "links": [
+      [
+       "FortiOS Hardening: System administrator best practices",
+       "https://docs.fortinet.com/document/fortigate/6.4.0/hardening-your-fortigate/582009/system-administrator-best-practices"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "paloalto",
+   "name": "Palo Alto",
+   "config": "PAN-OS",
+   "format": "panos",
+   "script": "# Palo Alto, over a PAN-OS XML export. find(path) gives elements, to be passed on to find, text and name; text(path) is None without one.\nOUTSIDE = r\"(?i)untrust|outside|internet|external|^wan$\"        # a zone's name is all a configuration says about where it faces\nMANAGEMENT = \".//deviceconfig/setting/management/\"\nSYSTEM = \".//deviceconfig/system/\"\n\n\ndef filled(path):\n    \"\"\"The elements at that path that hold text.\"\"\"\n    return [e for e in find(path) if text(\"\", e)]\n\n\ndef profiles():\n    return find(\".//network/profiles/interface-management-profile/entry\")\n\n\ndef yes(element, tag):\n    return text(tag, element) == \"yes\"\n\n\ndef telnet_http():\n    parts = [tag + \" no\" for tag in (\"disable-telnet\", \"disable-http\") if text(SYSTEM + \"service/\" + tag) == \"no\"]\n    for p in profiles():\n        on = [t for t in (\"telnet\", \"http\") if yes(p, t)]\n        if on:\n            parts.append(\"interface management profile %s: %s yes\" % (name(p), \" and \".join(on)))\n    return joined(parts)\n\n\ndef permitted_ip():\n    parts = []\n    if not find(SYSTEM + \"permitted-ip/entry\"):\n        parts.append(\"no permitted-ip on the management interface\")\n    for p in profiles():\n        if (yes(p, \"https\") or yes(p, \"ssh\")) and not find(\"permitted-ip/entry\", p):\n            parts.append(\"interface management profile %s allows https or ssh from anywhere\" % name(p))\n    return joined(parts)\n\n\ndef rule_any():\n    bad = []\n    for r in find(\".//rulebase/security/rules/entry\"):\n        if text(\"action\", r) != \"allow\" or yes(r, \"disabled\"):\n            continue\n        members = {t: [text(\"\", m) for m in find(t + \"/member\", r)] for t in (\"from\", \"to\", \"source\", \"destination\", \"application\", \"service\")}\n        outside = [z for z in members[\"from\"] if z and search(OUTSIDE, z)]\n        if (members[\"from\"] == [\"any\"] or outside) and members[\"service\"] in ([\"any\"], [\"application-default\"]) \\\n           and all([members[t] == [\"any\"] for t in (\"to\", \"source\", \"destination\", \"application\")]):\n            bad.append(\"rule %s: \" % name(r) + (\"everything from zone %s, allow\" % \", \".join(outside) if outside else \"any to any, allow\"))\n    return joined(bad)\n\n\ndef lockout():\n    if (text(MANAGEMENT + \"admin-lockout/failed-attempts\") or \"0\") == \"0\":\n        return \"admin-lockout failed-attempts is 0 or not set\"\n    return \"admin-lockout lockout-time is 0\" if (text(MANAGEMENT + \"admin-lockout/lockout-time\") or \"0\") == \"0\" else None\n\n\ndef tls():\n    profile = text(SYSTEM + \"ssl-tls-service-profile\")\n    if not profile:\n        return \"no SSL/TLS service profile on the management interface (TLS 1.0 allowed)\"\n    lowest = text(\".//ssl-tls-service-profile/entry[@name='%s']/protocol-settings/min-version\" % profile) or \"tls1-0\"\n    return \"profile %s: min-version %s\" % (profile, lowest) if lowest in (\"tls1-0\", \"tls1-1\") else None\n\n\ndef forwarded(log):\n    return find(\".//log-settings/%s//send-syslog/member\" % log) or filled(\".//deviceconfig/system//panorama-server\")\n\n\ndef log_forwarding():\n    return None if forwarded(\"system\") else \"system logs: no syslog server profile and no Panorama server\"\n\n\ndef config_log():\n    return None if forwarded(\"config\") else \"config logs: no syslog server profile: set one (Device > Log Settings > Configuration)\"\n\n\ndef ntp():\n    return None if filled(SYSTEM + \"ntp-servers//ntp-server-address\") else \"no ntp-servers\"\n\n\ndef idle_long():\n    minutes = text(MANAGEMENT + \"idle-timeout\") or \"60\"\n    return \"idle-timeout %s: set Idle Timeout to 10 or fewer (Device > Setup > Management > Authentication Settings)\" % minutes if number(minutes, 0) > 10 else None\n\n\ndef password_length():\n    length = text(\".//mgt-config/password-complexity/minimum-length\") or \"0\"\n    if text(\".//mgt-config/password-complexity/enabled\") == \"yes\" and number(length, 15) < 15:\n        return \"minimum-length %s: set Minimum Length to 15 (Device > Setup > Management > Minimum Password Complexity)\" % length\n    return None\n\n\ndef password_chars():\n    off = [k for k in (\"minimum-uppercase-letters\", \"minimum-lowercase-letters\", \"minimum-numeric-letters\", \"minimum-special-characters\")\n           if (text(\".//mgt-config/password-complexity/\" + k) or \"0\") == \"0\"]\n    return \", \".join(off) + \" 0: set Minimum Uppercase, Lowercase, Numeric and Special to 1 (Device > Setup > Management > Minimum Password Complexity)\" if off else None\n\n\ndef ntp_auth():\n    bad = []\n    for tag in (\"primary-ntp-server\", \"secondary-ntp-server\"):\n        server = SYSTEM + \"ntp-servers/\" + tag\n        if text(server + \"/ntp-server-address\") and not (present(server + \"/authentication-type/symmetric-key\") or present(server + \"/authentication-type/autokey\")):\n            bad.append(tag)\n    return \", \".join(bad) + \" authentication-type none: set Symmetric Key or Autokey (Device > Setup > Services)\" if bad else None\n\n\ndef snmp_trap():\n    # both the log-settings path and the server-profile path are read, as no real export was at hand to tell which\n    return joined([\"trap profile %s: version v2c: set Version to V3 (Device > Server Profiles > SNMP Trap)\" % name(e)\n                   for tag in (\"snmptrap\", \"snmp-trap\") for e in find(\".//%s/entry\" % tag) if find(\"version/v2c\", e)])\n\n\ndef ldap_ssl():\n    return joined([\"LDAP profile %s: ssl no: tick Require SSL/TLS (Device > Server Profiles > LDAP)\" % name(e)\n                   for e in find(\".//server-profile/ldap/entry\") if text(\"ssl\", e) == \"no\"])\n\n\ndef syslog_udp():\n    return joined([\"syslog profile %s: transport UDP: set Transport to SSL (Device > Server Profiles > Syslog)\" % name(p)\n                   for p in find(\".//syslog/entry\") if any([(text(\"transport\", s) or \"UDP\").upper() == \"UDP\" for s in find(\"server/entry\", p)])])\n\n\ndef snmp_public():\n    community = text(SYSTEM + \"snmp-setting/access-setting/version/v2c/snmp-community-string\") or \"\"\n    if community == \"<masked>\":\n        return na(\"whether it is public or private cannot be told, \" + MASKED)\n    return \"community %s: change it (Device > Setup > Operations > SNMP Setup)\" % community if community.lower() in (\"public\", \"private\") else None\n",
+   "rules": [
+    {
+     "id": "pa telnet http",
+     "name": "Telnet or HTTP management on",
+     "severity": "FAIL",
+     "why": "Both send the administrator's password in clear text.",
+     "fix": "Clear Telnet and HTTP under Device > Setup > Interfaces > Management, and in every interface management profile.",
+     "script": "telnet_http",
+     "links": [
+      [
+       "Use Interface Management Profiles to Restrict Access",
+       "https://docs.paloaltonetworks.com/ngfw/networking/configure-interfaces/use-interface-management-profiles-to-restrict-access"
+      ],
+      [
+       "Palo Alto Networks: Administrative Access Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
+      ]
+     ],
+     "plain": [
+      "Device sign-ins sent unencrypted",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "pa rule any",
+     "name": "Rule allowing everything",
+     "severity": "FAIL",
+     "why": "A rule that allows everything leaves what is behind the firewall unprotected.",
+     "fix": "Limit the rule to the addresses, applications and services that are needed, or disable it.",
+     "script": "rule_any",
+     "links": [
+      [
+       "Security Policy Rule Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/security-policy-best-practices/security-policy-best-practices/deploy-security-policy-best-practices/security-policy-rule-best-practices"
+      ]
+     ],
+     "plain": [
+      "A firewall rule that lets everything through",
+      "The firewall does not protect what is behind it."
+     ]
+    },
+    {
+     "id": "pa permitted ip",
+     "name": "Management with no permitted IPs",
+     "severity": "WARN",
+     "why": "Without permitted addresses, everyone who reaches the interface can try to sign in.",
+     "fix": "Add the management networks to Permitted IP Addresses on the management interface and in each interface management profile that allows HTTPS or SSH.",
+     "script": "permitted_ip",
+     "links": [
+      [
+       "Use Interface Management Profiles to Restrict Access",
+       "https://docs.paloaltonetworks.com/ngfw/networking/configure-interfaces/use-interface-management-profiles-to-restrict-access"
+      ],
+      [
+       "Palo Alto Networks: Administrative Access Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "pa default admin",
+     "name": "Default \"admin\" account present",
+     "severity": "WARN",
+     "why": "Everyone knows this name, so only the password has to be guessed.",
+     "fix": "Create another superuser, sign in with it, then delete admin.",
+     "check": {
+      "forbid": ".//mgt-config/users/entry[@name='admin']",
+      "finding": "account \"admin\" exists"
+     },
+     "links": [
+      [
+       "Palo Alto Networks: Administrative Access Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "pa lockout",
+     "name": "No admin lockout",
+     "severity": "WARN",
+     "why": "Without a limit, passwords can be guessed for as long as it takes.",
+     "fix": "Set Failed Attempts and Lockout Time under Device > Setup > Management > Authentication Settings.",
+     "script": "lockout",
+     "links": [
+      [
+       "PAN-OS Help: Device > Setup > Management",
+       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+      ],
+      [
+       "Palo Alto Networks: Administrative Access Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "pa idle timeout",
+     "name": "Idle timeout never",
+     "severity": "WARN",
+     "why": "A session that never ends stays signed in for whoever comes to the keyboard next.",
+     "fix": "Set Idle Timeout to 10 minutes or less under Device > Setup > Management > Authentication Settings.",
+     "check": {
+      "setting": [
+       ".//deviceconfig/setting/management/idle-timeout"
+      ],
+      "is_not": "0",
+      "finding": "idle-timeout 0 (never)"
+     },
+     "links": [
+      [
+       "PAN-OS Help: Device > Setup > Management",
+       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+      ],
+      [
+       "Palo Alto Networks: Administrative Access Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "pa password complexity",
+     "name": "Password complexity off",
+     "severity": "WARN",
+     "why": "Without it an administrator can choose any password, however short.",
+     "fix": "Turn on Minimum Password Complexity under Device > Setup > Management.",
+     "check": {
+      "setting": [
+       ".//mgt-config/password-complexity/enabled"
+      ],
+      "is": "yes",
+      "finding": "password-complexity is not enabled"
+     },
+     "links": [
+      [
+       "PAN-OS Help: Device > Setup > Management",
+       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+      ]
+     ]
+    },
+    {
+     "id": "pa tls",
+     "name": "TLS below 1.2 on the web UI",
+     "severity": "WARN",
+     "why": "TLS 1.0 and 1.1 are outdated and have known weaknesses.",
+     "fix": "Create an SSL/TLS service profile with TLSv1.2 or later as the minimum, and choose it under Device > Setup > Management > General Settings.",
+     "script": "tls",
+     "links": [
+      [
+       "Configure an SSL/TLS Service Profile",
+       "https://docs.paloaltonetworks.com/pan-os/11-1/pan-os-admin/certificate-management/configure-an-ssltls-service-profile"
+      ]
+     ]
+    },
+    {
+     "id": "pa log forwarding",
+     "name": "System logs not forwarded",
+     "severity": "WARN",
+     "why": "Logs kept only on the firewall are overwritten in time, and lost with it.",
+     "fix": "Forward the system log to a syslog server or Panorama under Device > Log Settings.",
+     "script": "log_forwarding",
+     "links": [
+      [
+       "Configure Syslog Monitoring",
+       "https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/configure-syslog-monitoring"
+      ]
+     ]
+    },
+    {
+     "id": "pa ntp",
+     "name": "No NTP server",
+     "severity": "WARN",
+     "why": "With a clock that drifts, log times are wrong and certificates can fail.",
+     "fix": "Set the NTP servers under Device > Setup > Services.",
+     "script": "ntp",
+     "links": [
+      [
+       "PAN-OS Help: Global Services Settings",
+       "https://docs.paloaltonetworks.com/pan-os/10-1/pan-os-web-interface-help/device/device-setup-services/global-services-settings"
+      ]
+     ]
+    },
+    {
+     "id": "pa snmp v2c",
+     "name": "SNMP v2c in use",
+     "severity": "WARN",
+     "why": "Version 2c sends the community and all the answers in clear text.",
+     "fix": "Choose V3 under Device > Setup > Operations > SNMP Setup, with a user that has authentication and privacy passwords.",
+     "check": {
+      "forbid": ".//deviceconfig/system/snmp-setting/access-setting/version/v2c",
+      "finding": "snmp-setting version v2c"
+     },
+     "links": [
+      [
+       "Palo Alto Networks: Administrative Access Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
+      ]
+     ]
+    },
+    {
+     "id": "pa snmp public",
+     "name": "SNMP community public or private",
+     "severity": "FAIL",
+     "why": "public and private are the first communities that are tried.",
+     "fix": "Change the community under Device > Setup > Operations > SNMP Setup, or move to V3.",
+     "script": "snmp_public",
+     "links": [
+      [
+       "Palo Alto Networks: Administrative Access Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "pa idle long",
+     "name": "Idle timeout over 10 minutes",
+     "severity": "WARN",
+     "why": "A session left open for long stays signed in for whoever comes to the keyboard next.",
+     "fix": "Set Idle Timeout to 10 minutes or less under Device > Setup > Management > Authentication Settings.",
+     "script": "idle_long",
+     "links": [
+      [
+       "PAN-OS Help: Device > Setup > Management",
+       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+      ]
+     ]
+    },
+    {
+     "id": "pa password length",
+     "name": "Password minimum under 15",
+     "severity": "WARN",
+     "why": "Short passwords are guessed quickly.",
+     "fix": "Set Minimum Length to 15 under Device > Setup > Management > Minimum Password Complexity.",
+     "script": "password_length",
+     "links": [
+      [
+       "PAN-OS Help: Device > Setup > Management",
+       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+      ]
+     ]
+    },
+    {
+     "id": "pa password chars",
+     "name": "Password character rules off",
+     "severity": "WARN",
+     "why": "Without character rules, simple words are accepted as passwords.",
+     "fix": "Set Minimum Uppercase Letters, Lowercase Letters, Numeric Letters and Special Characters to 1 under Device > Setup > Management > Minimum Password Complexity.",
+     "script": "password_chars",
+     "links": [
+      [
+       "PAN-OS Help: Device > Setup > Management",
+       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+      ]
+     ]
+    },
+    {
+     "id": "pa banner",
+     "name": "No login banner",
+     "severity": "WARN",
+     "why": "A notice before sign-in says that only authorised use is allowed, which some countries need before misuse can be acted on.",
+     "fix": "Set Login Banner under Device > Setup > Management > General Settings.",
+     "check": {
+      "setting": [
+       ".//deviceconfig/system/login-banner"
+      ],
+      "is_not": "",
+      "finding": "no login-banner: set Login Banner (Device > Setup > Management > General Settings)"
+     },
+     "links": [
+      [
+       "PAN-OS Help: Device > Setup > Management",
+       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+      ]
+     ]
+    },
+    {
+     "id": "pa ntp auth",
+     "name": "NTP not authenticated",
+     "severity": "WARN",
+     "why": "Without authentication, someone who can answer as the time server can change the firewall's clock.",
+     "fix": "Set Authentication Type to Symmetric Key or Autokey for each NTP server under Device > Setup > Services.",
+     "script": "ntp_auth",
+     "links": [
+      [
+       "PAN-OS Help: Global Services Settings",
+       "https://docs.paloaltonetworks.com/pan-os/10-1/pan-os-web-interface-help/device/device-setup-services/global-services-settings"
+      ]
+     ]
+    },
+    {
+     "id": "pa ntp second",
+     "name": "Only one NTP server",
+     "severity": "WARN",
+     "why": "With one server, the clock drifts when it is away.",
+     "fix": "Set a Secondary NTP Server under Device > Setup > Services.",
+     "check": {
+      "setting": [
+       ".//deviceconfig/system/ntp-servers/secondary-ntp-server/ntp-server-address"
+      ],
+      "is_not": "",
+      "finding": "no secondary-ntp-server: set Secondary NTP Server (Device > Setup > Services)"
+     },
+     "links": [
+      [
+       "PAN-OS Help: Global Services Settings",
+       "https://docs.paloaltonetworks.com/pan-os/10-1/pan-os-web-interface-help/device/device-setup-services/global-services-settings"
+      ]
+     ]
+    },
+    {
+     "id": "pa config log",
+     "name": "Config logs not forwarded",
+     "severity": "WARN",
+     "why": "Without it there is no record on another system of who changed what.",
+     "fix": "Forward the configuration log to a syslog server or Panorama under Device > Log Settings.",
+     "script": "config_log",
+     "links": [
+      [
+       "Configure Syslog Monitoring",
+       "https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/configure-syslog-monitoring"
+      ]
+     ]
+    },
+    {
+     "id": "pa snmp trap",
+     "name": "SNMP traps on v2c",
+     "severity": "WARN",
+     "why": "Traps sent as version 2c show the community and their contents in clear text.",
+     "fix": "Set Version to V3 in the SNMP Trap server profile.",
+     "script": "snmp_trap",
+     "links": [
+      [
+       "Forward Traps to an SNMP Manager",
+       "https://docs.paloaltonetworks.com/pan-os/11-1/pan-os-admin/monitoring/snmp-monitoring-and-traps/forward-traps-to-an-snmp-manager"
+      ]
+     ]
+    },
+    {
+     "id": "pa ldap ssl",
+     "name": "LDAP without SSL",
+     "severity": "WARN",
+     "why": "Plain LDAP sends passwords in clear text.",
+     "fix": "Turn on Require SSL/TLS secured connection in the LDAP server profile.",
+     "script": "ldap_ssl",
+     "links": [
+      [
+       "PAN-OS Help: Device > Server Profiles > LDAP",
+       "https://docs.paloaltonetworks.com/pan-os/11-1/pan-os-web-interface-help/device/device-server-profiles-ldap"
+      ]
+     ]
+    },
+    {
+     "id": "pa syslog udp",
+     "name": "Syslog over UDP",
+     "severity": "WARN",
+     "why": "Logs sent over UDP can be read and changed on the way, and lost without notice.",
+     "fix": "Set Transport to SSL in the syslog server profile.",
+     "script": "syslog_udp",
+     "links": [
+      [
+       "Configure Syslog Monitoring",
+       "https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/configure-syslog-monitoring"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "juniper",
+   "name": "Juniper",
+   "config": "Junos",
+   "format": "junos",
+   "script": "# Junos: every active statement as the words from the root, groups merged in. has(\"system\", \"services\", \"ssh\") asks for a statement or block,\n# names(\"snmp\", \"community\") gives the words that come next, under(...) all the rest of each path.\nBUILT_IN = [\"super-user\", \"superuser\", \"operator\", \"read-only\"]\nOUTSIDE = r\"(?i)untrust|outside|internet|external|^wan$\"        # a zone's name is all a configuration says about where it faces\n\n\ndef is_srx():\n    \"\"\"Only an SRX has security zones.\"\"\"\n    return has(\"security\", \"zones\")\n\n\ndef delete_services(found):\n    return joined([\"%s: delete system services %s\" % (f, f) for f in found])\n\n\ndef telnet_http():\n    return delete_services([f for f, path in ((\"telnet\", [\"telnet\"]), (\"web-management http\", [\"web-management\", \"http\"])) if has(\"system\", \"services\", *path)])\n\n\ndef services():\n    return delete_services([s for s in (\"ftp\", \"finger\", \"rlogin\", \"rsh\", \"xnm-clear-text\") if has(\"system\", \"services\", s)])\n\n\ndef idle_timeout():\n    # the built-in classes have no timeout and cannot be edited, so a user on one is the finding\n    out = []\n    for c in names(\"system\", \"login\", \"class\"):\n        minutes = (names(\"system\", \"login\", \"class\", c, \"idle-timeout\") or [None])[0]\n        if minutes == None or number(minutes, 0) > 10:\n            out.append(\"class %s: idle-timeout %s: set system login class %s idle-timeout 10\" % (c, minutes or \"not set\", c))\n    for u in names(\"system\", \"login\", \"user\"):\n        c = (names(\"system\", \"login\", \"user\", u, \"class\") or [None])[0]\n        if c in BUILT_IN:\n            out.append(\"user %s: built-in class %s has no idle-timeout: use a login class with idle-timeout 10\" % (u, c))\n    return joined(out)\n\n\ndef password_length():\n    length = (names(\"system\", \"login\", \"password\", \"minimum-length\") or [\"6\"])[0]\n    return \"minimum-length %s: set system login password minimum-length 15\" % length if number(length, 15) < 15 else None\n\n\ndef snmp_community():\n    bad = []\n    communities = names(\"snmp\", \"community\")\n    for n in communities:\n        problems = [\"name is public or private\"] if n.lower() in (\"public\", \"private\") else []\n        if has(\"snmp\", \"community\", n, \"authorization\", \"read-write\"):\n            problems.append(\"authorization read-write\")\n        if problems:\n            bad.append(\"community %s: %s: rename it and set authorization read-only under snmp community\" % (community_name(n), \" and \".join(problems)))\n    if not bad and any([\"<masked>\" in n for n in communities]):\n        return na(\"whether it is public or private cannot be told, \" + MASKED)\n    return joined(bad)\n\n\ndef snmp_clients():\n    communities = names(\"snmp\", \"community\")\n    bad = [n for n in communities if not (has(\"snmp\", \"community\", n, \"clients\") or has(\"snmp\", \"community\", n, \"client-list-name\"))]\n    return \"%d of %d communities without clients: set snmp community %s clients\" % (len(bad), len(communities), community_name(bad[0])) if bad else None\n\n\ndef snmp_v2c():\n    communities = names(\"snmp\", \"community\")\n    users = unique(names(\"snmp\", \"v3\", \"usm\", \"local-engine\", \"user\") + names(\"snmp\", \"v3\", \"usm\", \"remote-engine\", \"user\"))\n    return \"%s (version 1 or 2c); %s: move to snmp v3\" % (count(communities, \"community\", \"communities\"), count(users, \"SNMPv3 user\", \"SNMPv3 users\")) if communities else None\n\n\ndef ntp_auth():\n    if not has(\"system\", \"ntp\", \"server\"):\n        return None\n    missing = [k for k in (\"authentication-key\", \"trusted-key\") if not has(\"system\", \"ntp\", k)]\n    return \" and \".join(missing) + \" not set: set system ntp authentication-key and trusted-key\" if missing else None\n\n\ndef lo0_filter():\n    if is_srx():                                # it limits management by each zone's host-inbound-traffic\n        return na(NOT_HERE)\n    # input-list is the same protection as input, so it counts\n    kept = any([has(\"interfaces\", \"lo0\", \"unit\", \"0\", \"family\", \"inet\", \"filter\", k) for k in (\"input\", \"input-list\")])\n    return None if kept else \"lo0 unit 0: no family inet filter input: set interfaces lo0 unit 0 family inet filter input\"\n\n\ndef policies():\n    \"\"\"{(zone or None, name...): {match condition: its words, \"permit\": []}}, in one pass: an SRX can have thousands.\"\"\"\n    found = {}\n    for p in under(\"security\", \"policies\"):\n        if len(p) > 5 and p[0] == \"from-zone\" and p[2] == \"to-zone\" and p[4] == \"policy\":\n            key, rest = (p[1], p[3], p[5]), p[6:]\n        elif len(p) > 2 and p[:2] == [\"global\", \"policy\"]:\n            key, rest = (None, None, p[2]), p[3:]\n        else:\n            continue\n        policy = found.setdefault(key, {})\n        if rest[:1] == [\"match\"] and len(rest) > 1:\n            policy.setdefault(rest[1], []).extend(rest[2:])\n        elif rest[:2] == [\"then\", \"permit\"]:\n            policy[\"permit\"] = []\n    return found\n\n\ndef policy_any():\n    if not is_srx():\n        return na(NOT_HERE)\n    bad = []\n    for (zone, _to, name), policy in policies().items():\n        zones = [zone] if zone else sorted(unique(policy.get(\"from-zone\") or [\"any\"]))        # a global policy without zones is for every zone\n        outside = [z for z in zones if z == \"any\" or search(OUTSIDE, z)]\n        wide = all([\"any\" in policy.get(k, []) for k in (\"source-address\", \"destination-address\", \"application\")]) \\\n            and all([\"any\" in (policy.get(k) or [\"any\"]) for k in (\"dynamic-application\", \"source-identity\", \"url-category\")])\n        if outside and wide and \"permit\" in policy:\n            bad.append(\"policy %s from-zone %s: any to any, permit\" % (name, \", \".join(outside)))\n    return joined(bad)\n\n\ndef zone_services():\n    if not is_srx():\n        return na(NOT_HERE)\n    bad = []\n    every = [\"host-inbound-traffic\", \"system-services\", \"all\"]\n    for z in names(\"security\", \"zones\", \"security-zone\"):\n        zone = [\"security\", \"zones\", \"security-zone\", z]\n        if search(OUTSIDE, z) and (has(*(zone + every)) or any([has(*(zone + [\"interfaces\", i] + every)) for i in names(*(zone + [\"interfaces\"]))])):\n            bad.append(\"security-zone %s: host-inbound-traffic system-services all: list only the services needed\" % z)\n    return joined(bad)\n",
+   "rules": [
+    {
+     "id": "jn telnet http",
+     "name": "Telnet or HTTP management on",
+     "severity": "FAIL",
+     "why": "Both send the administrator's password in clear text.",
+     "fix": "delete system services telnet and delete system services web-management http",
+     "script": "telnet_http",
+     "links": [
+      [
+       "Junos OS: Remote Access Overview",
+       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
+      ]
+     ],
+     "plain": [
+      "Device sign-ins sent unencrypted",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "jn services",
+     "name": "Legacy services on",
+     "severity": "WARN",
+     "why": "These old services send passwords in clear text or give away who is signed in.",
+     "fix": "delete system services for each of ftp, finger, rlogin, rsh and xnm-clear-text that is there.",
+     "script": "services",
+     "links": [
+      [
+       "Junos OS: Remote Access Overview",
+       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn ssh root",
+     "name": "Root login over SSH allowed",
+     "severity": "WARN",
+     "why": "root is a name everyone knows, and with it nothing records which person signed in.",
+     "fix": "set system services ssh root-login deny. Give each administrator an account of their own first.",
+     "check": {
+      "require": "system services ssh root-login deny",
+      "finding": "root-login deny is not set: set system services ssh root-login deny"
+     },
+     "links": [
+      [
+       "Junos OS: Remote Access Overview",
+       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn lockout",
+     "name": "No lockout after failed logins",
+     "severity": "WARN",
+     "why": "Without a lockout, passwords can be guessed for as long as it takes.",
+     "fix": "set system login retry-options lockout-period 15",
+     "check": {
+      "require": "system login retry-options lockout-period",
+      "finding": "retry-options lockout-period is not set: set system login retry-options lockout-period 15"
+     },
+     "links": [
+      [
+       "Junos OS: Login Settings",
+       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn idle timeout",
+     "name": "Login class without idle timeout",
+     "severity": "WARN",
+     "why": "A session left open stays signed in for whoever comes to the keyboard next.",
+     "fix": "set system login class NAME idle-timeout 10, and move users of the built-in classes to a class of your own.",
+     "script": "idle_timeout",
+     "links": [
+      [
+       "Junos OS: Login Settings",
+       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn password length",
+     "name": "Password minimum under 15",
+     "severity": "WARN",
+     "why": "Short passwords are guessed quickly.",
+     "fix": "set system login password minimum-length 15",
+     "script": "password_length",
+     "links": [
+      [
+       "Junos OS: Plain-Text Passwords",
+       "https://www.juniper.net/documentation/en_US/junos/topics/concept/authentication-plain-text-password-requirements.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn banner",
+     "name": "No login banner",
+     "severity": "WARN",
+     "why": "A notice before sign-in says that only authorised use is allowed, which some countries need before misuse can be acted on.",
+     "fix": "set system login message",
+     "check": {
+      "require": "system login message",
+      "finding": "no login message: set system login message"
+     },
+     "links": [
+      [
+       "Junos OS: Login Settings",
+       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn snmp community",
+     "name": "SNMP community public or private, or read-write",
+     "severity": "FAIL",
+     "why": "public and private are the first communities that are tried, and a read-write one can change the device.",
+     "fix": "Delete the community. Use SNMPv3, or a community with a name that can't be guessed, authorization read-only and clients.",
+     "script": "snmp_community",
+     "links": [
+      [
+       "Junos OS: Configure SNMP Communities",
+       "https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/topic-map/snmp-communities.html"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "jn snmp clients",
+     "name": "SNMP community without clients",
+     "severity": "WARN",
+     "why": "Without a list of clients, every address that knows or guesses the community can read the device.",
+     "fix": "set snmp community NAME clients for each management address.",
+     "script": "snmp_clients",
+     "links": [
+      [
+       "Junos OS: Configure SNMP Communities",
+       "https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/topic-map/snmp-communities.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn snmp v2c",
+     "name": "SNMP version 1 or 2c in use",
+     "severity": "WARN",
+     "why": "Versions 1 and 2c send the community and all the answers in clear text.",
+     "fix": "Set up SNMPv3 users with authentication and privacy under snmp v3, then delete the communities.",
+     "script": "snmp_v2c",
+     "links": [
+      [
+       "Junos OS: Configure SNMPv3",
+       "https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/topic-map/configure-snmpv3.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn syslog",
+     "name": "No logging host",
+     "severity": "WARN",
+     "why": "Messages kept only on the device are overwritten in time, and can be cleared by whoever got in.",
+     "fix": "set system syslog host ADDRESS any notice, with authorization info and interactive-commands info.",
+     "check": {
+      "require": "system syslog host",
+      "finding": "no syslog host: set system syslog host"
+     },
+     "links": [
+      [
+       "Junos OS: Direct System Log Messages to a Remote Destination",
+       "https://www.juniper.net/documentation/en_US/junos/topics/topic-map/directing-system-log-messages-to-a-remote-destination.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn ntp",
+     "name": "No NTP server",
+     "severity": "WARN",
+     "why": "With a clock that drifts, log times are wrong and certificates can fail.",
+     "fix": "set system ntp server with at least two servers.",
+     "check": {
+      "require": "system ntp server",
+      "finding": "no ntp server: set system ntp server"
+     },
+     "links": [
+      [
+       "Junos OS: NTP client and server mode",
+       "https://www.juniper.net/documentation/en_US/junos/topics/task/configuration/ntp-configuring-client-server-mode.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn ntp auth",
+     "name": "NTP not authenticated",
+     "severity": "WARN",
+     "why": "Without authentication, someone who can answer as the time server can change the device's clock.",
+     "fix": "set system ntp authentication-key and set system ntp trusted-key, with the key on each server.",
+     "script": "ntp_auth",
+     "links": [
+      [
+       "Junos OS: NTP client and server mode",
+       "https://www.juniper.net/documentation/en_US/junos/topics/task/configuration/ntp-configuring-client-server-mode.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn lo0 filter",
+     "name": "No filter on lo0",
+     "severity": "WARN",
+     "why": "Without a filter on lo0, everyone who can reach the device can reach its management and routing services.",
+     "fix": "Write a filter that accepts management from known addresses and the routing protocols in use, then set interfaces lo0 unit 0 family inet filter input NAME. Use commit confirmed.",
+     "script": "lo0_filter",
+     "links": [
+      [
+       "Junos OS: Firewall filter that protects the Routing Engine",
+       "https://www.juniper.net/documentation/us/en/software/junos/routing-policy/topics/example/routing-stateless-firewall-filter-security-protect-against-tcp-and-icmp-flood-configuring.html"
+      ]
+     ]
+    },
+    {
+     "id": "jn policy any",
+     "name": "Policy permitting everything from untrust",
+     "severity": "FAIL",
+     "why": "A policy that permits everything from the internet leaves what is behind the firewall unprotected.",
+     "fix": "Limit the policy to the addresses and applications that are needed, or deactivate it.",
+     "script": "policy_any",
+     "links": [
+      [
+       "Junos OS: Configuring Security Policies",
+       "https://www.juniper.net/documentation/us/en/software/junos/security-policies/topics/topic-map/security-policy-configuration.html"
+      ]
+     ],
+     "plain": [
+      "A firewall rule that lets the internet in",
+      "The firewall does not protect what is behind it."
+     ]
+    },
+    {
+     "id": "jn untrust services",
+     "name": "Untrust zone allows all services in",
+     "severity": "FAIL",
+     "why": "With all services on, the firewall's own sign-in and management answer the internet.",
+     "fix": "Delete system-services all from the zone's host-inbound-traffic and list only what is needed, such as ike.",
+     "script": "zone_services",
+     "links": [
+      [
+       "Junos OS: Security Zones",
+       "https://www.juniper.net/documentation/us/en/software/junos/security-policies/topics/topic-map/security-zone-configuration.html"
+      ]
+     ],
+     "plain": [
+      "Firewall management open to the internet",
+      "Anyone on the internet can try to sign in."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "arista",
+   "name": "Arista",
+   "config": "EOS",
+   "format": "arista",
+   "script": "# Arista EOS. It prints values that differ from the default only.\n\n\ndef block(head):\n    return [body for h, body in blocks(head) if h.rstrip() == head]\n\n\ndef value(head, pattern):\n    \"\"\"Group 1 of the first line under `head` that `pattern` fits, or None.\"\"\"\n    return first(pattern, [line for body in block(head) for line in body])\n\n\ndef communities():\n    return lines(r\"snmp-server community \")\n\n\ndef telnet():\n    on = any([\"no shutdown\" in body for body in block(\"management telnet\")])\n    return \"management telnet is on: set shutdown under management telnet\" if on else None\n\n\ndef http_api():\n    on = any([\"no shutdown\" in body and any([match(r\"protocol http(?!s)\\b\", x) for x in body]) for body in block(\"management api http-commands\")])\n    return \"eAPI over HTTP: remove protocol http under management api http-commands\" if on else None\n\n\ndef no_password():\n    found = [match(r\"username (\\S+) (?:.* )?nopassword\\b\", l) for l in lines(\"username \")]\n    return joined([\"username %s nopassword: set a secret\" % m[1] for m in found if m])\n\n\ndef snmp_community():\n    found = communities()\n    bad = [l for l in found if search(r\"(?i)\\bRW\\b\", l) or match(r\"(?i)snmp-server community (public|private)\\b\", l)]\n    if bad:\n        return quote(bad[0]) + \": change the community and use ro (snmp-server community)\"\n    if any([\"<masked>\" in l for l in found]):\n        return na(\"%s; whether one is public, private or read-write cannot be told, %s\" % (count(found, \"community\", \"communities\"), MASKED))\n    return None\n\n\ndef snmp_v2c():\n    found = [l for l in communities() if not search(r\" use-(ipv[46])?acl \", l)]\n    if not found:\n        return None\n    users = lines(r\"snmp-server user .* v3\\b\")\n    return \"%s (version 1 or 2c); %s: remove snmp-server community and use snmp-server user v3\" % (\n        count(found, \"community\", \"communities\"), count(users, \"SNMPv3 user\", \"SNMPv3 users\"))\n\n\ndef snmp_acl():\n    found = communities()\n    if any([\"<masked>\" in l for l in found]):\n        return na(\"%s; whether each has an access list cannot be told, %s\" % (count(found, \"community\", \"communities\"), MASKED))\n    bad = [l for l in found if not search(r\"(?i)\\b(ro|rw)\\s+\\S\", l)]\n    return some_of(bad, found, \"without an access list\", \"add one to snmp-server community\") if bad else None\n\n\ndef ssh_acl():\n    limited = any([x.startswith(\"ip access-group \") for body in block(\"management ssh\") for x in body])\n    return None if limited else \"no ip access-group under management ssh: add one\"\n\n\ndef idle_timeout():\n    out = []\n    for what in (\"console\", \"ssh\"):\n        minutes = value(\"management \" + what, r\"idle-timeout (\\d+)$\")\n        if minutes == None or int(minutes) == 0 or int(minutes) > 10:\n            out.append(\"management %s: idle-timeout %s: set idle-timeout 10\" % (what, minutes or \"not set\"))\n    return joined(out)\n\n\ndef password_length():\n    length = value(\"management security\", r\"password minimum length (\\d+)$\")\n    if length == None and any([\"password <masked>\" in body for body in block(\"management security\")]):      # backups stored by an older Toner\n        return na(\"the minimum length, \" + MASKED)\n    return \"password minimum length %s: set password minimum length 15 under management security\" % (length or \"not set\") if length == None or int(length) < 15 else None\n",
+   "rules": [
+    {
+     "id": "ar telnet",
+     "name": "Telnet on",
+     "severity": "FAIL",
+     "why": "Telnet sends the user name, the password and everything typed in clear text.",
+     "fix": "shutdown under management telnet.",
+     "script": "telnet",
+     "links": [
+      [
+       "EOS: Session Management Commands",
+       "https://www.arista.com/en/um-eos/eos-session-management-commands"
+      ]
+     ],
+     "plain": [
+      "Device sign-ins sent unencrypted",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "ar http api",
+     "name": "eAPI over plain HTTP",
+     "severity": "FAIL",
+     "why": "eAPI over HTTP sends sign-ins and commands in clear text.",
+     "fix": "no protocol http under management api http-commands. HTTPS stays on.",
+     "script": "http_api",
+     "links": [
+      [
+       "EOS: Session Management Commands",
+       "https://www.arista.com/en/um-eos/eos-session-management-commands"
+      ]
+     ],
+     "plain": [
+      "Device web pages without encryption",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "ar nopassword",
+     "name": "User without a password",
+     "severity": "FAIL",
+     "why": "Anyone who can reach the switch can sign in as this user.",
+     "fix": "username NAME secret, or remove the user.",
+     "script": "no_password",
+     "links": [
+      [
+       "EOS: User Security",
+       "https://www.arista.com/en/um-eos/eos-user-security"
+      ]
+     ],
+     "plain": [
+      "Accounts without a password",
+      "Anyone who can reach the device can sign in."
+     ]
+    },
+    {
+     "id": "ar snmp community",
+     "name": "SNMP community public, private or read-write",
+     "severity": "FAIL",
+     "why": "public and private are the first communities that are tried, and a read-write one can change the switch.",
+     "fix": "Remove the community. Use SNMPv3, or a read-only community with a name that can't be guessed and an access list.",
+     "script": "snmp_community",
+     "links": [
+      [
+       "EOS: SNMP",
+       "https://www.arista.com/en/um-eos/eos-snmp"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "ar snmp v2c",
+     "name": "SNMP version 1 or 2c in use",
+     "severity": "WARN",
+     "why": "Versions 1 and 2c send the community and all the answers in clear text.",
+     "fix": "Set up snmp-server user with v3, authentication and privacy, then remove the communities.",
+     "script": "snmp_v2c",
+     "links": [
+      [
+       "EOS: SNMP",
+       "https://www.arista.com/en/um-eos/eos-snmp"
+      ]
+     ]
+    },
+    {
+     "id": "ar snmp acl",
+     "name": "SNMP community without an access list",
+     "severity": "WARN",
+     "why": "Without an access list, every address that knows or guesses the community can read the switch.",
+     "fix": "Put an access list at the end of the snmp-server community line.",
+     "script": "snmp_acl",
+     "links": [
+      [
+       "EOS: SNMP",
+       "https://www.arista.com/en/um-eos/eos-snmp"
+      ]
+     ]
+    },
+    {
+     "id": "ar ssh acl",
+     "name": "SSH without an access list",
+     "severity": "WARN",
+     "why": "Without an access list, every address that reaches the switch can try to sign in.",
+     "fix": "ip access-group LIST in under management ssh.",
+     "script": "ssh_acl",
+     "links": [
+      [
+       "EOS: Session Management Commands",
+       "https://www.arista.com/en/um-eos/eos-session-management-commands"
+      ]
+     ]
+    },
+    {
+     "id": "ar idle timeout",
+     "name": "No idle timeout",
+     "severity": "WARN",
+     "why": "A session left open stays signed in for whoever comes to the keyboard next.",
+     "fix": "idle-timeout 10 under management console and management ssh.",
+     "script": "idle_timeout",
+     "links": [
+      [
+       "EOS: Session Management Commands",
+       "https://www.arista.com/en/um-eos/eos-session-management-commands"
+      ]
+     ]
+    },
+    {
+     "id": "ar lockout",
+     "name": "No lockout after failed logins",
+     "severity": "WARN",
+     "why": "Without a lockout, passwords can be guessed for as long as it takes.",
+     "fix": "aaa authentication policy lockout failure 3 duration 900",
+     "check": {
+      "require": "aaa authentication policy lockout ",
+      "finding": "aaa authentication policy lockout is not set: set aaa authentication policy lockout failure 3 duration 900"
+     },
+     "links": [
+      [
+       "EOS: User Security",
+       "https://www.arista.com/en/um-eos/eos-user-security"
+      ],
+      [
+       "Arista EOS Hardening Guide",
+       "https://ipv6-eos.arista.com/arista-eos-hardening-guide/"
+      ]
+     ]
+    },
+    {
+     "id": "ar password length",
+     "name": "Password minimum under 15",
+     "severity": "WARN",
+     "why": "Short passwords are guessed quickly.",
+     "fix": "password minimum length 15 under management security.",
+     "script": "password_length",
+     "links": [
+      [
+       "EOS: User Security",
+       "https://www.arista.com/en/um-eos/eos-user-security"
+      ],
+      [
+       "Arista EOS Hardening Guide",
+       "https://ipv6-eos.arista.com/arista-eos-hardening-guide/"
+      ]
+     ]
+    },
+    {
+     "id": "ar banner",
+     "name": "No login banner",
+     "severity": "WARN",
+     "why": "A notice before sign-in says that only authorised use is allowed, which some countries need before misuse can be acted on.",
+     "fix": "banner login, without details about the switch.",
+     "check": {
+      "require": "banner (login|motd)\\b",
+      "finding": "no banner login or banner motd: set one"
+     },
+     "links": [
+      [
+       "EOS: Switch Administration Commands",
+       "https://www.arista.com/en/um-eos/eos-switch-administration-commands"
+      ]
+     ]
+    },
+    {
+     "id": "ar logging",
+     "name": "No logging host",
+     "severity": "WARN",
+     "why": "Messages kept only on the switch are lost when it restarts, and can be cleared by whoever got in.",
+     "fix": "logging host",
+     "check": {
+      "require": "logging (vrf \\S+ )?host ",
+      "finding": "no logging host: set logging host"
+     },
+     "links": [
+      [
+       "Arista EOS Hardening Guide",
+       "https://ipv6-eos.arista.com/arista-eos-hardening-guide/"
+      ]
+     ]
+    },
+    {
+     "id": "ar ntp",
+     "name": "No NTP server",
+     "severity": "WARN",
+     "why": "With a clock that drifts, log times are wrong and certificates can fail.",
+     "fix": "ntp server with at least two servers.",
+     "check": {
+      "require": "ntp server ",
+      "finding": "no ntp server: set ntp server"
+     },
+     "links": [
+      [
+       "EOS: System Clock and Time Protocols",
+       "https://www.arista.com/en/um-eos/eos-system-clock-and-time-protocols"
+      ]
+     ]
+    },
+    {
+     "id": "ar ntp auth",
+     "name": "NTP not authenticated",
+     "severity": "WARN",
+     "why": "Without authentication, someone who can answer as the time server can change the switch's clock.",
+     "fix": "ntp authentication-key, ntp trusted-key and ntp authenticate servers, with the key on each ntp server line.",
+     "check": {
+      "when": "ntp server ",
+      "require": "ntp authenticate\\b",
+      "finding": "ntp authenticate is not set: set ntp authenticate servers and ntp trusted-key"
+     },
+     "links": [
+      [
+       "EOS: System Clock and Time Protocols",
+       "https://www.arista.com/en/um-eos/eos-system-clock-and-time-protocols"
+      ]
+     ]
+    },
+    {
+     "id": "ar accounting",
+     "name": "No AAA accounting",
+     "severity": "WARN",
+     "why": "Without accounting there is no record on another system of who signed in and what they changed.",
+     "fix": "aaa accounting commands all default start-stop to a TACACS+ server or logging.",
+     "check": {
+      "require": "aaa accounting ",
+      "finding": "no aaa accounting: set aaa accounting commands all default start-stop logging"
+     },
+     "links": [
+      [
+       "EOS: User Security",
+       "https://www.arista.com/en/um-eos/eos-user-security"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hpe",
+   "name": "HPE Aruba",
+   "config": "AOS",
+   "format": "aruba",
+   "script": "# HPE Aruba: AOS-CX and ArubaOS-Switch (AOS-S, ProCurve). The two differ, so a rule that could not be confirmed on one names the other\n# under `platforms`.\nCX = \"aruba_aoscx\"\nOS = \"aruba_osswitch\"\n\n\ndef snmp_community():\n    found = lines(r\"snmp-server community \")\n    bad = pick(r'snmp-server community \"?(public|private)\"?(\\s|$)', found)\n    if bad:\n        return quote(bad[0]) + \": change it (snmp-server community)\"\n    write = pick(r\"snmp-server community .*\\sunrestricted(\\s|$)\", found) if platform == OS else []\n    if write:\n        return \"read-write community: %s: set it to restricted\" % quote(write[0])\n    if any([\"<masked>\" in l for l in found]):\n        what = \"public, private or read-write\" if platform == OS else \"public or private\"\n        return na(\"%s; whether one is %s cannot be told, %s\" % (count(found, \"community\", \"communities\"), what, MASKED))\n    return None\n\n\ndef snmp_v2c():\n    found = lines(r\"snmp-server community \")\n    if not found or (platform == OS and present(r\"snmpv3 only\\s*$\")):\n        return None\n    return count(found, \"community\", \"communities\") + \": remove snmp-server community and use SNMPv3 (snmpv3 only on ArubaOS-Switch)\"\n\n\ndef lockout():\n    if platform == OS:\n        return None if present(r\"aaa authentication lockout-delay\\s+\\d\") else \"aaa authentication lockout-delay is not set: set aaa authentication lockout-delay\"\n    if present(r\"aaa authentication login \\S+ group \"):         # remote AAA: the local limit cannot be set\n        return na(\"Remote AAA is in use, so a local lockout cannot be set.\")\n    if present(r\"aaa authentication limit-login-attempts \\d+ lockout-time \\d+\"):\n        return None\n    return \"aaa authentication limit-login-attempts is not set: set aaa authentication limit-login-attempts\"\n\n\ndef password_length():\n    setting = \"aaa authentication minimum-password-length\" if platform == CX else \"password minimum-length\"\n    length = first(setting + r\" (\\d+)\\s*$\", lines(setting))\n    if length == None and present(r\"password <masked>$\"):       # backups stored by an older Toner\n        return na(\"the minimum length, \" + MASKED)\n    return \"%s %s: set %s 15\" % (setting, \"not set\" if length == None else int(length), setting) if length == None or int(length) < 15 else None\n\n\ndef timeout():\n    minutes = first(r\"session-timeout (\\d+)\\s*$\", lines(\"session-timeout \")) or \"30\"        # the default is 30\n    return \"session-timeout %s: set session-timeout 10\" % minutes if int(minutes) == 0 or int(minutes) > 10 else None\n\n\ndef ntp_auth():\n    if not present(r\"ntp server\\b\"):\n        return None\n    missing = [what for what, pattern in ((\"ntp authentication\", r\"ntp authentication(\\s+enable)?\\s*$\"), (\"ntp authentication-key\", r\"ntp authentication-key \"))\n               if not present(pattern)]\n    return \" and \".join(missing) + \" not set: set ntp authentication and ntp authentication-key\" if missing else None\n",
+   "rules": [
+    {
+     "id": "hp telnet",
+     "name": "Telnet on",
+     "severity": "FAIL",
+     "platforms": [
+      "aruba_osswitch"
+     ],
+     "why": "Telnet sends the user name, the password and everything typed in clear text.",
+     "fix": "no telnet-server",
+     "check": {
+      "require": "no telnet-server\\s*$",
+      "finding": "no telnet-server is not set: set no telnet-server"
+     },
+     "links": [
+      [
+       "AOS-S 16.11 Basic Operation Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%20Basic%20Operation%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ],
+     "plain": [
+      "Device sign-ins sent unencrypted",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "hp http",
+     "name": "HTTP management on",
+     "severity": "FAIL",
+     "platforms": [
+      "aruba_osswitch"
+     ],
+     "why": "The web page sends the password in clear text.",
+     "fix": "web-management ssl with a certificate, then no web-management plaintext.",
+     "check": {
+      "require": "no web-management(\\s+plaintext)?\\s*$",
+      "finding": "no web-management plaintext is not set: set web-management ssl and no web-management plaintext"
+     },
+     "links": [
+      [
+       "AOS-S 16.11: Using the CLI interface to enable SSL",
+       "https://arubanetworking.hpe.com/techdocs/AOS-S/16.11/ASG/YC/content/common%20files/usi-cli-int-ena-ssl.htm"
+      ],
+      [
+       "AOS-S 16.11 Access Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%203810M5400R%20Access%20Security%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ],
+     "plain": [
+      "Device web pages without encryption",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "hp snmp community",
+     "name": "SNMP community public, private or read-write",
+     "severity": "FAIL",
+     "why": "public and private are the first communities that are tried, and a read-write one can change the switch.",
+     "fix": "Remove the community. Use SNMPv3, or a restricted community with a name that can't be guessed.",
+     "script": "snmp_community",
+     "links": [
+      [
+       "AOS-CX 10.15 Hardening Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/hardening.pdf"
+      ],
+      [
+       "AOS-S 16.11 Access Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%203810M5400R%20Access%20Security%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "hp snmp v2c",
+     "name": "SNMP version 1 or 2c in use",
+     "severity": "WARN",
+     "why": "Versions 1 and 2c send the community and all the answers in clear text.",
+     "fix": "Set up SNMPv3 users with authentication and privacy, then remove the communities. On ArubaOS-Switch add snmpv3 only.",
+     "script": "snmp_v2c",
+     "links": [
+      [
+       "AOS-CX 10.15 Hardening Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/hardening.pdf"
+      ],
+      [
+       "AOS-S 16.11 Access Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%203810M5400R%20Access%20Security%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp lockout",
+     "name": "No lockout after failed logins",
+     "severity": "WARN",
+     "why": "Without a lockout, passwords can be guessed for as long as it takes.",
+     "fix": "AOS-CX: aaa authentication limit-login-attempts 3 lockout-time 900. ArubaOS-Switch: aaa authentication lockout-delay with aaa authentication num-attempts.",
+     "script": "lockout",
+     "links": [
+      [
+       "AOS-CX: aaa authentication limit-login-attempts",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/HTML/security_8100-8360/Content/Chp_Loc_AAA/Loc_AAA_cmds/aaa-aut-lim-log-att-10.htm"
+      ],
+      [
+       "AOS-S 16.11 Access Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%203810M5400R%20Access%20Security%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp password length",
+     "name": "Password minimum under 15",
+     "severity": "WARN",
+     "why": "Short passwords are guessed quickly.",
+     "fix": "AOS-CX: aaa authentication minimum-password-length 15. ArubaOS-Switch: password minimum-length 15.",
+     "script": "password_length",
+     "links": [
+      [
+       "AOS-CX 10.15 Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/security_832x-8400-9300-10000.pdf"
+      ],
+      [
+       "AOS-S 16.11 Access Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%203810M5400R%20Access%20Security%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp timeout",
+     "name": "Session timeout over 10 minutes",
+     "severity": "WARN",
+     "platforms": [
+      "aruba_aoscx"
+     ],
+     "why": "A session left open stays signed in for whoever comes to the keyboard next.",
+     "fix": "session-timeout 10",
+     "script": "timeout",
+     "links": [
+      [
+       "AOS-CX 10.15 Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/security_832x-8400-9300-10000.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp banner",
+     "name": "No login banner",
+     "severity": "WARN",
+     "why": "A notice before sign-in says that only authorised use is allowed, which some countries need before misuse can be acted on.",
+     "fix": "banner motd, without details about the switch.",
+     "check": {
+      "require": "banner (motd|exec)\\b",
+      "finding": "no banner motd or banner exec: set one"
+     },
+     "links": [
+      [
+       "AOS-CX 10.15 Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/security_832x-8400-9300-10000.pdf"
+      ],
+      [
+       "AOS-S 16.11 Basic Operation Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%20Basic%20Operation%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp logging",
+     "name": "No logging host",
+     "severity": "WARN",
+     "why": "Messages kept only on the switch are lost when it restarts, and can be cleared by whoever got in.",
+     "fix": "logging with the address of a log server.",
+     "check": {
+      "require": "logging (\\d+\\.\\d+\\.\\d+\\.\\d+|[0-9a-fA-F]*:[0-9a-fA-F:]+|[\\w-]+(\\.[\\w-]+)+)(\\s|$)",
+      "finding": "no logging host: set logging {server}"
+     },
+     "links": [
+      [
+       "AOS-CX 10.15 Hardening Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/hardening.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp ntp",
+     "name": "No NTP server",
+     "severity": "WARN",
+     "why": "With a clock that drifts, log times are wrong and certificates can fail.",
+     "fix": "ntp server with at least two servers. ArubaOS-Switch can use sntp server instead.",
+     "check": {
+      "require": "s?ntp server\\b",
+      "finding": "no ntp server: set ntp server"
+     },
+     "links": [
+      [
+       "AOS-CX 10.15 Hardening Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/hardening.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp ntp auth",
+     "name": "NTP not authenticated",
+     "severity": "WARN",
+     "platforms": [
+      "aruba_aoscx"
+     ],
+     "why": "Without authentication, someone who can answer as the time server can change the switch's clock.",
+     "fix": "ntp authentication and ntp authentication-key, with the key on each ntp server line.",
+     "script": "ntp_auth",
+     "links": [
+      [
+       "AOS-CX 10.15 Hardening Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/hardening.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp mgmt acl",
+     "name": "Management not limited by address",
+     "severity": "WARN",
+     "platforms": [
+      "aruba_osswitch"
+     ],
+     "why": "Without it, every address that reaches the switch can try to sign in.",
+     "fix": "ip authorized-managers with the management network, its mask and access manager.",
+     "check": {
+      "require": "ip authorized-managers?(\\s|$)",
+      "finding": "no ip authorized-manager: add ip authorized-manager lines"
+     },
+     "links": [
+      [
+       "AOS-S 16.11 Access Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%203810M5400R%20Access%20Security%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ]
+    },
+    {
+     "id": "hp accounting",
+     "name": "No AAA accounting",
+     "severity": "WARN",
+     "why": "Without accounting there is no record on another system of who signed in and what they changed.",
+     "fix": "aaa accounting to a TACACS+ or RADIUS server.",
+     "check": {
+      "require": "aaa accounting\\b",
+      "finding": "no aaa accounting: set aaa accounting"
+     },
+     "links": [
+      [
+       "AOS-CX 10.15 Hardening Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.15/PDF/hardening.pdf"
+      ],
+      [
+       "AOS-S 16.11 Access Security Guide",
+       "https://arubanetworking.hpe.com/techdocs/AOS-Switch/16.11/Aruba%203810M5400R%20Access%20Security%20Guide%20for%20AOS-S%2016.11.pdf"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mikrotik",
+   "name": "MikroTik",
+   "config": "RouterOS",
+   "format": "routeros",
+   "script": "# MikroTik, over `/export`, which prints non-default values only: a service stays on until a line says otherwise. The export leaves users out,\n# so no rule reads them. commands(path) gives [{\"verb\", \"args\", \"set\": {setting: value}}], settings(path) what the `set` lines add up to.\n\n\ndef service_settings():\n    \"\"\"{service: its settings}; each service is named first, or by `[ find name=x ]`.\"\"\"\n    out = {}\n    for c in commands(\"/ip service\"):\n        if c[\"verb\"] != \"set\":\n            continue\n        named = c[\"set\"].get(\"name\") or (\"\" if c[\"args\"].startswith(\"[\") else c[\"args\"].split()[0])\n        for n in named.split(\",\"):\n            out.setdefault(n, {}).update(c[\"set\"])\n    return out\n\n\ndef is_on(services, name):\n    \"\"\"A service is on unless `disabled=yes`; www-ssl is off until `disabled=no`.\"\"\"\n    disabled = services.get(name, {}).get(\"disabled\")\n    return disabled == \"no\" if name == \"www-ssl\" else disabled != \"yes\"\n\n\ndef telnet_http():\n    services = service_settings()\n    on = \",\".join([n for n in (\"telnet\", \"ftp\", \"www\") if is_on(services, n)])\n    return \"%s not disabled: /ip service disable %s\" % (on, on) if on else None\n\n\ndef api():\n    return \"api not disabled: /ip service disable api\" if is_on(service_settings(), \"api\") else None\n\n\ndef service_address():\n    services = service_settings()\n    bad = [n for n in (\"ssh\", \"winbox\", \"api-ssl\", \"www-ssl\") if is_on(services, n)\n           and not (services.get(n, {}).get(\"address\") or services.get(n, {}).get(\"available-from\"))]\n    return \", \".join(bad) + \" without a source address: set address (available-from on RouterOS 7.25 and later) under /ip service\" if bad else None\n\n\ndef mac_server():\n    # a named list such as LAN passes; missing means the default, all\n    bad = any([settings(p).get(\"allowed-interface-list\", \"all\") == \"all\" for p in (\"/tool mac-server\", \"/tool mac-server mac-winbox\")])\n    return \"allowed-interface-list all: /tool mac-server set allowed-interface-list=none and /tool mac-server mac-winbox set allowed-interface-list=none\" if bad else None\n\n\ndef proxy():\n    on = [(n, p) for n, p in ((\"proxy\", \"/ip proxy\"), (\"socks\", \"/ip socks\"), (\"upnp\", \"/ip upnp\")) if setting(p, \"enabled\") == \"yes\"]\n    return \"%s on: set enabled=no under %s\" % (\", \".join([n for n, _ in on]), \", \".join([p for _, p in on])) if on else None\n\n\ndef drops_rest(rule):\n    \"\"\"A drop rule that closes the input chain: it takes everything, or everything from an interface, but a named source or known connections.\n    One narrowed to a protocol, a port, a bad source or invalid packets does not.\"\"\"\n    if rule.get(\"chain\") != \"input\" or rule.get(\"action\") != \"drop\" or rule.get(\"disabled\") == \"yes\":\n        return False\n    for k, v in rule.items():\n        if k in (\"chain\", \"action\", \"disabled\", \"comment\", \"log\", \"log-prefix\", \"in-interface\", \"in-interface-list\"):\n            continue\n        if k in (\"src-address\", \"src-address-list\", \"connection-state\") and v.startswith(\"!\"):\n            continue\n        if (k, v) != (\"connection-state\", \"new\"):\n            return False\n    return True\n\n\ndef added(path):\n    return [c[\"set\"] for c in commands(path) if c[\"verb\"] == \"add\"]\n\n\ndef input_closed(ip):\n    return any([drops_rest(r) for r in added(ip + \" firewall filter\")])\n\n\ndef firewall():\n    return None if input_closed(\"/ip\") else \"no drop rule in chain=input: add one under /ip firewall filter\"\n\n\ndef ipv6_firewall():\n    # an export without IPv6 addresses has IPv6 unused: link-local only\n    used = any([a.get(\"disabled\") != \"yes\" for a in added(\"/ipv6 address\") + added(\"/ipv6 dhcp-client\")])\n    if not used or setting(\"/ipv6 settings\", \"disable-ipv6\") == \"yes\" or input_closed(\"/ipv6\"):\n        return None\n    return \"no drop rule in chain=input: add one under /ipv6 firewall filter, or set disable-ipv6=yes under /ipv6 settings\"\n\n\ndef drops_dns(rule):\n    \"\"\"A drop rule for port 53 alone closes DNS too.\"\"\"\n    return rule.get(\"protocol\") == \"udp\" and \"53\" in rule.get(\"dst-port\", \"\").split(\",\") \\\n        and drops_rest({k: v for k, v in rule.items() if k not in (\"protocol\", \"dst-port\")})\n\n\ndef dns():\n    if setting(\"/ip dns\", \"allow-remote-requests\") != \"yes\" or input_closed(\"/ip\") or any([drops_dns(r) for r in added(\"/ip firewall filter\")]):\n        return None\n    return \"allow-remote-requests is on with no drop rule in chain=input: add one, or set allow-remote-requests=no under /ip dns\"\n\n\ndef communities():\n    \"\"\"The SNMP communities when SNMP is on: the built-in `public` (changed by `set [ find default=yes ]`, or removed), then each `add`.\"\"\"\n    if setting(\"/snmp\", \"enabled\") != \"yes\":\n        return []\n    built_in = [{\"name\": \"public\"}]\n    others = []\n    for c in commands(\"/snmp community\"):\n        if c[\"verb\"] == \"add\":\n            others.append(c[\"set\"])\n        elif c[\"set\"].get(\"default\") == \"yes\" and built_in:\n            if c[\"verb\"] == \"set\":\n                built_in[0].update(c[\"set\"])\n            else:\n                built_in = []\n    return built_in + others\n\n\ndef snmp_public():\n    bad = []\n    found = communities()\n    for c in found:\n        problems = [\"name is public or private\"] if c.get(\"name\", \"\").lower() in (\"public\", \"private\") else []\n        if c.get(\"write-access\") == \"yes\":\n            problems.append(\"write-access=yes\")\n        if problems:\n            bad.append(\"community %s: %s\" % (community_name(c.get(\"name\")), \" and \".join(problems)))\n    if not bad and any([c.get(\"name\") == \"<masked>\" for c in found]):\n        return na(\"whether it is public or private cannot be told, \" + MASKED)\n    return \"; \".join(bad) + \": rename the community and set write-access=no under /snmp community\" if bad else None\n\n\ndef snmp_addresses():\n    found = communities()\n    bad = [c for c in found if any([a in (\"0.0.0.0/0\", \"::/0\") for a in c.get(\"addresses\", \"0.0.0.0/0\").split(\",\")])]\n    return \"%d of %d communities on 0.0.0.0/0: set addresses= under /snmp community\" % (len(bad), len(found)) if bad else None\n\n\ndef snmp_v2c():\n    bad = [c for c in communities() if c.get(\"security\", \"none\") not in (\"authorized\", \"private\")]\n    return count(bad, \"community\", \"communities\") + \" without security=authorized or private: set security= and authentication-protocol= under /snmp community\" if bad else None\n\n\ndef syslog():\n    for c in commands(\"/system logging action\"):    # an added remote action, or RouterOS's built-in `remote` action given an address\n        if c[\"verb\"] == \"add\" and c[\"set\"].get(\"target\") == \"remote\":\n            return None\n        if c[\"verb\"] == \"set\" and c[\"set\"].get(\"remote\", \"0.0.0.0\") not in (\"0.0.0.0\", \"::\", \"0.0.0.0:514\"):\n            return None\n    return \"no remote logging action: add target=remote under /system logging action and use it in /system logging\"\n",
+   "rules": [
+    {
+     "id": "mt telnet http",
+     "name": "Telnet, FTP or HTTP service on",
+     "severity": "FAIL",
+     "why": "All three send the password in clear text.",
+     "fix": "/ip service disable telnet,ftp,www",
+     "script": "telnet_http",
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ],
+      [
+       "MikroTik: Services",
+       "https://manual.mikrotik.com/docs/system-information-and-utilities/services/"
+      ]
+     ],
+     "plain": [
+      "Device sign-ins sent unencrypted",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "mt api",
+     "name": "API service on in clear",
+     "severity": "WARN",
+     "why": "The API without TLS sends the password and commands in clear text.",
+     "fix": "/ip service disable api. Programs that need it can use api-ssl.",
+     "script": "api",
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ],
+      [
+       "MikroTik: Services",
+       "https://manual.mikrotik.com/docs/system-information-and-utilities/services/"
+      ]
+     ]
+    },
+    {
+     "id": "mt service address",
+     "name": "Management with no source limit",
+     "severity": "WARN",
+     "why": "Without a source address, everyone who reaches the router can try to sign in.",
+     "fix": "/ip service set ssh,winbox address= with the management network, and the same for api-ssl and www-ssl when they are on.",
+     "script": "service_address",
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ],
+      [
+       "MikroTik: Services",
+       "https://manual.mikrotik.com/docs/system-information-and-utilities/services/"
+      ]
+     ]
+    },
+    {
+     "id": "mt mac server",
+     "name": "MAC access on every interface",
+     "severity": "WARN",
+     "why": "MAC Telnet and MAC WinBox need no IP address, so everyone on the same network segment can try to sign in, past the IP firewall.",
+     "fix": "/tool mac-server set allowed-interface-list=none and /tool mac-server mac-winbox set allowed-interface-list=none, or a list of management interfaces.",
+     "script": "mac_server",
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ]
+     ]
+    },
+    {
+     "id": "mt neighbor",
+     "name": "Neighbor discovery on every interface",
+     "severity": "WARN",
+     "why": "Neighbor discovery tells everyone on the network the router's name, model and version.",
+     "fix": "/ip neighbor discovery-settings set discover-interface-list=none, or a list of inside interfaces.",
+     "check": {
+      "setting": [
+       "/ip neighbor discovery-settings",
+       "discover-interface-list"
+      ],
+      "default": "all",
+      "is_not": "all",
+      "finding": "discover-interface-list all: /ip neighbor discovery-settings set discover-interface-list=none"
+     },
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ]
+     ]
+    },
+    {
+     "id": "mt bandwidth",
+     "name": "Bandwidth server on",
+     "severity": "WARN",
+     "why": "The bandwidth server lets others load the router and its lines on purpose.",
+     "fix": "/tool bandwidth-server set enabled=no",
+     "check": {
+      "setting": [
+       "/tool bandwidth-server",
+       "enabled"
+      ],
+      "is": "no",
+      "finding": "bandwidth-server is on: /tool bandwidth-server set enabled=no"
+     },
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ]
+     ]
+    },
+    {
+     "id": "mt proxy",
+     "name": "Proxy, SOCKS or UPnP on",
+     "severity": "WARN",
+     "why": "An open proxy or SOCKS server passes on traffic for strangers, and UPnP lets any program open ports to the inside.",
+     "fix": "Set enabled=no under /ip proxy, /ip socks and /ip upnp.",
+     "script": "proxy",
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ],
+      [
+       "MikroTik: UPnP",
+       "https://manual.mikrotik.com/docs/firewall-and-quality-of-service/upnp/"
+      ],
+      [
+       "MikroTik: SOCKS",
+       "https://manual.mikrotik.com/docs/network-management/socks/"
+      ]
+     ]
+    },
+    {
+     "id": "mt ssh",
+     "name": "SSH strong crypto off",
+     "severity": "WARN",
+     "why": "Without it, SSH also accepts older, weaker ciphers.",
+     "fix": "/ip ssh set strong-crypto=yes",
+     "check": {
+      "setting": [
+       "/ip ssh",
+       "strong-crypto"
+      ],
+      "is": "yes",
+      "finding": "strong-crypto is off: /ip ssh set strong-crypto=yes"
+     },
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ]
+     ]
+    },
+    {
+     "id": "mt firewall",
+     "name": "No input firewall drop rule",
+     "severity": "WARN",
+     "why": "Without a rule that drops the rest, everything that reaches the router can reach its services.",
+     "fix": "Accept known connections and the management network in chain=input, then add a last rule with action=drop under /ip firewall filter.",
+     "script": "firewall",
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ]
+     ]
+    },
+    {
+     "id": "mt ipv6 firewall",
+     "name": "No IPv6 input firewall drop rule",
+     "severity": "WARN",
+     "why": "The IPv4 rules don't cover IPv6, so the router can be open there while it looks closed.",
+     "fix": "Add the same input rules under /ipv6 firewall filter, or set disable-ipv6=yes under /ipv6 settings when IPv6 isn't used.",
+     "script": "ipv6_firewall",
+     "links": [
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ]
+     ]
+    },
+    {
+     "id": "mt dns",
+     "name": "DNS open to remote requests",
+     "severity": "WARN",
+     "why": "A router that answers DNS for everyone is used to flood others.",
+     "fix": "Drop port 53 from outside in chain=input, or set allow-remote-requests=no under /ip dns.",
+     "script": "dns",
+     "links": [
+      [
+       "MikroTik: DNS",
+       "https://manual.mikrotik.com/docs/network-management/dns/"
+      ],
+      [
+       "MikroTik: Securing your router",
+       "https://manual.mikrotik.com/docs/getting-started/securing-your-router/"
+      ]
+     ]
+    },
+    {
+     "id": "mt snmp public",
+     "name": "SNMP community public, or write access",
+     "severity": "FAIL",
+     "why": "public and private are the first communities that are tried, and write access lets them change the router.",
+     "fix": "Rename the community and set write-access=no under /snmp community.",
+     "script": "snmp_public",
+     "links": [
+      [
+       "MikroTik: SNMP",
+       "https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/snmp/"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "mt snmp addresses",
+     "name": "SNMP community open to any address",
+     "severity": "WARN",
+     "why": "Without addresses, everyone who knows or guesses the community can read the router.",
+     "fix": "Set addresses= to the management network under /snmp community.",
+     "script": "snmp_addresses",
+     "links": [
+      [
+       "MikroTik: SNMP",
+       "https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/snmp/"
+      ]
+     ]
+    },
+    {
+     "id": "mt snmp v2c",
+     "name": "SNMP version 1 or 2c in use",
+     "severity": "WARN",
+     "why": "Without security, the community and all the answers are sent in clear text.",
+     "fix": "Set security=private with authentication and encryption passwords under /snmp community, which makes it SNMPv3.",
+     "script": "snmp_v2c",
+     "links": [
+      [
+       "MikroTik: SNMP",
+       "https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/snmp/"
+      ]
+     ]
+    },
+    {
+     "id": "mt syslog",
+     "name": "No logging host",
+     "severity": "WARN",
+     "why": "Messages kept only in memory are lost when the router restarts, and can be cleared by whoever got in.",
+     "fix": "Add an action with target=remote and the log server's address under /system logging action, and use it in /system logging.",
+     "script": "syslog",
+     "links": [
+      [
+       "MikroTik: Log",
+       "https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/log/"
+      ]
+     ]
+    },
+    {
+     "id": "mt ntp",
+     "name": "NTP client off",
+     "severity": "WARN",
+     "why": "With a clock that drifts, log times are wrong and certificates can fail.",
+     "fix": "/system ntp client set enabled=yes with servers.",
+     "check": {
+      "setting": [
+       "/system ntp client",
+       "enabled"
+      ],
+      "is": "yes",
+      "finding": "NTP client not enabled: /system ntp client set enabled=yes"
+     },
+     "links": [
+      [
+       "MikroTik: NTP",
+       "https://manual.mikrotik.com/docs/system-information-and-utilities/ntp/"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "windows",
+   "name": "Windows",
+   "config": "Windows settings",
+   "format": "windows",
+   "script": "# Windows, over the settings an agent reports, not a backup. value(part, key) gives [the value], with None in it for a value that was read and\n# is not set (Windows' default then holds), or [] when it could not be read: the rule answers N/A for that, never a pass.\nKEEP = 26100                    # Windows 11 24H2 and Server 2025: SMB signing is required when nothing is set (signs_by_default says which way)\nTLS_KNOWN = 26200               # TLS 1.0 and 1.1 are on when nothing is set up to here (Microsoft's Schannel table); a newer build is not known\nCG_DEFAULT = \"Windows turns this on by itself on this version when the hardware allows it; Toner does not read whether it is running.\"\nSMB1_ON = \"SMBv1 is on: remove the FS-SMB1 feature, or set LanmanServer\\\\Parameters\\\\SMB1 to 0 and mrxsmb10\\\\Start to 4\"\n\n\ndef reg(key):\n    return value(\"reg\", key)\n\n\ndef build():\n    m = match(r\"\\s*(\\d+)\", str(about(\"build\") or \"\"))\n    return int(m[1]) if m else None\n\n\ndef product():\n    return str(about(\"product\") or \"\").lower()\n\n\ndef answer(bad, unread, message):\n    \"\"\"The finding when something is wrong, N/A when nothing is wrong but something could not be read, else None.\"\"\"\n    return message if bad else na(UNREAD) if unread else None\n\n\ndef shown(v):\n    return \"not set\" if v == None else str(v)\n\n\ndef smb1():\n    start, server = reg(\"Smb1ClientStart\"), reg(\"Smb1Server\")\n    if not start:\n        return na(UNREAD)\n    if start[0] != None and start[0] != 4:\n        return SMB1_ON\n    gone = start[0] == None                     # mrxsmb10 is gone: the feature was removed, so an unset server value is not on; one set to on still is\n    return answer(server and (not gone if server[0] == None else server[0] != 0), not server, SMB1_ON)\n\n\ndef signs_by_default(who):\n    \"\"\"Whether SMB signing is required when nothing is set: from build 26100 what a computer sends, and on Windows 11 but not on Server what it\n    receives; Home requires neither. None when the build, or for `server` the edition, is not known.\"\"\"\n    number, edition = build(), product()\n    if number == None:\n        return None\n    if number < KEEP or edition.endswith(\" home\") or \" home \" in edition:\n        return False\n    return True if who == \"client\" else \"server\" not in edition if edition else None\n\n\ndef smb_signing():\n    bad, unread = [], False\n    for who, key in ((\"server\", \"SmbServerSigning\"), (\"client\", \"SmbClientSigning\")):\n        v = reg(key)\n        required = None if not v else v[0] != 0 if v[0] != None else signs_by_default(who)\n        if required == None:\n            unread = True\n        elif not required:\n            bad.append(who)\n    who = \", \".join(bad)\n    return answer(bad, unread, \"RequireSecuritySignature is off on %s: set Microsoft network %s: Digitally sign communications (always) to Enabled\" % (who, who))\n\n\ndef llmnr():\n    v = reg(\"LlmnrMulticast\")\n    return answer(v and v[0] != 0, not v, \"EnableMulticast is not 0: set Turn off multicast name resolution to Enabled (DNS Client policy)\")\n\n\ndef ntlm():\n    v = reg(\"LmCompatibilityLevel\")\n    if not v:\n        return na(UNREAD)\n    level = 3 if v[0] == None else v[0]\n    message = \"LmCompatibilityLevel %d: set Network security: LAN Manager authentication level to Send NTLMv2 response only. Refuse LM & NTLM (5)\" % level\n    return None if level >= 5 else warn(message) if level >= 3 else message         # 3, the default, already sends NTLMv2 only\n\n\ndef lsa_protection():\n    v = reg(\"RunAsPPL\")\n    return answer(v and v[0] not in (1, 2), not v, \"RunAsPPL is %s: set it to 1 under Lsa\" % (shown(v[0]) if v else \"\"))\n\n\ndef wdigest():\n    v = reg(\"WDigestLogonCredential\")\n    return answer(v == [1], not v, \"UseLogonCredential is 1: set it to 0 (SecurityProviders\\\\WDigest)\")\n\n\ndef credential_guard():\n    dc, joined_domain, edition = about(\"dc\"), about(\"joined\"), product()\n    if dc == True or joined_domain == False or search(r\"windows \\d+ (pro|home)\\b\", edition):        # those editions do not have it\n        return na(NOT_HERE)\n    policy, lsa = reg(\"CredGuardPolicy\"), reg(\"CredGuardLsa\")\n    if dc == None or joined_domain == None:\n        return na(UNREAD)\n    if policy in ([1], [2]) or lsa in ([1], [2]):\n        return None\n    if not policy or not lsa:\n        return na(UNREAD)\n    if policy == [None] and lsa == [None]:\n        by_default = KEEP if \"server\" in edition else 22621 if search(r\"enterprise|education\", edition) else None\n        if by_default and (build() or 0) >= by_default:\n            return na(CG_DEFAULT)\n    return \"LsaCfgFlags is %s: turn on Credential Guard Configuration (Device Guard policy)\" % shown(policy[0] if policy[0] != None else lsa[0])\n\n\ndef firewall():\n    profiles = about(\"firewall\")\n    if type(profiles) != \"list\" or not profiles:\n        return na(UNREAD)\n    off = [p[\"name\"] for p in profiles if not p.get(\"on\")]\n    return \", \".join(off) + \" off: turn on Windows Defender Firewall for those profiles\" if off else None\n\n\ndef rdp_nla():\n    policy, listener, deny = reg(\"RdpNlaPolicy\"), reg(\"RdpNlaTcp\"), reg(\"RdpDenyConnections\")\n    if not policy or (policy == [None] and not listener):\n        return na(UNREAD)\n    asked = policy[0] if policy[0] != None else listener[0]\n    if asked == None or asked != 0 or deny == [1]:      # nothing set: NLA is the default\n        return None\n    return answer(deny, not deny, \"UserAuthentication is off on RDP-Tcp: set Require user authentication for remote connections by using Network Level Authentication to Enabled\")\n\n\ndef uac():\n    v = reg(\"EnableLUA\")\n    return answer(v == [0], not v, \"EnableLUA is 0: set User Account Control: Run all administrators in Admin Approval Mode to Enabled\")\n\n\ndef guest():\n    v = value(\"policy\", \"EnableGuestAccount\")\n    return answer(v == [1], not v, \"Guest is enabled: set Accounts: Guest account status to Disabled\")\n\n\ndef reversible():\n    v = value(\"policy\", \"ClearTextPassword\")\n    return answer(v == [1], not v, \"ClearTextPassword is 1: set Store passwords using reversible encryption to Disabled\")\n\n\ndef policy_check(checks, message):\n    \"\"\"checks: (setting, whether a value of it is wrong).\"\"\"\n    bad, unread = [], False\n    for key, is_wrong in checks:\n        v = value(\"policy\", key)\n        if not v:\n            unread = True\n        elif is_wrong(v[0]):\n            bad.append(\"%s %s\" % (key, v[0]))\n    return answer(bad, unread, \", \".join(bad) + \": \" + message)\n\n\ndef password():\n    return policy_check(((\"MinimumPasswordLength\", lambda v: v < 14), (\"PasswordComplexity\", lambda v: v == 0), (\"PasswordHistorySize\", lambda v: v < 24)),\n                        \"set Account Policies > Password Policy to length 14, complexity on and history 24\")\n\n\ndef lockout():\n    return policy_check(((\"LockoutBadCount\", lambda v: v == 0 or v > 3), (\"LockoutDuration\", lambda v: v >= 0 and v < 15), (\"ResetLockoutCount\", lambda v: v < 15)),\n                        \"set Account Lockout Policy to 3 attempts or fewer, with duration and reset at 15 minutes or more\")\n\n\nBOTH = [\"success\", \"failure\"]\n# (subcategory, the part of its GUID that differs, what it must audit)\nAUDIT_LOGON = [(\"Credential Validation\", \"923F\", BOTH), (\"Logon\", \"9215\", BOTH), (\"Logoff\", \"9216\", [\"success\"]), (\"Special Logon\", \"921B\", [\"success\"]),\n               (\"Account Lockout\", \"9217\", [\"failure\"])]\nAUDIT_CHANGES = [(\"User Account Management\", \"9235\", BOTH), (\"Security Group Management\", \"9237\", [\"success\"]), (\"Audit Policy Change\", \"922F\", BOTH),\n                 (\"Sensitive Privilege Use\", \"9228\", BOTH), (\"Process Creation\", \"922B\", [\"success\"]), (\"Security State Change\", \"9210\", [\"success\"]),\n                 (\"Security System Extension\", \"9211\", [\"success\"]), (\"System Integrity\", \"9212\", BOTH)]\nAUDITED = {\"no auditing\": [], \"success\": [\"success\"], \"failure\": [\"failure\"], \"success and failure\": BOTH}        # auditpol's English text only\n\n\ndef audit(categories, message):\n    bad, unread = [], False\n    for name, part, needed in categories:\n        v = value(\"audit\", \"{0CCE%s-69AE-11D9-BED3-505054503030}\" % part)\n        got = AUDITED.get(str(v[0]).strip().lower()) if v else None\n        if got == None:                         # not read, or text on a non-English Windows\n            unread = True\n        elif not all([n in got for n in needed]):\n            bad.append(name)\n    return answer(bad, unread, \", \".join(bad) + \": \" + message)\n\n\ndef audit_logon():\n    return audit(AUDIT_LOGON, \"set Advanced Audit Policy for Logon/Logoff and Account Logon to the needed Success or Failure\")\n\n\ndef audit_changes():\n    return audit(AUDIT_CHANGES, \"set Advanced Audit Policy for Account Management, Policy Change, Privilege Use, Detailed Tracking and System to the needed Success or Failure\")\n\n\ndef defender():\n    d = about(\"defender\")\n    if type(d) != \"dict\" or \"realtime\" not in d:\n        return na(UNREAD)\n    if d[\"realtime\"]:\n        return None\n    mode = str(d.get(\"mode\", \"\")).strip().lower()\n    if \"passive\" in mode:                       # another antivirus has Defender passive\n        return None\n    return answer(mode == \"normal\", mode != \"normal\", \"Real-time protection off: turn on Microsoft Defender real-time protection\")      # empty or unknown: not a pass\n\n\ndef tls():\n    bad, unread, number = [], False, build()\n    for version, key in ((\"TLS 1.0\", \"Tls10Server\"), (\"TLS 1.1\", \"Tls11Server\")):\n        v = reg(key)\n        if not v or (v[0] == None and (number == None or number > TLS_KNOWN)):\n            unread = True\n        elif v[0] != 0:                         # a DWORD of 2^31 or more can read negative; not set is on\n            bad.append(version)\n    return answer(bad, unread, \"%s on: set Enabled to 0 under %s\" % (\", \".join(bad), \" and \".join([\"SCHANNEL\\\\Protocols\\\\%s\\\\Server\" % v for v in bad])))\n\n\ndef not_a_dc():\n    \"\"\"None on a domain controller, else the N/A answer: another computer is not asked, and one that did not say cannot be told.\"\"\"\n    dc = about(\"dc\")\n    return None if dc == True else na(NOT_HERE) if dc == False else na(UNREAD)\n\n\ndef ldap_signing():\n    if not_a_dc():\n        return not_a_dc()\n    v, enforce, number = reg(\"LdapServerIntegrity\"), reg(\"LdapServerEnforce\"), build()\n    if v == [2]:\n        return None\n    if not v or number == None:\n        return na(UNREAD)\n    if number >= KEEP:                          # Server 2025: its enforcement setting comes first, and with neither set signing is required\n        if enforce == [1] or (enforce == [None] and v == [None]):\n            return None\n        if not enforce:\n            return na(UNREAD)\n    return \"LDAPServerIntegrity is %s: set Domain controller: LDAP server signing requirements to Require signing\" % shown(v[0])\n\n\ndef spooler():\n    if not_a_dc():\n        return not_a_dc()\n    v = reg(\"SpoolerStart\")                     # not set: the service is not installed\n    return answer(v and v[0] not in (4, None), not v, \"The Print Spooler service is on: set it to Disabled on domain controllers\")\n",
+   "rules": [
+    {
+     "id": "win smb1",
+     "name": "SMBv1 on",
+     "severity": "FAIL",
+     "why": "SMBv1 is outdated, and ransomware such as WannaCry spread through it.",
+     "fix": "Remove the SMB 1.0/CIFS feature. Check first that no old scanner or storage still needs it.",
+     "script": "smb1",
+     "links": [
+      [
+       "Detect, enable and disable SMBv1, SMBv2 and SMBv3",
+       "https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3"
+      ]
+     ],
+     "plain": [
+      "An outdated file-sharing protocol is on",
+      "Ransomware has spread through it."
+     ]
+    },
+    {
+     "id": "win smb signing",
+     "name": "SMB signing not required",
+     "severity": "WARN",
+     "why": "Without signing, someone on the network can pass on a sign-in to another computer and act as that user.",
+     "fix": "Enable Microsoft network server and Microsoft network client: Digitally sign communications (always) by policy.",
+     "script": "smb_signing",
+     "links": [
+      [
+       "Overview of Server Message Block signing",
+       "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview"
+      ]
+     ]
+    },
+    {
+     "id": "win llmnr",
+     "name": "LLMNR on",
+     "severity": "WARN",
+     "why": "When a name isn't found, Windows asks the whole network. Whoever answers can collect the user's sign-in.",
+     "fix": "Enable Turn off multicast name resolution under Computer Configuration > Administrative Templates > Network > DNS Client.",
+     "script": "llmnr",
+     "links": [
+      [
+       "Policy CSP: ADMX_DnsClient",
+       "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient"
+      ]
+     ]
+    },
+    {
+     "id": "win ntlm",
+     "name": "LAN Manager level below 5",
+     "severity": "FAIL",
+     "why": "Older LAN Manager answers are cracked quickly. Level 5 sends and accepts NTLMv2 only.",
+     "fix": "Set Network security: LAN Manager authentication level to Send NTLMv2 response only. Refuse LM & NTLM. Check old devices first.",
+     "script": "ntlm",
+     "links": [
+      [
+       "Network security: LAN Manager authentication level",
+       "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-R2-and-2012/jj852207(v=ws.11)"
+      ]
+     ],
+     "plain": [
+      "Old, weak sign-in methods are allowed",
+      "Captured sign-ins are easier to crack."
+     ]
+    },
+    {
+     "id": "win lsa protection",
+     "name": "LSA protection off",
+     "severity": "WARN",
+     "why": "Without it, a program with administrator rights can read sign-ins from memory.",
+     "fix": "Set RunAsPPL to 1 under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa, or by policy, and restart.",
+     "script": "lsa_protection",
+     "links": [
+      [
+       "Configure added LSA protection",
+       "https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection"
+      ]
+     ]
+    },
+    {
+     "id": "win wdigest",
+     "name": "WDigest stores credentials",
+     "severity": "FAIL",
+     "why": "WDigest keeps the passwords of signed-in users in memory in clear text.",
+     "fix": "Set UseLogonCredential to 0 under SecurityProviders\\WDigest, or remove the value.",
+     "script": "wdigest",
+     "links": [
+      [
+       "Microsoft security advisory: Update to improve credentials protection and management",
+       "https://support.microsoft.com/en-us/topic/microsoft-security-advisory-update-to-improve-credentials-protection-and-management-may-13-2014-93434251-04ac-b7f3-52aa-9f951c14b649"
+      ]
+     ],
+     "plain": [
+      "Windows keeps passwords readable in memory",
+      "Someone who gets into the computer can take them."
+     ]
+    },
+    {
+     "id": "win credential guard",
+     "name": "Credential Guard off",
+     "severity": "WARN",
+     "why": "Credential Guard keeps domain sign-ins where even an administrator's program can't read them.",
+     "fix": "Enable Turn On Virtualization Based Security with Credential Guard under Device Guard, by policy.",
+     "script": "credential_guard",
+     "links": [
+      [
+       "Configure Credential Guard",
+       "https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/configure"
+      ]
+     ]
+    },
+    {
+     "id": "win firewall",
+     "name": "Windows Firewall off",
+     "severity": "FAIL",
+     "why": "The computer's services are open to every other computer on its network.",
+     "fix": "Turn on Windows Defender Firewall for the domain, private and public profiles, and allow only what is needed.",
+     "script": "firewall",
+     "links": [
+      [
+       "Windows Firewall rules",
+       "https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/rules"
+      ]
+     ],
+     "plain": [
+      "Windows firewall off",
+      "The computer is open to others on its network."
+     ]
+    },
+    {
+     "id": "win rdp nla",
+     "name": "RDP without network-level authentication",
+     "severity": "WARN",
+     "why": "Without network-level authentication, someone gets a sign-in screen, and flaws in it, before giving a password.",
+     "fix": "Enable Require user authentication for remote connections by using Network Level Authentication by policy.",
+     "script": "rdp_nla",
+     "links": [
+      [
+       "Remote Desktop: Allow access to your PC",
+       "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access"
+      ]
+     ]
+    },
+    {
+     "id": "win uac",
+     "name": "UAC off",
+     "severity": "FAIL",
+     "why": "With UAC off, every program an administrator starts gets full rights without asking.",
+     "fix": "Enable User Account Control: Run all administrators in Admin Approval Mode, and restart.",
+     "script": "uac",
+     "links": [
+      [
+       "User Account Control settings and configuration",
+       "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration"
+      ]
+     ],
+     "plain": [
+      "Programs get administrator rights without asking",
+      "Harmful software can take over the computer."
+     ]
+    },
+    {
+     "id": "win guest",
+     "name": "Guest account enabled",
+     "severity": "FAIL",
+     "why": "Someone can use the computer without an account of their own, and nothing records who it was.",
+     "fix": "Disable Accounts: Guest account status by policy.",
+     "script": "guest",
+     "links": [
+      [
+       "Local accounts",
+       "https://learn.microsoft.com/en-us/windows/security/identity-protection/access-control/local-accounts"
+      ]
+     ],
+     "plain": [
+      "The Windows guest account is on",
+      "Someone may sign in without an account of their own."
+     ]
+    },
+    {
+     "id": "win password",
+     "name": "Password policy weak",
+     "severity": "WARN",
+     "why": "Short or reused passwords are guessed quickly.",
+     "fix": "Set Minimum password length to 14, turn on complexity and set Enforce password history to 24.",
+     "script": "password",
+     "links": [
+      [
+       "Password Policy",
+       "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/password-policy"
+      ]
+     ]
+    },
+    {
+     "id": "win reversible",
+     "name": "Reversible password encryption on",
+     "severity": "FAIL",
+     "why": "Passwords stored like this can be turned back into clear text.",
+     "fix": "Disable Store passwords using reversible encryption, then have the passwords changed.",
+     "script": "reversible",
+     "links": [
+      [
+       "Password Policy",
+       "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/password-policy"
+      ]
+     ],
+     "plain": [
+      "Passwords stored in a readable form",
+      "Someone who gets the list can read them."
+     ]
+    },
+    {
+     "id": "win lockout",
+     "name": "Account lockout weak",
+     "severity": "WARN",
+     "why": "Without a lockout, passwords can be guessed for as long as it takes.",
+     "fix": "Set Account lockout threshold to 3 or fewer attempts, and its duration and reset to 15 minutes or more.",
+     "script": "lockout",
+     "links": [
+      [
+       "Set the account lockout threshold to the recommended value",
+       "https://learn.microsoft.com/en-us/services-hub/microsoft-engage-center/health/remediation-steps-ad/set-the-account-lockout-threshold-to-the-recommended-value"
+      ]
+     ]
+    },
+    {
+     "id": "win audit logon",
+     "name": "Logon auditing incomplete",
+     "severity": "WARN",
+     "why": "Without these events, a break-in leaves no trace of who signed in and from where.",
+     "fix": "Turn on the named subcategories under Advanced Audit Policy Configuration > Logon/Logoff and Account Logon.",
+     "script": "audit_logon",
+     "links": [
+      [
+       "Audit Policy Recommendations",
+       "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/audit-policy-recommendations"
+      ]
+     ]
+    },
+    {
+     "id": "win audit changes",
+     "name": "Change auditing incomplete",
+     "severity": "WARN",
+     "why": "Without these events, there is no record of new accounts, changed groups or started programs.",
+     "fix": "Turn on the named subcategories under Advanced Audit Policy Configuration.",
+     "script": "audit_changes",
+     "links": [
+      [
+       "Audit Policy Recommendations",
+       "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/audit-policy-recommendations"
+      ]
+     ]
+    },
+    {
+     "id": "win defender",
+     "name": "Defender real-time protection off",
+     "severity": "FAIL",
+     "why": "Harmful software isn't stopped when it starts.",
+     "fix": "Turn on real-time protection in Windows Security, or by policy, unless another antivirus is in use.",
+     "script": "defender",
+     "links": [
+      [
+       "Configure real-time protection of Microsoft Defender Antivirus",
+       "https://learn.microsoft.com/en-us/defender-endpoint/configure-real-time-protection-microsoft-defender-antivirus"
+      ]
+     ],
+     "plain": [
+      "Antivirus not watching",
+      "Harmful software is not stopped when it starts."
+     ]
+    },
+    {
+     "id": "win tls",
+     "name": "TLS 1.0 or 1.1 on",
+     "severity": "WARN",
+     "why": "TLS 1.0 and 1.1 are outdated and have known weaknesses.",
+     "fix": "Set Enabled to 0 under SCHANNEL\\Protocols\\TLS 1.0\\Server and TLS 1.1\\Server, and restart. Check old programs first.",
+     "script": "tls",
+     "links": [
+      [
+       "Protocols in TLS/SSL (Schannel SSP)",
+       "https://learn.microsoft.com/en-us/windows/win32/secauthn/protocols-in-tls-ssl--schannel-ssp-"
+      ]
+     ]
+    },
+    {
+     "id": "win ldap signing",
+     "name": "LDAP signing not required",
+     "severity": "WARN",
+     "why": "Without signing, someone on the network can change what is sent to the domain controller, or pass on a sign-in to it.",
+     "fix": "Set Domain controller: LDAP server signing requirements to Require signing. Look for event 2889 first to find programs that don't sign.",
+     "script": "ldap_signing",
+     "links": [
+      [
+       "LDAP signing for Active Directory Domain Services",
+       "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-signing"
+      ]
+     ]
+    },
+    {
+     "id": "win spooler",
+     "name": "Print Spooler on",
+     "severity": "WARN",
+     "why": "The print spooler on a domain controller can be made to sign in to an attacker's computer, and has had serious flaws.",
+     "fix": "Stop the Print Spooler service and set it to Disabled on domain controllers.",
+     "script": "spooler",
+     "links": [
+      [
+       "Defender for Identity: Identity infrastructure assessments",
+       "https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/identity-infrastructure"
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

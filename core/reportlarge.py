@@ -1,7 +1,7 @@
 """The reports of a network of more than LARGE devices. Page one is for someone who reads nothing else: the answer, the main problems in
 plain words, how each location does. The pages after it are for the people who fix things, by problem and by software version, so their
 number follows the number of problems and not the number of devices. Each device's own results are in the HTML only (reportdoc.Web)."""
-from core import db, display
+from core import db, display, hardening
 from core.reportdoc import Chip, Heading, Meter, Para, Row, Section, Table, Text, Web
 
 LARGE = 40                           # more devices than this: the reports are laid out as here
@@ -64,36 +64,6 @@ PLAIN = {
     "ad replication": ("Domain controllers out of step", "Accounts and passwords may differ between them."),
     "unsaved config": ("Changes not saved", "They are lost at the next restart."),
     "stack": ("Switch stacks with a missing member", "Its ports are down, or the stack has no spare."),
-}
-_SNMP = ("Devices that can be read or changed with a well-known password", "Anyone on the network can try it.")
-_TELNET = ("Device sign-ins sent unencrypted", "Someone on the network can read the password.")
-_OPEN = ("A firewall rule that lets everything through", "The firewall does not protect what is behind it.")
-# the serious hardening rules (core/hardening*.py: the FAIL ones) said the same way
-RULE = {
-    "Telnet allowed on VTY lines": _TELNET, "Telnet on": _TELNET, "Telnet or HTTP admin access": _TELNET, "Telnet or HTTP management on": _TELNET,
-    "Telnet, FTP or HTTP service on": _TELNET,
-    "HTTP server on": ("Device web pages without encryption", "Someone on the network can read the password."),
-    "HTTP management on": ("Device web pages without encryption", "Someone on the network can read the password."),
-    "eAPI over plain HTTP": ("Device web pages without encryption", "Someone on the network can read the password."),
-    "Web UI open to any address": ("Device web pages open to every address", "Anyone who can reach the device can try to sign in."),
-    "SNMP community public, private or read-write": _SNMP, "SNMP community public or private": _SNMP, "SNMP community public or private, or read-write": _SNMP,
-    "SNMP community public, or write access": _SNMP,
-    "enable password instead of enable secret": ("Administrator passwords stored in a weak form", "Whoever sees the configuration can work the password out."),
-    "VTY lines without login, or no aaa new-model": ("Weak or missing sign-in for administrators", "Someone may get in without an account of their own."),
-    "User without a password": ("Accounts without a password", "Anyone who can reach the device can sign in."),
-    "Access list permitting ip any any": _OPEN, "Rule allowing everything": _OPEN,
-    "Policy accepting everything from a WAN interface": ("A firewall rule that lets the internet in", "The firewall does not protect what is behind it."),
-    "Policy permitting everything from untrust": ("A firewall rule that lets the internet in", "The firewall does not protect what is behind it."),
-    "Untrust zone allows all services in": ("Firewall management open to the internet", "Anyone on the internet can try to sign in."),
-    "Admin access on a WAN interface": ("Firewall management open to the internet", "Anyone on the internet can try to sign in."),
-    "SMBv1 on": ("An outdated file-sharing protocol is on", "Ransomware has spread through it."),
-    "LAN Manager level below 5": ("Old, weak sign-in methods are allowed", "Captured sign-ins are easier to crack."),
-    "WDigest stores credentials": ("Windows keeps passwords readable in memory", "Someone who gets into the computer can take them."),
-    "Windows Firewall off": ("Windows firewall off", "The computer is open to others on its network."),
-    "UAC off": ("Programs get administrator rights without asking", "Harmful software can take over the computer."),
-    "Guest account enabled": ("The Windows guest account is on", "Someone may sign in without an account of their own."),
-    "Reversible password encryption on": ("Passwords stored in a readable form", "Someone who gets the list can read them."),
-    "Defender real-time protection off": ("Antivirus not watching", "Harmful software is not stopped when it starts."),
 }
 WORDS = {"health": {"ERROR": "No result", "FAIL": "Failing", "WARN": "Warning", "OK": "OK", "N/A": "Nothing to check"},
          "vuln": {"ERROR": "Scan failed", "FAIL": "Critical", "WARN": "High", "OK": "OK", "N/A": "Not checked"},
@@ -284,7 +254,7 @@ def hardened(hard, kept, share, second):
     """The parts of the hardening report: (page one, the rest, {device: place})."""
     from core.reports import BAD, ORDER, _accepted_table, _anchor, _rule
     title, place = places(hard)
-    words = WORDS["hard"]
+    words, plain = WORDS["hard"], hardening.plain()           # the serious rules in a customer's words
     every = [r for d, rows in hard.items() if kept[d] != "N/A" for r in rows]
     asked, broken = {}, {}
     for r in every:
@@ -296,7 +266,7 @@ def hardened(hard, kept, share, second):
     if order:
         same = {}                                                # rules that say the same thing of different makes are one line here
         for k in order:
-            had = same.setdefault((k[0], *RULE.get(k[1], (k[1], ""))), (set(), set()))
+            had = same.setdefault((k[0], *plain.get(k[1], (k[1], ""))), (set(), set()))
             had[0].update(broken[k])
             had[1].update(asked[k[1]])
         first += main_problems("Main problems", "Problem", [(what, why, Chip(level, words[level]), len(on), len(of)) for (level, what, why), (on, of) in
@@ -309,7 +279,7 @@ def hardened(hard, kept, share, second):
             said, names = _except(broken[k], asked[k[1]])
             lots = _named(broken[k]) if names is None else [names]
             for i, lot in enumerate(lots):
-                rows.append(Row([Text(k[1], sub=RULE.get(k[1], ("", ""))[0], bold=True), *(("", "") if i else (Chip(k[0], words[k[0]]), f"{len(broken[k]):,} of {len(asked[k[1]]):,}")),
+                rows.append(Row([Text(k[1], sub=plain.get(k[1], ("", ""))[0], bold=True), *(("", "") if i else (Chip(k[0], words[k[0]]), f"{len(broken[k]):,} of {len(asked[k[1]]):,}")),
                                  Text(said, sub=lot)], more=i > 0))
         rest += [Heading("Details: what to fix", "Each rule once, with the devices that break it, out of those it applies to.", page=True),
                  Table([("Rule", 35), ("Level", 13), ("Devices", 13), ("Which", 39)], rows)]

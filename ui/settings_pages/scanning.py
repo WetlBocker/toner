@@ -6,10 +6,11 @@ import threading
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
 
-from core import advisories, db, periods
+from core import advisories, db, periods, rulepack
 from ui import groupnames
 from ui.cvedata import EVERY, CveDatabase
 from ui.kit import Switch
+from ui.ruledata import EVERY as RULES_EVERY, RuleData
 from ui.rulelist import RuleList
 from ui.settings_base import Page, result_line
 from ui.widgets import GroupPicker
@@ -19,7 +20,9 @@ DATABASE_NOTE = ("Versions are looked up in this copy, on this computer, for eve
 CISCO_NOTE = ("Optional. With an account, Cisco devices are looked up at Cisco PSIRT first. From apiconsole.cisco.com: register an application of type Service with the Client Credentials grant and the Cisco PSIRT "
               "openVuln API ticked; no redirect URL is needed.")
 NVD_NOTE = "Optional. Only used when there is no CVE database here and NIST is asked online. Raises NIST's rate limit from 5 to 50 requests every 30 seconds. Free at nvd.nist.gov/developers/request-an-api-key."
-RULES_NOTE = "Each scan also reads a device's newest configuration backup against these rules. Untick a rule, or a whole vendor, to leave it out of every scan."
+RULES_NOTE = ("Each scan also reads a device's newest configuration backup against these rules. Untick a rule, or a whole vendor, to leave it out of every scan. "
+              "Choose a rule to see why it is there, how to fix what it finds, and the vendor's own page about it.")
+RULES_UPDATE_NOTE = "New rules are switched on when they arrive, so a scan can find more than the one before it. They are marked as new for 60 days."
 SCHEDULE_NOTE = ("Scans the chosen devices for vulnerabilities and hardening while Toner or its background service is running. "
                  "The results are on the Scanning page.")
 SAVED = "saved; leave blank to keep"
@@ -65,6 +68,14 @@ class ScanningPage(Page):
         form.add("Test these accounts", self.test_btn, self.result)
         self.rules = RuleList()
         form.section("Configuration hardening")
+        self.rule_data = RuleData()
+        self.rule_data.changed.connect(self.rules.reread)
+        self.rules_update = QComboBox()
+        for kind, label in RULES_EVERY:
+            self.rules_update.addItem(label, kind)
+        form.add("Rules in use", self.rule_data)
+        if rulepack.KEYS:                        # without one no rules are downloaded
+            form.add("Look for newer ones", self.rules_update, RULES_UPDATE_NOTE)
         form.add("Rules", self.rules, RULES_NOTE, wide=True)
         self.test_btn.clicked.connect(self.test)
         self.tested.connect(self._tested)
@@ -76,6 +87,9 @@ class ScanningPage(Page):
         self.database.refresh()
         self.schedule.setCurrentIndex(max(0, self.schedule.findData(db.get_setting("scan_schedule"))))
         groupnames.offer(self.groups, db.get_setting("scan_groups"))
+        self.rules_update.setCurrentIndex(max(0, self.rules_update.findData(db.get_setting("rules_update"))))
+        self.rule_data.refresh()
+        self.rules.reread()
         self.rules.load(db.get_setting("hardening_off") or [])
         for box, kind in ((self.cisco_id, "psirt_id"), (self.cisco_secret, "psirt_secret"), (self.nvd_key, "nvd_key")):
             box.clear()
@@ -89,6 +103,8 @@ class ScanningPage(Page):
         db.set_setting("scan_schedule", self.schedule.currentData())
         db.set_setting("scan_groups", self.groups.selected())
         db.set_setting("hardening_off", self.rules.off())
+        db.set_setting("rules_update", self.rules_update.currentData())
+        self.rule_data.refresh()
         for box, kind in ((self.cisco_id, "psirt_id"), (self.cisco_secret, "psirt_secret"), (self.nvd_key, "nvd_key")):
             typed = box.text().strip()
             if typed:
@@ -98,6 +114,7 @@ class ScanningPage(Page):
 
     def refresh(self):
         self.database.refresh()
+        self.rule_data.refresh()
         groupnames.offer(self.groups)
         self.rules.order()
 
