@@ -78,7 +78,7 @@ LOWER_IS_WORSE = {"uptime", "wifi_signal", "cert_days", "sensor_battery", "wan_u
 
 DEFAULT_SETTINGS = {
     # general
-    "retention_days": 90, "workers": 25, "ssh_log_days": 365,
+    "retention_days": 90, "workers": 25, "ssh_log_days": 365, "audit_syslog": {},
     "scanning_charts": True, "default_verify_ssl": True, "default_ssh_port": 22, "scan_confirm_over": 256,
     # connections
     "ssh_timeout": 20, "http_timeout": 15, "retries": 1, "retry_delay": 3,
@@ -895,10 +895,34 @@ def _m21_jobs(c):
         good REAL NOT NULL DEFAULT 0, since REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')""")
 
 
+def _m22_audit_seals(c):
+    """Every audit entry sealed to the one before it (core/audit.py). Those already here are sealed as they are now: what happened to
+    them before can't be told, what happens after can."""
+    from core import audit
+    if "seal" not in {r[1] for r in c.execute("PRAGMA table_info(audit)")}:
+        try:
+            c.execute("ALTER TABLE audit ADD COLUMN seal TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError as e:                # another program opened the file at the same moment and did it
+            if "duplicate column" not in str(e):
+                raise
+    c.execute("""CREATE TABLE IF NOT EXISTS audit_chain (
+        id INTEGER PRIMARY KEY CHECK (id = 1), start TEXT NOT NULL DEFAULT '', head TEXT NOT NULL DEFAULT '', sent INTEGER NOT NULL DEFAULT 0)""")
+    if not c.in_transaction:
+        c.execute("BEGIN IMMEDIATE")
+    if c.execute("SELECT 1 FROM audit_chain").fetchone():
+        return                                               # (that other program sealed them)
+    before, seals = "", []
+    for r in c.execute("SELECT id, at, actor, action, detail FROM audit ORDER BY id"):
+        before = audit.seal(before, *tuple(r)[1:])
+        seals.append((before, r[0]))
+    c.executemany("UPDATE audit SET seal = ? WHERE id = ?", seals)
+    c.execute("INSERT INTO audit_chain(id, head, sent) VALUES(1, ?, ?)", (before, seals[-1][1] if seals else 0))
+
+
 MIGRATIONS = [(1, _m1_legacy_columns), (2, _m2_agent_history), (3, _m3_agent_tokens), (4, _m4_device_checks), (5, _m5_ansible_runs),
               (6, _m6_shared), (7, _m7_org_uids), (8, _m8_faster_history), (9, _m9_api_tester), (10, _m10_assistant), (11, _m11_device_software),
               (12, _m12_assistant_searches), (13, _m13_backup_secrets), (14, _m14_unifi_seen), (15, _m15_result_items), (16, _m16_runs_started), (17, _m17_device_settings), (18, _m18_uptime_lists),
-              (19, _m19_agent_token_orgs), (20, _m20_org_summary), (21, _m21_jobs)]
+              (19, _m19_agent_token_orgs), (20, _m20_org_summary), (21, _m21_jobs), (22, _m22_audit_seals)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
@@ -1373,7 +1397,7 @@ GLOBAL_ONLY = {"credential_manager_carried", "rules_key", "rules_signed", "windo
                "update_check", "update_auto_install", "update_last_check", "update_skip", "update_pending",
                "ansible_backend", "ansible_distro", "ansible_command", "ansible_playbooks", "ansible_server_device", "ansible_server",
                "ansible_check_default", "ansible_keep_runs", "fileserver", "iperf_path", "openssl_path", "snippets",
-               "ssh_log_days",
+               "ssh_log_days", "audit_syslog",
                "agent_cert_warned", "agent_enabled", "agent_token_days", "agent_port", "agent_bind", "agent_address",
                "vault_provider", "vault_config", "vault_collections_migrated", "vault_direct", "update_direct", "vault_keep_copies", "install_uid", "demarc",
                "ai_provider", "ai_model", "ai_depth", "ai_spend_limit", "ai_run_commands", "ai_search", "assistant_button",

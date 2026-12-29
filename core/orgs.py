@@ -454,6 +454,7 @@ def remove_many(org_ids, move_to=None):
 
 def _move_rest(src, dst):
     """Sessions not tied to a device, profiles, custom checks, maintenance windows and the audit log, after the devices moved."""
+    from core import audit as A
     from core import sessions as S
     with db.within(src):
         with db.connect() as c:
@@ -476,8 +477,8 @@ def _move_rest(src, dst):
                 _insert(c, "custom_checks", {**chk, "name": n, "shared": 0})
             for w in windows:
                 _insert(c, "maintenance", {**w, "shared": 0})
-            for a in audit:
-                _insert(c, "audit", a)
+            for a in audit:                                    # sealed again, after the entries already there
+                A.write(c, a["at"], a["actor"], a["action"], a["detail"])
     for s in sessions:
         path = spaths.get(s.get("folder_id"))
         with db.within(dst):

@@ -31,6 +31,7 @@ A Windows desktop tool for checking, documenting and troubleshooting a multi-ven
   - [iperf3](#iperf3)
 - [Automation (Ansible)](#automation-ansible)
 - [Assistant](#assistant)
+- [The audit log](#the-audit-log)
 - [Without the window](#without-the-window)
 - [Updates and About](#updates-and-about)
 - [Build and test](#build-and-test)
@@ -718,7 +719,8 @@ details (with its software version as last read by the checks), the latest check
 and what changed between two versions, the Firmware Transfer check results, the audit log, terminal session logs, and what is on
 screen: the section and page, the organization, what is selected and the visible content on Inventory, Results, History, Configs,
 Tools > Command Runner and Firmware Transfer, Sessions, and Automation/AI. Every password, key and community string in Toner's
-vault is replaced by **** before anything leaves Toner, and no screenshot is ever taken. The Assistant cannot change anything on a
+vault is replaced by **** before anything leaves Toner, and what a device printed (session logs, command output, a terminal on screen)
+is also searched for passwords, keys and communities the vault doesn't know, which become `<masked>`. No screenshot is ever taken. The Assistant cannot change anything on a
 device, change settings or send anything; every tool call is written to the audit log ("assistant", "read core-sw1's history").
 
 In **Global** it also reads the summary of each organization that the Overview lists (status, how many devices are down, failing or warned, the five
@@ -766,6 +768,18 @@ over every organization for the calendar month: when it is reached nothing more 
 monthly spend limit (USD 20) is reached. Raise it under Settings > AI.** The **Automation/AI > Assistant** page shows this
 organization's month (conversations, tokens, cost), **USD 14.90 of 20 across all organizations**, what the Assistant can see, and
 the conversation list; in Global it shows every organization's month side by side and the total.
+
+## The audit log
+
+Settings > Audit log lists what was changed in Toner, by whom and when. Entries are kept for a year.
+
+- **Every entry is sealed to the one before it** (a SHA-256 chain), so an entry can't be changed or removed without breaking the seals
+  after it. **Check for changes** goes through them all and says where the first break is. Entries from before this version were
+  sealed as they were when Toner was updated.
+- **Send to syslog...** (admins, with Global picked) also sends every entry of every organization, with its seal, to a syslog server
+  over UDP, TCP or TLS (the certificate is always checked). This is what proves the log: someone who can write Toner's database and
+  knows how it works could seal a changed list again, but not the copy on another machine. Entries wait while the server is away.
+- An entry that could not be written (a full disk) is counted, and the next one says how many are missing.
 
 ## Without the window
 

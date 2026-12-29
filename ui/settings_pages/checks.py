@@ -1,13 +1,14 @@
 """Settings pages: custom checks, configuration backups and the audit log."""
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
-from core import audit, custom, db
+from core import audit, auditsend, custom, db, perms
+from core.threads import Thread
 from ui import groupnames
 from ui.widgets import EmptyHint, GroupPicker
-from ui.kit import CommandBar, Switch, when_empty
+from ui.kit import CommandBar, InlineMessage, Switch, when_empty
 from ui.settings_base import Page, actions, note, spin
 from ui.theme import SPACE
 
@@ -345,6 +346,16 @@ class BackupsPage(Page):
 
 
 # ------------------------------------------------------------------ Audit log
+class SealCheck(Thread):
+    done = Signal(str, str)                        # "ok", "warn" or "fail", and what to say
+
+    def run(self):
+        try:
+            self.done.emit(*audit.said(audit.verify_all()))
+        except Exception as e:                     # noqa: BLE001  (said on the page: a check that ends in silence looks like a good one)
+            self.done.emit("fail", f"The audit log could not be checked: {type(e).__name__}: {e}")
+
+
 class AuditPage(Page):
     title = "Audit log"
     every_org = True
@@ -368,8 +379,15 @@ class AuditPage(Page):
         refresh.clicked.connect(self.refresh)
         export.clicked.connect(self.export)
         self.search.setMaximumWidth(320)
-        self.put(note("Changes made in Toner: devices, credentials, custom checks, backups, commands run, discovery scans and settings. Entries are kept for a year."),
-                 CommandBar().add(refresh, export).add_right(self.search), self.table)
+        self.check_btn, self.forward_btn = QPushButton("Check for changes"), QPushButton("Send to syslog...")
+        self.check_btn.setToolTip("Checks that no entry was changed or removed since it was written")
+        self.check_btn.clicked.connect(self.check)
+        self.forward_btn.clicked.connect(self.forward)
+        self.checker = None
+        self.said = InlineMessage()
+        self.put(note("Changes made in Toner: devices, credentials, custom checks, backups, commands run, discovery scans and settings. Entries are kept for a year, "
+                      "each sealed to the one before it."),
+                 CommandBar().add(refresh, export, self.check_btn, self.forward_btn).add_right(self.search), self.said, self.table)
         self.lay.setStretchFactor(self.table, 1)
         self.put(self.info)
         when_empty(self.table, "Nothing to show", "No entry matches, or nothing was recorded yet")
@@ -399,7 +417,40 @@ class AuditPage(Page):
         self.info.setText(f"{len(self.rows)} entr{'y' if len(self.rows) == 1 else 'ies'} shown (newest first).")
 
     def load(self):
+        self.said.clear()
+        self.show_forwarding()
         self.refresh()
+
+    def check(self):
+        """Every seal of what is listed, on a thread: Global reads each organization's file from start to end."""
+        if self.checker is not None and self.checker.isRunning():
+            return
+        self.check_btn.setEnabled(False)
+        self.said.say("info", "Checking...", closable=False)
+        self.checker = SealCheck()
+        self.checker.done.connect(self._checked)
+        self.checker.start()
+
+    def _checked(self, kind, text):
+        self.check_btn.setEnabled(True)
+        self.said.say(kind, text)
+
+    def show_forwarding(self):
+        """The button belongs to Global (one server for every organization) and to an admin: it is what keeps the list honest."""
+        self.forward_btn.setVisible(db.home() == db.GLOBAL)
+        self.forward_btn.setEnabled(perms.is_admin())
+        cfg = auditsend.settings()
+        self.forward_btn.setToolTip(perms.REASON if not perms.is_admin() else f"Every entry is also sent to {cfg['host']}" if cfg["on"] else
+                                    "Sends every entry to your syslog server too, where nobody at this computer can change it")
+        if cfg["on"] and auditsend.problem:
+            self.said.say("warn", f"Entries are waiting: they could not be sent to {cfg['host']}. {auditsend.problem}")
+
+    def forward(self):
+        from ui.auditforward import ForwardDialog
+        if ForwardDialog(self).exec():
+            self.said.clear()
+            self.show_forwarding()
+            self.refresh()
 
     def export(self):
         import csv
