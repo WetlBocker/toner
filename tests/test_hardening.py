@@ -1037,17 +1037,40 @@ check("a snapshot: one row per Windows rule but for the two a domain controller 
 db.set_setting("hardening_off", ["win uac"])
 check("a rule switched off has no row", "Hardening: UAC off" not in {r.check for r in A.scan(wd)}); db.set_setting("hardening_off", [])
 
-print("== Settings > Scanning lists the rules under vendor headings")
+print("== Settings > Scanning lists the rules, a row per vendor that opens")
+from ui.settings import signature
 from ui.settings_pages.scanning import ScanningPage
 from PySide6.QtCore import Qt
-pg = ScanningPage(); pg.load()
-check("every rule, ticked, with its severity, under eight headings", pg.rules.count() == len(H.RULES) + 8 and pg.rules.item(0).text() == "Cisco (IOS, IOS XE, NX-OS, ASA)"
-      and pg.rules.item(0).flags() == Qt.ItemFlag.NoItemFlags and pg.rules.item(1).text() == "Telnet allowed on VTY lines  (FAIL)"
-      and pg.rules.item(len(H.CISCO) + 1).text() == "FortiGate" and all(it.checkState().name == "Checked" for it in pg._rule_items()) and len(pg._rule_items()) == len(H.RULES))
-pg.rules.item(2).setCheckState(Qt.CheckState.Unchecked); pg.save()
-check("unticking saves the key, installation-wide", db.get_setting("hardening_off") == ["http"] and "hardening_off" in db.GLOBAL_ONLY)
-pg.load()
-check("...and loads back unticked", pg.rules.item(2).checkState() == Qt.CheckState.Unchecked and pg.rules.item(1).checkState() == Qt.CheckState.Checked)
+ON, OFF, SOME = Qt.CheckState.Checked, Qt.CheckState.Unchecked, Qt.CheckState.PartiallyChecked
+db.set_setting("hardening_off", ["of another version"])
+pg = ScanningPage(); pg.load(); pg.show(); app.processEvents(); L = pg.rules
+def vendor(name): return next(t for t in L.vendors() if t.text(0).startswith(name))
+def rule(key): return next(it for it in L.rules() if it.data(0, Qt.ItemDataRole.UserRole) == key)
+def seen(): return [it.text(0) for it in L.rules() if not it.isHidden()]
+check("every rule, on, with its severity, under eight vendors, all closed", len(L.vendors()) == 8 and [it.data(0, Qt.ItemDataRole.UserRole) for t in sorted(L.vendors(), key=lambda t: [g[0] for g in H.GROUPS].index(t.data(0, Qt.ItemDataRole.UserRole))) for it in L.rules(t)] == [r[0] for r in H.RULES]
+      and all(it.checkState(0) == ON for it in L.rules()) and rule("telnet").text(1) == "FAIL" and not any(t.isExpanded() for t in L.vendors()))
+used = {{"cisco": "Cisco", "windows": "Windows", "fortinet": "FortiGate", "juniper": "Juniper", "mikrotik": "MikroTik", "arista": "Arista", "paloalto": "Palo Alto", "hpe": "HPE"}[v] for v in {d["vendor"] for d in db.list_devices()} if v in H.BY_VENDOR}
+check("the vendors that have devices come first, the others say so", used and all(any(t.text(0).startswith(u) for u in used) for t in L.vendors()[:len(used)]) and all(t.text(1).endswith("no devices") for t in L.vendors()[len(used):])
+      and not any(t.text(1).endswith("no devices") for t in L.vendors()[:len(used)]), (used, [(t.text(0), t.text(1)) for t in L.vendors()]))
+was = signature(pg); L.find.setText("snmp"); L.vendors()[0].setExpanded(True); check("looking for a rule is no change to save", signature(pg) == was); L.find.clear()
+rule("http").setCheckState(0, OFF)
+check("a rule switched off is", signature(pg) != was and [r for r in pg.describe_extra() if r[1] == "off"] == [("Cisco (IOS, IOS XE, NX-OS, ASA): HTTP server on", "off")])
+check("the vendor shows that some are off, and how many", vendor("Cisco").checkState(0) == SOME and vendor("Cisco").text(1).startswith(f"1 off of {len(H.CISCO)}") and L.count.text() == f"{len(H.RULES)} rules, 1 switched off.", vendor("Cisco").text(1))
+pg.save(); check("saved, installation-wide; a rule this version doesn't know stays off", db.get_setting("hardening_off") == ["http", "of another version"] and "hardening_off" in db.GLOBAL_ONLY, db.get_setting("hardening_off"))
+pg.load(); check("...and loads back off", rule("http").checkState(0) == OFF and rule("telnet").checkState(0) == ON)
+vendor("FortiGate").setCheckState(0, OFF); check("a vendor's tick switches all of its rules", all(it.checkState(0) == OFF for it in L.rules(vendor("FortiGate"))) and vendor("FortiGate").text(1).startswith("All off") and rule("telnet").checkState(0) == ON)
+vendor("FortiGate").setCheckState(0, ON); check("...and back", all(it.checkState(0) == ON for it in L.rules(vendor("FortiGate"))))
+L.find.setText("banner")
+check("search: only what matches, opened, of every vendor", len(seen()) > 2 and all("banner" in x.lower() for x in seen()) and all(t.isExpanded() for t in L.vendors() if not t.isHidden()), seen())
+check("...where a vendor has no tick, which would switch rules that aren't shown", vendor("Cisco").data(0, Qt.ItemDataRole.CheckStateRole) is None and not vendor("Cisco").flags() & Qt.ItemFlag.ItemIsUserCheckable)
+n = len(seen()); check("the button says how many it switches off", L.all_off.text() == f"Switch off {n}" and not L.all_on.isEnabled(), L.all_off.text()); L.all_off.click()
+check("...and switches those and no others", sum(it.checkState(0) == OFF for it in L.rules()) == n + 1 and L.all_on.text() == f"Switch on {n}")
+L.all_on.click(); L.find.setText("fortigate ntp"); check("a vendor's name can be searched for too", seen() and all(it.parent().text(0) == "FortiGate" for it in L.rules() if not it.isHidden()), seen())
+L.find.setText("no such rule"); check("nothing found says so", not seen() and L.count.text().startswith("No rule matches.")); L.find.clear()
+L.show_.setCurrentIndex(L.show_.findData("off")); check("only those switched off", seen() == ["HTTP server on"], seen())
+L.show_.setCurrentIndex(L.show_.findData("FAIL")); check("only the FAIL rules", len(seen()) == sum(r[2] == "FAIL" for r in H.RULES)); L.show_.setCurrentIndex(0)
+check("cleared: closed again, with the ticks as they were", len(seen()) == len(H.RULES) and not any(t.isExpanded() for t in L.vendors()) and L.off() == ["http", "of another version"] and vendor("Cisco").checkState(0) == SOME)
+low = L.tree.height(); vendor("Cisco").setExpanded(True); check("the list grows with what is open", L.tree.height() > low); pg.close()
 db.set_setting("hardening_off", [])
 readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8").read()
 check("the README says so", "**Configuration hardening:**" in readme and "FortiGate:" in readme and "Palo Alto:" in readme and "Untick rules under Settings > Scanning" in readme)
