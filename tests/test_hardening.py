@@ -1052,7 +1052,7 @@ db.set_setting("hardening_off", [])
 readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8").read()
 check("the README says so", "**Configuration hardening:**" in readme and "FortiGate:" in readme and "Palo Alto:" in readme and "Untick rules under Settings > Scanning" in readme)
 from core.version import VERSION
-check("version 2.0.3", VERSION == "2.0.3")
+check("version 2.1.0", VERSION == "2.1.0")
 
 print("== final review fixes")
 jn_s = by(BAD_JN.replace("community public", "community s3cr3t"), "", vendor="juniper")
