@@ -63,7 +63,7 @@ for name, make, attr, key, width in (("Automation", AutomationTab, "pages", "aut
 readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8").read()
 check("the README says so", "the page list can be folded away" in readme)
 from core.version import VERSION
-check("version 2.0.3", VERSION == "2.0.3")
+check("version 2.1.0", VERSION == "2.1.0")
 
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)
