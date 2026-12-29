@@ -82,12 +82,6 @@ def line(entry):
     return f"<{PRIORITY}>1 {at} {host} Toner {os.getpid()} audit - {json.dumps(entry, ensure_ascii=True)}".encode("ascii")
 
 
-def _tls():
-    ctx = ssl.create_default_context()
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    return ctx
-
-
 def send(cfg, lines, context=None):
     """Send these lines. Raises OSError (ssl's and the resolver's errors are ones too) when they could not be."""
     if cfg["kind"] == "udp":
@@ -98,7 +92,11 @@ def send(cfg, lines, context=None):
                 s.sendto(data, to)
         return
     with socket.create_connection((cfg["host"], cfg["port"]), timeout=TIMEOUT) as raw:
-        s = (context or _tls()).wrap_socket(raw, server_hostname=cfg["host"]) if cfg["kind"] == "tls" else raw
+        s = raw
+        if cfg["kind"] == "tls":
+            ctx = context or ssl.create_default_context()
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            s = ctx.wrap_socket(raw, server_hostname=cfg["host"])
         with s:
             s.sendall(b"".join(b"%d %s" % (len(data), data) for data in lines))
             if cfg["kind"] == "tls":
