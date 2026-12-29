@@ -52,6 +52,9 @@ def _same_line(pattern):
     return pattern.replace(r"[^\s{]", "\0").replace(r"\s", _H).replace("\0", r"[^\s{]")
 
 
+_KEY_BLOCK = re.compile(r"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)(?!\n?<masked>)[^-]*(-----END [A-Z0-9 ]*PRIVATE KEY-----)")
+
+
 def _cli(m):
     """The first rule's replacement: the rest of the line is the secret, and a line's ending ; stays."""
     rest = m.group(2).rstrip()
@@ -89,6 +92,38 @@ MASKS = [
     # RouterOS
     (re.compile(r"(?i)\b(password|secret|passphrase|private-key|wpa-pre-shared-key|wpa2-pre-shared-key|trap-community)=(\"[^\"]*\"|\S+)"),
      r"\1=<masked>"),
+    # ---- whatever the line: the word before the secret says it, or the secret's own shape does
+    # Cisco, Arista, NX-OS: a type number between the word and the secret (ip ftp password 7 ..., server-key 7 ..., pac key 7 ..., ppp chap password 0 ...)
+    (re.compile(_same_line(r"(?im)^(?!\s*key\s+\d+\s*$)(.*?(?<![\w-])(?:password|passwd|secret|passphrase|key|server-key|key-string|key-octet-string|pre-shared-key|"
+                           r"set-key(?:\s+(?:ascii|hex))?|wpa-psk(?:\s+(?:ascii|hex))?)\s+(?:0|5|6|7|8|8a|9|10|sha512|\d+\s+encrypted))\s+(?!<masked>|\{)\S+")), r"\1 <masked>"),
+    # ...and the ones written without a number
+    (re.compile(_same_line(r"(?im)^(\s*(?:ip\s+(?:ftp|http\s+client|ssh)\s+password|ppp\s+(?:chap|pap)\s+(?:sent-username\s+\S+\s+)?password|failover\s+(?:ipsec\s+pre-shared-)?key|"
+                           r"ldap-login-password|key-octet-string|(?:ikev[12]\s+)?(?:(?:local|remote)-authentication\s+)?pre-shared-key(?:\s+(?:local|remote|address\s+\S+\s+key))?|"
+                           r"client\s+\S+\s+server-key))\s+(?!<masked>|\d+\s+<masked>|\*+\s*$)\S.*$")), r"\1 <masked>"),
+    # a RADIUS or AAA server's `key <word>` under its own block: a key chain's `key 1` is a number, and a Junos `key {` opens a block
+    (re.compile(_same_line(r"(?im)^(\s+key)\s+(?!<masked>|\d+\s*$|\d+\s*\{|\{|\*+\s*$|chain\b|\"<masked>\")(\S+)\s*$")), r"\1 <masked>"),
+    # SNMP version 3 users with words between the name and `auth` (a role, an engine ID)
+    (re.compile(_same_line(r"(?im)^(\s*snmp-server\s+user\s+(?:\S+\s+){1,8}?auth\s+\S+)\s+(?!<masked>)\S.*$")), r"\1 <masked>"),
+    # AOS-CX
+    (re.compile(_same_line(r"(?i)(?<![\w-])(ciphertext|plaintext)\s+(?!<masked>)\S+")), r"\1 <masked>"),
+    # Junos marks its own secrets, and writes them as "$9$..." wherever they are
+    (re.compile(_same_line(r'(?im)^([^"\n]*)"(?!<masked>)[^"\n]*"(\s*;?\s*##\s*SECRET-DATA)')), r'\1"<masked>"\2'),
+    (re.compile(r'(?i)\b(authentication-password|privacy-password|privacy-key)\s+"(?!<masked>)[^"\n]*"'), r'\1 "<masked>"'),
+    # FortiOS: every encrypted value says ENC, and any setting named as a secret is one
+    (re.compile(_same_line(r"(?im)^(\s*set\s+\S+)\s+ENC\s+\S.*$")), r"\1 <masked>"),
+    (re.compile(_same_line(r"(?im)^(\s*set\s+(?:[\w-]+-)?(?:password|passwd|secret|psk|psksecret|passphrase|api-key|auth-key|secondary-key|tertiary-key|private-key)(?:-?(?:l?\d|primary|secondary))?)\s+"
+                           r"(?!<masked>|(?:enable|disable)\s*$)\S.*$")), r"\1 <masked>"),
+    # PAN-OS: any element named as a secret, whatever comes before the word
+    (re.compile(r"<((?:[\w.-]+-)?(?:password|passwd|secret|passphrase|private-key|authentication-key|auth-key|api-key))>(?!<masked>)[^<]+</\1>"), r"<\1><masked></\1>"),
+    # RouterOS: the same for name=value
+    (re.compile(r"(?i)(?<![\w-])((?:[\w-]+-)?(?:password|secret|passphrase|private-key|preshared-key|pre-shared-key|auth-key|authentication-key|encryption-key))="
+                r"(?!<masked>|\"\"|(?:yes|no)\b)(\"[^\"\n]*\"|[^\s\"]+)"), r"\1=<masked>"),
+    # shapes that are a secret anywhere: a private key, a password hash, a signed token, an Authorization header, a password in a URL
+    (_KEY_BLOCK, r"\1\n<masked>\n\2"),
+    (re.compile(r"(?<![\w$])\$(?:1|2[aby]|5|6|8|9|14|y|sha512|argon2id?)\$[^\s\"'<;,]{4,}"), "<masked>"),
+    (re.compile(r"\beyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]*"), "<masked>"),
+    (re.compile(r"(?i)\b(authorization[ \t]*[:=][ \t]*[\"']?(?:basic|bearer|token)|x-pan-key[ \t]*[:=]|x-api-key[ \t]*[:=])[ \t]+(?!<masked>)[^\s\"']+"), r"\1 <masked>"),
+    (re.compile(r"(?i)\b((?:ftp|ftps|sftp|scp|tftp|https?|ldaps?|smb)://[^\s:/@\"]*(?:@[^\s:/@\"]+)?:)(?!<masked>)[^\s\"]*@"), r"\1<masked>@"),
 ]
 
 # SNMP community names that are a plain name only inside their section: masked there, not elsewhere (a Junos BGP community, a
@@ -181,6 +216,29 @@ def mask_secrets(text):
     for rx, repl in MASKS:
         text = rx.sub(repl, text)
     return _mask_snmp_names(text)
+
+
+# what a terminal puts before a command (sw1(config)#, user@fw>, [admin@mt] >, PS C:\\>): the rules above look at how a line starts
+_PROMPT = re.compile(r"^(?:PS [^\n>]{0,80}>|\[[^\]\n]{1,80}\] ?[\w/ -]{0,40}>|[\w.@:~/-]{1,80}(?:\([^)\n]{1,60}\))?[ ]?[#>$%]|>)[ \t]*(?=\S)")
+# "password": "x", api_key = x, Community : x (JSON, YAML, PowerShell's lists)
+_FIELD = re.compile(r"""(?i)((?<![\w-])["']?(?:[\w-]*[_-])?(?:password|passwd|pwd|secret|passphrase|psk|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|(?:access|refresh|auth|api)?[_-]?token|community)["']?[ \t]*[:=][ \t]*)"""
+                    r"""(?!<masked>|\*{3,}|(?:true|false|null|none|yes|no|enabled|disabled)\b)("[^"\n]+"|'[^'\n]+'|[^\s"',;}\]]+)""")
+
+
+def mask_terminal(text):
+    """Terminal output or a command's answer with its secrets masked: a configuration may be anywhere in it, after a prompt too, and so
+    may JSON or `name: value` lists. For text that leaves Toner; it hides more than a stored backup needs."""
+    heads, rest = [], []
+    for line in (text or "").split("\n"):
+        m = _PROMPT.match(line)
+        heads.append(m.group(0) if m else "")
+        rest.append(line[m.end():] if m else line)
+    # the private keys first and whole, so that every line after that is still beside its own prompt
+    body = _KEY_BLOCK.sub(lambda m: m.group(1) + "\n<masked>" + "\n" * max(1, m.group(0).count("\n") - 1) + m.group(2), "\n".join(rest))
+    lines = _FIELD.sub(lambda m: m.group(1) + "<masked>", mask_secrets(body)).split("\n")
+    if len(lines) != len(heads):                         # (no rule adds or takes a line otherwise; if one ever does, the prompts go)
+        return "\n".join(lines)
+    return "\n".join(h + l for h, l in zip(heads, lines))
 
 
 def sha(text):

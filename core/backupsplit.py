@@ -38,9 +38,11 @@ def _unchecked(c):
         raise
 
 
-MASKER = 2                     # Bump when backup.mask_secrets hides more. 1: SNMP community names for Junos, FortiOS, PAN-OS and RouterOS.
+MASKER = 3                     # Bump when backup.mask_secrets hides more. 1: SNMP community names for Junos, FortiOS, PAN-OS and RouterOS.
 #                                2: secrets after other words (BGP neighbor, OSPF, HSRP/VRRP/GLBP, SNMP trap hosts, RADIUS/TACACS keys), Junos
 #                                key and simple-password, PAN-OS bind-password.
+#                                3: a numbered password or key after any words, SNMPv3 users with a role or engine ID, AOS-CX ciphertext, every
+#                                FortiOS ENC value, any PAN-OS or RouterOS name ending in password or secret, private keys, hashes, URLs.
 _DONE = "backups_masked_with"  # the file's settings row: the MASKER its looked-at versions were masked with
 
 
@@ -164,6 +166,12 @@ def _mask_findings(c):
         if masked != (r["message"] or ""):
             changed.append((masked, r["id"]))
     c.executemany("UPDATE scan_results SET message=? WHERE id=?", changed)
+    changed = []                                         # an accepted one the same way, so it still matches the scan's (core/accepted.py)
+    for r in c.execute("SELECT rowid AS id, finding FROM accepted_findings").fetchall():
+        masked = ": ".join(backup.mask_secrets(part) for part in r["finding"].split(": "))
+        if masked != r["finding"]:
+            changed.append((masked, r["id"]))
+    c.executemany("UPDATE accepted_findings SET finding=? WHERE rowid=?", changed)
 
 
 def secrets_kept():

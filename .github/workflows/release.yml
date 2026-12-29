@@ -24,6 +24,7 @@ jobs:
   release:
     needs: agent
     runs-on: windows-latest
+    environment: release                          # holds TONER_UPDATE_KEY; give it a required reviewer, so no release is signed without one
     timeout-minutes: 90                           # tests and installer took 44 of the old 45 for 2.0.3, and the publish step was cut off
     permissions:
       contents: write
@@ -95,6 +96,15 @@ jobs:
             $env:SIGN_PFX = "$env:RUNNER_TEMP\sign.pfx"
           }
           powershell -File packaging\build.ps1
+      - name: Sign it for Toner's own update check (after the code signing, which changes the file)
+        if: steps.have.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          TONER_UPDATE_KEY: ${{ secrets.TONER_UPDATE_KEY }}
+        run: |
+          $v = (python -c "from core.version import VERSION; print(VERSION)").Trim()
+          python packaging\sign_release.py sign "build\installer\Toner-Setup-$v.exe"
+          if ($LASTEXITCODE) { throw "Signing the release failed" }
       - name: Publish the release
         if: steps.have.outputs.skip != 'true'
         shell: pwsh
@@ -102,10 +112,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = (python -c "from core.version import VERSION; print(VERSION)").Trim()
-          gh release create "${{ github.ref_name }}" "build\installer\Toner-Setup-$v.exe" (Get-ChildItem agent\dist\toner-agent-* | ForEach-Object { $_.FullName }) --title "Toner $v" --generate-notes
+          gh release create "${{ github.ref_name }}" (Get-ChildItem "build\installer\Toner-Setup-$v.exe*" | ForEach-Object { $_.FullName }) (Get-ChildItem agent\dist\toner-agent-* | ForEach-Object { $_.FullName }) --title "Toner $v" --generate-notes
 
   linux:
     needs: release                                # the release exists by now (made by the Windows job, or by hand)
+    environment: release
     runs-on: ubuntu-22.04                         # the oldest supported Ubuntu: the AppImage then runs on newer ones too
     timeout-minutes: 45
     permissions:
@@ -155,9 +166,13 @@ jobs:
         if: steps.have.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TONER_UPDATE_KEY: ${{ secrets.TONER_UPDATE_KEY }}
         run: |
           v=$(python -c "from core.version import VERSION; print(VERSION)")
-          gh release upload "${{ github.ref_name }}" "build/installer/Toner-$v-x86_64.AppImage"
+          f="build/installer/Toner-$v-x86_64.AppImage"
+          python packaging/sign_release.py sign "$f"
+          if [ -f "$f.sig" ]; then gh release upload "${{ github.ref_name }}" "$f.sig" --clobber; fi      # first, so the AppImage is never there without it
+          gh release upload "${{ github.ref_name }}" "$f"
       - name: SHA256SUMS.txt, so anyone can check the files by hand
         if: steps.have.outputs.skip != 'true'
         env:

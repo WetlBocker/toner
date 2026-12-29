@@ -11,7 +11,7 @@ from datetime import datetime
 
 import keyring
 
-from core import agents, db, quiet
+from core import accepted, agents, db, quiet
 
 log = logging.getLogger(__name__)
 GLOBAL = db.GLOBAL
@@ -214,6 +214,7 @@ def _move_from(src, dst, devs, with_data):
             new["profile_id"] = _profile_in(src, dst, row.get("profile_id"), profiles)
             new["id"], new["org"] = db.save_device(new), dst
             db.copy_software(row, new)                         # the version last read from it comes along, into dst's file
+            accepted.copy(row, new)                            # and what was accepted of its hardening findings
         for kind in db.SECRET_KINDS:
             _move_secret(src, dst, row["name"] + db.SECRET_KINDS[kind])
         if with_data:
@@ -454,6 +455,7 @@ def remove_many(org_ids, move_to=None):
 
 def _move_rest(src, dst):
     """Sessions not tied to a device, profiles, custom checks, maintenance windows and the audit log, after the devices moved."""
+    from core import audit as A
     from core import sessions as S
     with db.within(src):
         with db.connect() as c:
@@ -476,8 +478,8 @@ def _move_rest(src, dst):
                 _insert(c, "custom_checks", {**chk, "name": n, "shared": 0})
             for w in windows:
                 _insert(c, "maintenance", {**w, "shared": 0})
-            for a in audit:
-                _insert(c, "audit", a)
+            for a in audit:                                    # sealed again, after the entries already there
+                A.write(c, a["at"], a["actor"], a["action"], a["detail"])
     for s in sessions:
         path = spaths.get(s.get("folder_id"))
         with db.within(dst):

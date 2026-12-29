@@ -8,9 +8,9 @@ from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenu, QPushButton, QTreeWidgetItem, QWidget
 
-from core import advisories, brand, db, reports, scope
+from core import accepted, advisories, brand, db, reports, scope
 from core.threads import Thread
-from ui import chartspec, cvecheck
+from ui import acceptfinding, chartspec, cvecheck
 from ui.theme import SPACE
 from ui.finder import shown_devices
 from drivers.base import SEVERITY
@@ -141,7 +141,7 @@ class ScanningTab(ResultsTab):
         if unsure:                                          # "could not confirm" and "could not read" stay in view, not folded under "do not apply"
             parent.addChild(self._check_row(unsure))
             rows = [r for r in rows if r is not unsure]
-        for r in [r for r in rows if r.check == advisories.UNSETTLED]:          # nor "may be affected": it does apply
+        for r in [r for r in rows if r.check == advisories.UNSETTLED or accepted.is_accepted(r)]:      # nor "may be affected": it does apply; nor what was accepted
             parent.addChild(self._check_row(r))
             rows = [x for x in rows if x is not r]
         if self._vendors.get(key) != "windows":
@@ -243,8 +243,50 @@ class ScanningTab(ResultsTab):
         if not self.open_link(self.table.currentItem()):
             super()._enter()
 
+    # ---------- accepted hardening findings (core/accepted.py): the page keeps the rows as the scan found them, and marks them when it lists them
+    def _group(self):
+        return self._marked(super()._group())
+
+    @staticmethod
+    def _marked(groups):
+        marked = iter(accepted.shown([r for rows in groups.values() for r in rows]))      # (all at once: each file is asked one time)
+        return {name: [next(marked) for _ in rows] for name, rows in groups.items()}
+
+    def _all_ok(self, rows):
+        n = sum(accepted.is_accepted(r) for r in rows)
+        return f"all OK, {n} accepted" if n else super()._all_ok(rows)
+
+    def _findings(self, item):
+        """The hardening findings among the selected rows (just `item`'s when it is not one of them): (those to accept, those accepted)."""
+        items = self.table.selectedItems()
+        items = items if item in items else [item]
+        picked = {(self.device_row(it).data(0, ROLE), it.text(1)) for it in items}
+        rows = [r for name, rows in self._group().items() for r in rows if (name, r.check) in picked]
+        return [r for r in rows if accepted.can(r)], [r for r in rows if accepted.is_accepted(r)]
+
+    def _more_menu(self, menu, item):
+        to_accept, done = self._findings(item)
+        if not (to_accept or done):
+            return
+        menu.addSeparator()
+        may = accepted.allowed() and not any(accepted.archived(accepted.file_of(r)[1]) for r in to_accept + done)
+        if to_accept:
+            n = len(to_accept)
+            menu.addAction("Accept this finding..." if n == 1 else f"Accept {n} findings...", lambda: self.accept(to_accept)).setEnabled(may)
+        if done:
+            n = len(done)
+            menu.addAction("Stop accepting this finding" if n == 1 else f"Stop accepting {n} findings", lambda: self.stop_accepting(done)).setEnabled(may)
+
+    def accept(self, rows):
+        if acceptfinding.AcceptDialog(rows, self).exec():
+            self.repopulate()
+
+    def stop_accepting(self, rows):
+        accepted.stop(rows)
+        self.repopulate()
+
     def _stored(self):
-        return db.latest_scan_results()
+        return db.latest_scan_results(as_found=True)
 
     def _worker(self, devices):
         return ScanWorker(devices)

@@ -5,8 +5,10 @@ How it works
     SHA-256 checksum for every uploaded file; a sidecar file named Toner-Setup-1.2.0.exe.sha256 also works.
     The installer is downloaded over HTTPS from GitHub only, its checksum is compared with the published one, and only
     then is it run (silently, per-user installs stay per-user). A download with no published checksum is never run.
-    The checksum comes from the same release, so it protects against a corrupted or swapped download, not against
-    someone who controls the repository.
+    The checksum comes from the same release, so on its own it protects against a corrupted or swapped download, not against
+    someone who can change the release. That is what the signature is for: once KEYS holds a public key, the release must also
+    carry Toner-Setup-1.2.0.exe.sig (packaging/sign_release.py), signed with the private half, which is not on the release page:
+    it names the file, its version, size and SHA-256. Without one that fits, nothing is downloaded.
 
     On Linux the release carries Toner-1.2.0-x86_64.AppImage. It is checked the same way and then put in place of the
     AppImage Toner is running from ($APPIMAGE; the running copy keeps working until Toner closes), so there is no installer.
@@ -23,7 +25,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from core import db, paths, platforms, proxy, trust
+from core import db, paths, platforms, proxy, signedfile, trust
 from core.version import REPO, VERSION
 
 API = "https://api.github.com/repos/{repo}/releases/latest"
@@ -36,6 +38,11 @@ WINDOWS_SETUP = re.compile(r"^Toner-Setup-(\d+(?:\.\d+){1,3})\.exe$", re.I)
 APPIMAGE = re.compile(r"^Toner-(\d+(?:\.\d+){1,3})-x86_64\.AppImage$", re.I)
 SETUP = WINDOWS_SETUP if sys.platform == "win32" else APPIMAGE   # what this system downloads from a release
 CHUNK = 65536
+PRODUCT = "toner"                                               # what a signature must be for
+# The public keys a release may be signed with (made by packaging/sign_release.py). Empty: releases are checked by checksum only.
+# To change the key, ship the new one beside the old one first: a copy only knows the keys it came with.
+KEYS = ()
+SIG_MAX = 16 * 1024
 
 
 class UpdateError(Exception):
@@ -55,6 +62,7 @@ class Release:
     asset_size: int = 0
     sha256: str = ""
     checksum_url: str = ""
+    sig_url: str = ""
 
 
 # ---------------------------------------------------------------- versions
@@ -163,6 +171,7 @@ def _fetch_release(url, timeout):
             digest = str(a.get("digest") or "")
             rel.sha256 = digest.split(":", 1)[1].lower() if digest.lower().startswith("sha256:") else ""
             break
+    rel.sig_url = next((a.get("browser_download_url") or "" for a in assets if rel.asset_name and a.get("name") == rel.asset_name + ".sig"), "")
     if rel.asset_name and not rel.sha256:
         for a in assets:
             if (a.get("name") or "").lower() in (rel.asset_name.lower() + ".sha256", "sha256sums.txt", "sha256sums"):
@@ -207,12 +216,44 @@ def expected_hash(rel, timeout=15):
                       "will not be installed automatically. Download it from the release page if you trust it.")
 
 
+NOT_SIGNED = "This release is not signed with a key this Toner knows, so it was not downloaded or installed."
+
+
+def check_signature(rel, sha, timeout=15):
+    """Nothing when Toner has no key of its own yet; else the release's signature must be by one, and for exactly this file: its name,
+    version, size and SHA-256 (`sha`, what the release says and the download is compared with). Raises UpdateError."""
+    if not KEYS:
+        return
+    if not rel.sig_url:
+        raise UpdateError(NOT_SIGNED)
+    _check_url(rel.sig_url)
+    raw = b""
+    try:
+        with requests.get(rel.sig_url, stream=True, timeout=timeout, headers={"User-Agent": "Toner"}, **_proxies(rel.sig_url)) as r:
+            r.raise_for_status()
+            _check_url(r.url)
+            for block in r.iter_content(CHUNK):
+                raw += block
+                if len(raw) > SIG_MAX:
+                    raise UpdateError(NOT_SIGNED)
+    except requests.RequestException as e:
+        raise UpdateError(f"Could not fetch the release's signature: {type(e).__name__}. Try again later.") from None
+    try:
+        said = signedfile.opened(raw, KEYS)
+    except ValueError:
+        raise UpdateError(NOT_SIGNED) from None
+    want = {"product": PRODUCT, "version": rel.version, "file": rel.asset_name, "sha256": sha}
+    if not isinstance(said, dict) or any(said.get(k) != v for k, v in want.items()) or (rel.asset_size and said.get("size") != rel.asset_size):
+        raise UpdateError("The release's signature is for another file or version, so it was not downloaded or installed.")
+
+
 def download(rel, dest_dir=None, progress=None, cancel=None, timeout=30):
     """Download and verify the installer. Returns (path, sha256). Raises UpdateError."""
     if not rel.asset_url:
         raise UpdateError("This release has no installer attached.")
     _check_url(rel.asset_url)
     want = expected_hash(rel)
+    check_signature(rel, want)
     dest_dir = str(dest_dir or updates_dir())
     os.makedirs(dest_dir, exist_ok=True)
     final = os.path.join(dest_dir, re.sub(r"[^\w.\-]", "_", rel.asset_name))

@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QSplitter, QStackedWidget, QStatusBar, QSystemTrayIcon, QVBoxLayout, QWidget
-from core import agents, audit, checks, db, demarc, dircheck, display, legacyssh, notify, paths, perms, reports, roles, schedreports, session, sessionlog, sessions, threads, trust, tunnel, updates
+from core import agents, audit, auditsend, checks, db, demarc, dircheck, display, legacyssh, notify, paths, perms, reports, roles, schedreports, session, sessionlog, sessions, threads, trust, tunnel, updates
 from ui import theme
 from ui.about import AboutTab
 from ui.configs import ConfigsTab
@@ -1396,6 +1396,7 @@ def signed_in_window(app, first=True):
     orgs.start()                                   # the organization picked last time
     sessionlog.purge(int(db.get_setting("ssh_log_days")))
     audit.purge(max(365, int(db.get_setting("ssh_log_days"))))
+    auditsend.start()                              # what the syslog server didn't get before Toner closed
     try:
         updates.prune()                            # keep the installers of the newest few versions, for going back
     except OSError:

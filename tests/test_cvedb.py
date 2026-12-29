@@ -11,7 +11,7 @@ SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "cvedb%d" % 
 os.makedirs(os.path.dirname(os.environ["NETCHECK_DB"]), exist_ok=True)
 from core import db
 db.init()
-from core import cvedb, updates
+from core import signedfile, cvedb, updates
 import _cvefixture as F
 
 ok = bad = 0
@@ -32,7 +32,7 @@ base = f"http://127.0.0.1:{web.server_address[1]}"
 
 print("== where it comes from")
 check("the manifest is the latest release's, on GitHub", cvedb.MANIFEST_URL == "https://github.com/WetlBocker/toner-cve-data/releases/latest/download/manifest.json")
-check("the key shipped is the one the releases are signed with", [cvedb.key_id(k) for k in cvedb.KEYS] == ["b5eb9d56d2e08aca"])
+check("the key shipped is the one the releases are signed with", [signedfile.key_id(k) for k in cvedb.KEYS] == ["b5eb9d56d2e08aca"])
 check("how often: once a day unless changed, kept for the whole program", db.get_setting("cve_update") == "daily" and {"cve_update", "cve_checked", "cve_sequence", "cve_error"} <= db.GLOBAL_ONLY)
 cvedb.MANIFEST_URL, cvedb.HOSTS, updates.ALLOW_HTTP = base + "/manifest.json", ("127.0.0.1",), True
 

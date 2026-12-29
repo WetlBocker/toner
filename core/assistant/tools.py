@@ -5,7 +5,8 @@ changes a device, a setting or a database. The one exception is run_commands, of
 sends commands that only look (the Command Runner's read-only guard, with no way past it, and nothing that writes its output to a
 file) to a device through the Command Runner's own code, and records each run as a session log of kind "assistant". Every result
 goes through `mask`, which replaces every password Toner holds in its vault (and anything that looks like a password in a URL)
-with ****; configuration backups are read from the masked copy only and masked again on the way out. Every call writes one audit
+with ****; what a device printed (a command's answer, a session log, a terminal on screen) also goes through `printed`, which hides the
+secrets the vault does not hold; configuration backups are read from the masked copy only and masked again on the way out. Every call writes one audit
 line ("assistant", "read core-sw1's history"; "ran on core-sw1: show interfaces"; "refused on core-sw1: reload (could change the device)").
 """
 import json
@@ -118,6 +119,11 @@ def _strings(obj):
     elif isinstance(obj, (dict, list, tuple)):
         for v in obj.values() if isinstance(obj, dict) else obj:
             yield from _strings(v)
+
+
+def printed(text):
+    """What a device printed, with its passwords, keys and communities hidden by how they look: the vault knows only Toner's own."""
+    return backup.mask_terminal(text)
 
 
 # ---------------------------------------------------------------- helpers
@@ -394,7 +400,7 @@ def read_session_log(args):
     try:
         raw = sealedfile.read_bytes(s["log_path"])
         size = len(raw)
-        text = sessionlog.clean(raw[-TEXT_LIMIT:].decode("utf-8", "replace"))
+        text = printed(sessionlog.clean(raw[-TEXT_LIMIT:].decode("utf-8", "replace")))
     except (OSError, ValueError, sealedfile.Locked) as e:
         raise ToolError(f"The log file could not be opened: {e}") from None
     note = f"Showing the last {TEXT_LIMIT // 1000} KB of {size // 1000} KB." if size > TEXT_LIMIT else ""
@@ -443,7 +449,7 @@ def run_commands(args):
         _log_run(dev, kind, r)
     budget, rows, cut = TEXT_LIMIT, [], False
     for cmd, text in r["outputs"]:
-        text, was_cut = _cut(text, max(0, budget))
+        text, was_cut = _cut(printed(text), max(0, budget))
         budget -= len(text)
         cut = cut or was_cut
         rows.append({"command": cmd, "output": text})
@@ -471,7 +477,18 @@ def _log_run(dev, kind, r):
 def _screen(args, screen=None):
     if not screen:
         return {"note": "Nothing was captured from the screen for this question."}
-    return screen
+    return _printed_in(screen)
+
+
+PRINTED = {"log", "output", "output_shown", "text"}           # the parts of a page's screen_context that a device wrote
+
+
+def _printed_in(obj, name=""):
+    if isinstance(obj, dict):
+        return {k: _printed_in(v, k) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_printed_in(v, name) for v in obj]
+    return printed(obj) if isinstance(obj, str) and name in PRINTED else obj
 
 
 TOOLS = [

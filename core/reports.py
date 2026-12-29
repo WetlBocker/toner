@@ -6,7 +6,7 @@ import csv
 import re
 from datetime import datetime
 
-from core import brand, db, display, reportdoc, reportlarge
+from core import accepted, brand, db, display, reportdoc, reportlarge
 from core.reportdoc import Chip, Grid, Heading, Item, Meter, Para, Report, Row, Section, Share, Table, Text
 from core.reportlarge import LARGE, WORDS
 from core.statuscolors import COLOR_PRESETS, COLORS, DEFAULT_COLORS, NA_COLOR, apply_colors, fg_for      # noqa: F401  (asked for here by the rest of Toner)
@@ -235,8 +235,20 @@ def vuln_state(rows):
 
 
 def hard_state(rows):
-    """A device's status from its hardening rules; N/A when none of them could be checked."""
+    """A device's status from its hardening rules; N/A when none of them could be checked. An accepted finding was checked, and is no problem."""
+    rest = [r for r in rows if not accepted.is_accepted(r)]
+    if len(rest) < len(rows) and all(r.status == "N/A" for r in rest):
+        return "OK"
     return "N/A" if all(r.status == "N/A" for r in rows) else _worst(rows)
+
+
+def _accepted_table(rows):
+    """[heading, table] of the findings that were accepted among a report's rows, or []."""
+    got = accepted.grouped(rows)
+    return [Heading("Accepted findings", "Known, and left as they are until the day given. They do not count as problems above."),
+            Table([("Rule", 30), ("Level", 10), ("Why", 28), ("Until", 11), ("On", 21)],
+                  [Row([Text(rule, bold=True), level, Text(reason, sub=f"Accepted by {who}" if who else ""), until, names] if not i else ["", "", "", "", names], more=i > 0)
+                   for rule, level, until, who, reason, on in got for i, names in enumerate(reportlarge._named(on))])] if got else []
 
 
 def _scan(results, title, org, when, scope):
@@ -268,7 +280,7 @@ def _scan(results, title, org, when, scope):
             first, rest, place = reportlarge.vulnerable(vuln, advs, state, hot, _vuln_share(state), lambda told: _advisories(advs, told, large=True))
             parts += first + rest
         if hard:
-            first, rest, places = reportlarge.hardened(hard, kept, _hard_share(kept), bool(vuln))
+            first, rest, places = reportlarge.hardened(hard, kept, _hard_share(kept, any(accepted.is_accepted(r) for rows in hard.values() for r in rows)), bool(vuln))
             parts, place = parts + first + rest, {**places, **place}
         parts += [reportlarge.folded(place, sections)] if sections else []
     else:
@@ -365,7 +377,7 @@ def _hardened(hard, kept):
     could = [d for d in hard if kept[d] != "N/A"]
     every = [r for d in could for r in hard[d]]
     fail, warn = [r for r in every if r.status in ("FAIL", "ERROR")], [r for r in every if r.status == "WARN"]
-    on = len({r.device for r in fail})
+    on, known = len({r.device for r in fail}), sum(map(accepted.is_accepted, every))
     if not could:
         verdict = "No device's configuration could be checked"
     elif fail:
@@ -373,33 +385,35 @@ def _hardened(hard, kept):
     elif warn:
         verdict = f"No serious hardening problem on {_n(len(could), 'device')}, {_n(len(warn), 'moderate one', 'moderate ones')} to look at"
     else:
-        verdict = f"{_n(len(could), 'device keeps', 'devices keep')} every hardening rule"
+        verdict = f"{_n(len(could), 'device keeps', 'devices keep')} every hardening rule" if not known else f"No open hardening finding on {_n(len(could), 'device')}"
     missed = len(hard) - len(could)
     detail = _and([_n(len(fail), "serious finding") if fail else "", _n(len(warn), "moderate one", "moderate ones") if fail and warn else ""])
-    return verdict, " ".join(x for x in (f"{detail}." if detail else "", f"{_n(missed, 'device')} could not be checked." if missed else "") if x)
+    return verdict, " ".join(x for x in (f"{detail}." if detail else "", f"{_n(known, 'more finding is', 'more findings are') if fail or warn else _n(known, 'finding is', 'findings are')} accepted." if known else "",
+                                      f"{_n(missed, 'device')} could not be checked." if missed else "") if x)
 
 
-def _hard_share(kept):
-    return hard_share({s: sum(v == s for v in kept.values()) for s in ORDER})
+def _hard_share(kept, known=False):
+    return hard_share({s: sum(v == s for v in kept.values()) for s in ORDER}, known)
 
 
-def hard_share(count):
+def hard_share(count, known=False):
+    """known: some findings are accepted, so a device without a problem may not keep every rule."""
     return Share([("ERROR", "Scan failed", count["ERROR"]), ("FAIL", "With a serious problem", count["FAIL"]), ("WARN", "With moderate ones only", count["WARN"]),
-                  ("OK", "Every rule kept", count["OK"]), ("N/A", "Could not be checked", count["N/A"])])
+                  ("OK", "Every rule kept or accepted" if known else "Every rule kept", count["OK"]), ("N/A", "Could not be checked", count["N/A"])])
 
 
 def _hard_parts(hard, kept, links, second):
     every = [r for d, rows in hard.items() if kept[d] != "N/A" for r in rows]
-    parts = ([Heading("Configuration hardening")] if second else []) + [_hard_share(kept)]
-    rows = []
+    parts = ([Heading("Configuration hardening")] if second else []) + [_hard_share(kept, any(map(accepted.is_accepted, every)))]
+    rows, any_known = [], any(map(accepted.is_accepted, every))
     for d in sorted(hard, key=lambda d: (ORDER[kept[d]], -sum(r.status == "FAIL" for r in hard[d]), -sum(r.status == "WARN" for r in hard[d]), d.lower())):
         got = hard[d]
         if kept[d] == "N/A":
-            rows.append(Row([Text(d, url=links.get(d, ""), bold=True), Text("Not checked", sub=got[0].message), "", "", ""]))
+            rows.append(Row([Text(d, url=links.get(d, ""), bold=True), Text("Not checked", sub=got[0].message), "", "", ""] + ([""] if any_known else [])))
             continue
-        n = {s: sum(r.status == s for r in got) for s in ORDER}
-        rows.append(Row([Text(d, url=links.get(d, ""), bold=True), Meter(_parts(got), f"{n['OK']} of {len(got)} kept"), str(n["FAIL"] + n["ERROR"]), str(n["WARN"]), str(n["N/A"])]))
-    parts += [Heading("Devices"), Table([("Device", 20), ("Rules", 44), ("Serious", 11), ("Moderate", 12), ("Could not be told", 13)], rows)]
+        n, known = {s: sum(r.status == s for r in got) for s in ORDER}, sum(map(accepted.is_accepted, got))
+        rows.append(Row([Text(d, url=links.get(d, ""), bold=True), Meter(_parts(got), f"{n['OK']} of {len(got)} kept"), str(n["FAIL"] + n["ERROR"]), str(n["WARN"]), str(n["N/A"] - known)] + ([str(known)] if any_known else [])))
+    parts += [Heading("Devices"), Table([("Device", 20), ("Rules", 44), ("Serious", 11), ("Moderate", 12), ("Could not be told", 13)] + ([("Accepted", 10)] if any_known else []), rows)]
     broken = {}
     for r in every:
         if r.status in BAD:
@@ -407,7 +421,7 @@ def _hard_parts(hard, kept, links, second):
     rows = [Row([_chip(s, "hard"), rule, str(len(on)), ", ".join(on)])
             for (s, rule), on in sorted(broken.items(), key=lambda kv: (ORDER[kv[0][0]], -len(kv[1]), kv[0][1].lower()))]
     return parts + ([Heading("What to fix", "Each rule once. What was found on each device is under By device."),
-                     Table([("Status", 9), ("Rule", 45), ("Devices", 8), ("On", 38)], rows)] if rows else [])
+                     Table([("Status", 9), ("Rule", 45), ("Devices", 8), ("On", 38)], rows)] if rows else []) + _accepted_table(every)
 
 
 def _device_scan(vuln, advs, hard):
@@ -432,7 +446,10 @@ def _device_scan(vuln, advs, hard):
     flagged = sorted((r for r in hard if r.status in BAD), key=lambda r: (ORDER[r.status], _rule(r).lower()))
     if flagged:
         parts.append(Table([("Status", 9), ("Rule", 38), ("Found", 53)], [Row([_chip(r.status, "hard"), _rule(r), r.message]) for r in flagged]))
-    untold = [r for r in hard if r.status == "N/A"]
+    known = [r for r in hard if accepted.is_accepted(r)]
+    if known:
+        parts.append(Table([("Accepted", 47), ("Why", 53)], [Row([_rule(r), r.message]) for r in known]))
+    untold = [r for r in hard if r.status == "N/A" and r not in known]
     if untold:
         parts.append(Table([("Could not be told", 47), ("Why", 53)], [Row([_rule(r), r.message]) for r in untold]))
     good = [_rule(r) for r in hard if r.status == "OK"]

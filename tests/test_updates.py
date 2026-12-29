@@ -59,6 +59,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         elif self.path.startswith("/dl/"):
             data = INSTALLER + (b"EXTRA" if state["tamper"] else b"")
+            if self.path.endswith(".sig"): data = state["sig"].encode()
             if self.path.endswith(".sha256"): data = f"{SHA}  Toner-Setup-9.9.9.exe\n".encode()
             self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers()
             if state["slow"]:
@@ -145,6 +146,56 @@ Cancel().start()
 try: updates.download(rel, dest + "5", cancel=cancel); check("Cancel stops a download", False)
 except updates.UpdateError as e: check("Cancel stops a download", "cancelled" in str(e) and not os.listdir(dest + "5") or not [f for f in os.listdir(dest + "5") if f.endswith(".part")])
 state["slow"] = False
+
+# ================================================================ a signed release
+print("== releases signed with Toner's own key")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging"))
+import sign_release as SR
+keyfile, otherfile = os.path.join(SP, "update.key"), os.path.join(SP, "other.key")
+for f in (keyfile, otherfile):
+    if os.path.exists(f): os.remove(f)
+PUB, OTHER = SR.new(keyfile), SR.new(otherfile)
+mine, theirs = (SR.load(open(f).read()) for f in (keyfile, otherfile))
+check("the key's file is its owner's alone, and a second `new` never writes over it", (os.name == "nt" or os.stat(keyfile).st_mode & 0o777 == 0o600) and SR.public_of(mine) == PUB != OTHER)
+try: SR.new(keyfile); check("...the file is left as it was", False)
+except FileExistsError: check("...the file is left as it was", SR.public_of(SR.load(open(keyfile).read())) == PUB)
+setup = os.path.join(SP, "signing", "Toner-Setup-9.9.9.exe"); os.makedirs(os.path.dirname(setup), exist_ok=True); open(setup, "wb").write(INSTALLER)
+def quietly(fn, *a):
+    import io, contextlib
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        try: return fn(*a), o.getvalue()
+        except SystemExit as e: return e, o.getvalue()
+check("no secret and no key in Toner: nothing is signed, and the build goes on", quietly(SR.sign, [setup], "9.9.9", "", ())[0] == [] and not os.path.exists(setup + ".sig"))
+check("no secret though Toner knows a key: the build stops", isinstance(quietly(SR.sign, [setup], "9.9.9", "", (PUB,))[0], SystemExit))
+check("a secret Toner doesn't know, or no key at all: the build stops", all(isinstance(quietly(SR.sign, [setup], "9.9.9", s, (PUB,))[0], SystemExit) for s in (open(otherfile).read(), "not a key")) and not os.path.exists(setup + ".sig"))
+check("signed", quietly(SR.sign, [setup], "9.9.9", open(keyfile).read(), (PUB,))[0] == [setup + ".sig"])
+def signed(**kw):
+    r = dict(release()); r["assets"] = r["assets"] + [{"name": "Toner-Setup-9.9.9.exe.sig", "browser_download_url": f"{BASE}/dl/Toner-Setup-9.9.9.exe.sig", "size": 300}]
+    state["sig"] = kw.get("sig", open(setup + ".sig").read()); state["release"] = r
+    return updates.fetch_latest()
+def refused(rel, word):
+    d = dest + "-signed"
+    try: updates.download(rel, d); return False
+    except updates.UpdateError as e: return word in str(e) and not os.path.isdir(d)
+saved_keys = updates.KEYS
+state["release"] = release(); plain = updates.fetch_latest()
+check("without a key of its own Toner goes by the checksum, as before", updates.KEYS == () and updates.download(plain, dest + "-plain")[1] == SHA)
+updates.KEYS = (OTHER, PUB)
+check("a signed release is downloaded", updates.download(signed(), dest + "-ok")[1] == SHA)
+check("one with no signature isn't, and nothing is fetched", refused(plain, "not signed with a key this Toner knows"))
+updates.KEYS = (OTHER,)
+check("nor one signed with another key", refused(signed(), "not signed with a key this Toner knows"))
+updates.KEYS = (PUB,)
+for what, junk in (("no JSON", "<html>"), ("an empty file", ""), ("a huge file", "x" * 40000), ("a changed text", open(setup + ".sig").read().replace("9.9.9", "9.9.8"))):
+    check(f"nor one whose signature is {what}", refused(signed(sig=junk), "not signed with a key this Toner knows"))
+check("a signature for an older version of the same name doesn't fit", refused(signed(sig=SR.signature(setup, "9.9.8", mine)), "another file or version"))
+bad_exe = os.path.join(SP, "signing", "x", "Toner-Setup-9.9.9.exe"); os.makedirs(os.path.dirname(bad_exe), exist_ok=True); open(bad_exe, "wb").write(b"MZ another program")
+check("nor one for another file", refused(signed(sig=SR.signature(bad_exe, "9.9.9", mine)), "another file or version"))
+state["tamper"] = True; r = signed()
+try: updates.download(r, dest + "-t"); check("a signed release whose download was changed is discarded", False)
+except updates.UpdateError as e: check("a signed release whose download was changed is discarded", "discarded" in str(e) and not os.listdir(dest + "-t"), e)
+state["tamper"] = False
+updates.KEYS = saved_keys; state["release"] = release()
 
 # ================================================================ a downloaded update waiting
 print("== a downloaded update waiting to be installed")
