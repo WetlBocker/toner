@@ -18,6 +18,7 @@ keyring.delete_password = lambda s, u: STORE.pop((s, u), None)
 from PySide6.QtWidgets import QApplication
 app = QApplication([])
 from core import hardening as H
+of = lambda vendor: next(v for v in H.vendors() if v.id == vendor)
 from core import advisories as A
 
 ok = bad = 0
@@ -108,7 +109,7 @@ by = lambda text, plat="cisco_ios", off=(), vendor="cisco": {k: (s, m) for k, s,
 
 print("== every rule on a bad IOS configuration")
 f = by(BAD_IOS)
-check("every Cisco rule answers, in the list's order", [k for k, _s, _m in H.findings(BAD_IOS, "cisco_ios")] == [k for k, *_ in H.CISCO] and len(H.CISCO) == 33)
+check("every Cisco rule answers, in the list's order", [k for k, _s, _m in H.findings(BAD_IOS, "cisco_ios")] == [k for k, *_ in of("cisco").rules] and len(of("cisco").rules) == 33)
 check("telnet: FAIL, naming the lines", f["telnet"][0] == "FAIL" and f["telnet"][1] == "line vty 0 4: transport input telnet ssh; line vty 5 15: transport input all", f["telnet"])
 check("http server: FAIL", f["http"] == ("FAIL", "ip http server is on"))
 check("snmp: a read-write community fails first", f["snmp community"] == ("FAIL", "read-write community: snmp-server community <masked>"), f["snmp community"])
@@ -146,7 +147,7 @@ check("no finding quotes a secret: the lines are masked as a stored backup is (R
               for v in ("0822455D0A16", "secret99", "$1$abcd")))
 check("ntp without trusted-key", by(GOOD_IOS.replace("ntp trusted-key 1\n", ""))["ntp auth"] == ("WARN", "ntp trusted-key not set"))
 check("logging trap debugging", by(GOOD_IOS + "logging trap debugging\n")["log debug"] == ("WARN", "logging trap debugging (level 7)"))
-check("rules switched off are left out", "telnet" not in by(BAD_IOS, off={"telnet", "http"}) and "http" not in by(BAD_IOS, off={"telnet", "http"}) and len(by(BAD_IOS, off={"telnet"})) == len(H.CISCO) - 1)
+check("rules switched off are left out", "telnet" not in by(BAD_IOS, off={"telnet", "http"}) and "http" not in by(BAD_IOS, off={"telnet", "http"}) and len(by(BAD_IOS, off={"telnet"})) == len(of("cisco").rules) - 1)
 
 print("== a Catalyst switch")
 s = by(BAD_SWITCH, "cisco_xe")
@@ -387,8 +388,8 @@ config firewall policy
 end
 """
 fg = by(BAD_FG, "", vendor="fortinet")
-from core import hardening_fortinet as FG
-check("every FortiGate rule answers, in order; all find something", [k for k, *_ in H.findings(BAD_FG, "", vendor="fortinet")] == [k for k, *_ in FG.RULES] and len(FG.RULES) == 27
+FG = of("fortinet")
+check("every FortiGate rule answers, in order; all find something", [k for k, *_ in H.findings(BAD_FG, "", vendor="fortinet")] == [k for k, *_ in FG.rules] and len(FG.rules) == 27
       and all(v[0] in ("FAIL", "WARN") for v in fg.values()), {k: v for k, v in fg.items() if v[0] not in ("FAIL", "WARN")})
 check("admin access on the WAN interface: FAIL with the line", fg["fg wan admin"] == ("FAIL", "wan1: set allowaccess ping https ssh http"), fg["fg wan admin"])
 check("telnet or http: every interface and the global switch", fg["fg telnet http"] == ("FAIL", "wan1: set allowaccess ping https ssh http; internal: set allowaccess ping https ssh telnet; set admin-telnet enable"), fg["fg telnet http"])
@@ -473,9 +474,9 @@ GOOD_PA = """<config version="10.1.0">
 </config>
 """
 pa = by(BAD_PA, "", vendor="paloalto")
-from core import hardening_paloalto as PA
-check("every Palo Alto rule answers, in order; all find something but the three the older rules read from variants below (the masked hashes do not break the XML)", [k for k, *_ in H.findings(BAD_PA, "", vendor="paloalto")] == [k for k, *_ in PA.RULES]
-      and len(PA.RULES) == 22 and {k for k, v in pa.items() if v[0] == "OK"} == {"pa idle timeout", "pa password complexity", "pa ntp"}, {k: v for k, v in pa.items() if v[0] == "OK"})
+PA = of("paloalto")
+check("every Palo Alto rule answers, in order; all find something but the three the older rules read from variants below (the masked hashes do not break the XML)", [k for k, *_ in H.findings(BAD_PA, "", vendor="paloalto")] == [k for k, *_ in PA.rules]
+      and len(PA.rules) == 22 and {k for k, v in pa.items() if v[0] == "OK"} == {"pa idle timeout", "pa password complexity", "pa ntp"}, {k: v for k, v in pa.items() if v[0] == "OK"})
 check("telnet on the MGT port and http in a profile", pa["pa telnet http"] == ("FAIL", "disable-telnet no; interface management profile allow-mgmt: http yes"), pa["pa telnet http"])
 check("the any-to-any allow rule, not the web one", pa["pa rule any"] == ("FAIL", "rule allow-all: any to any, allow"), pa["pa rule any"])
 check("no permitted IPs, on the MGT port and the profile", pa["pa permitted ip"] == ("WARN", "no permitted-ip on the management interface; interface management profile allow-mgmt allows https or ssh from anywhere"), pa["pa permitted ip"])
@@ -606,10 +607,10 @@ interfaces {
     }
 }
 """
-from core import hardening_juniper as JN
+JN = of("juniper")
 jn = by(BAD_JN, "", vendor="juniper")
-check("every Junos rule answers, in order; all find something but the NTP server", [k for k, *_ in H.findings(BAD_JN, "", vendor="juniper")] == [k for k, *_ in JN.RULES]
-      and len(JN.RULES) == 16 and {k for k, v in jn.items() if v[0] == "OK"} == {"jn ntp"}, {k: v for k, v in jn.items() if v[0] == "OK"})
+check("every Junos rule answers, in order; all find something but the NTP server", [k for k, *_ in H.findings(BAD_JN, "", vendor="juniper")] == [k for k, *_ in JN.rules]
+      and len(JN.rules) == 16 and {k for k, v in jn.items() if v[0] == "OK"} == {"jn ntp"}, {k: v for k, v in jn.items() if v[0] == "OK"})
 check("telnet and web-management http, each named", jn["jn telnet http"] == ("FAIL", "telnet: delete system services telnet; web-management http: delete system services web-management http"), jn["jn telnet http"])
 check("a service set only by an applied group is found", jn["jn services"] == ("WARN", "ftp: delete system services ftp"), jn["jn services"])
 check("without the apply-groups line the group's setting does not count", by(BAD_JN.replace("apply-groups mgmt;", ""), "", vendor="juniper")["jn services"][0] == "OK")
@@ -683,10 +684,10 @@ management ssh
 management security
    password minimum length 15
 """
-from core import hardening_arista as AR
+AR = of("arista")
 ar = by(BAD_AR, "", vendor="arista")
-check("every Arista rule answers, in order; all find something but the NTP server", [k for k, *_ in H.findings(BAD_AR, "", vendor="arista")] == [k for k, *_ in AR.RULES]
-      and len(AR.RULES) == 15 and {k for k, v in ar.items() if v[0] == "OK"} == {"ar ntp"}, {k: v for k, v in ar.items() if v[0] == "OK"})
+check("every Arista rule answers, in order; all find something but the NTP server", [k for k, *_ in H.findings(BAD_AR, "", vendor="arista")] == [k for k, *_ in AR.rules]
+      and len(AR.rules) == 15 and {k for k, v in ar.items() if v[0] == "OK"} == {"ar ntp"}, {k: v for k, v in ar.items() if v[0] == "OK"})
 check("telnet and plain-HTTP eAPI", ar["ar telnet"] == ("FAIL", "management telnet is on: set shutdown under management telnet")
       and ar["ar http api"] == ("FAIL", "eAPI over HTTP: remove protocol http under management api http-commands"), ar)
 check("a public read-write community is quoted masked, as Cisco's rule does", ar["ar snmp community"] == ("FAIL", "snmp-server community <masked>: change the community and use ro (snmp-server community)"), ar["ar snmp community"])
@@ -757,12 +758,12 @@ logging 10.0.0.5
 sntp server priority 1 10.0.0.1 3
 ip authorized-managers 10.0.0.0 255.255.255.0 access manager
 """
-from core import hardening_hpe as HP
+HP = of("hpe")
 CX, OSW = "aruba_aoscx", "aruba_osswitch"
 cx, osw = by(BAD_CX, CX, vendor="hpe"), by(BAD_OS, OSW, vendor="hpe")
 NOT_HERE = ("N/A", H.NOT_HERE)
-check("every HPE rule answers, in order, on both platforms", [k for k, *_ in H.findings(BAD_CX, CX, vendor="hpe")] == [k for k, *_ in HP.RULES] == [k for k, *_ in H.findings(BAD_OS, OSW, vendor="hpe")]
-      and len(HP.RULES) == 13 and all(k.startswith("hp ") for k, *_ in HP.RULES))
+check("every HPE rule answers, in order, on both platforms", [k for k, *_ in H.findings(BAD_CX, CX, vendor="hpe")] == [k for k, *_ in HP.rules] == [k for k, *_ in H.findings(BAD_OS, OSW, vendor="hpe")]
+      and len(HP.rules) == 13 and all(k.startswith("hp ") for k, *_ in HP.rules))
 check("AOS-CX: telnet and HTTP do not apply; the other one-platform rules do", cx["hp telnet"] == NOT_HERE and cx["hp http"] == NOT_HERE and cx["hp mgmt acl"] == NOT_HERE
       and cx["hp lockout"] == ("WARN", "aaa authentication limit-login-attempts is not set: set aaa authentication limit-login-attempts")
       and cx["hp timeout"] == ("WARN", "session-timeout 0: set session-timeout 10")
@@ -855,10 +856,10 @@ add action=remote1 topics=info
 /system ntp client
 set enabled=yes
 """
-from core import hardening_mikrotik as MT
+MT = of("mikrotik")
 mk = by(BAD_MT, "mikrotik_routeros", vendor="mikrotik")
-check("every MikroTik rule answers, in order, and each finds something in a bare export", [k for k, *_ in H.findings(BAD_MT, "", vendor="mikrotik")] == [k for k, *_ in MT.RULES]
-      and len(MT.RULES) == 16 and all(k.startswith("mt ") for k, *_ in MT.RULES) and {v[0] for v in mk.values()} == {"FAIL", "WARN"}, mk)
+check("every MikroTik rule answers, in order, and each finds something in a bare export", [k for k, *_ in H.findings(BAD_MT, "", vendor="mikrotik")] == [k for k, *_ in MT.rules]
+      and len(MT.rules) == 16 and all(k.startswith("mt ") for k, *_ in MT.rules) and {v[0] for v in mk.values()} == {"FAIL", "WARN"}, mk)
 check("services on by default", mk["mt telnet http"] == ("FAIL", "telnet,ftp,www not disabled: /ip service disable telnet,ftp,www")
       and mk["mt api"] == ("WARN", "api not disabled: /ip service disable api")
       and mk["mt service address"] == ("WARN", "ssh, winbox, api-ssl, www-ssl without a source address: set address (available-from on RouterOS 7.25 and later) under /ip service"), mk)
@@ -918,7 +919,7 @@ sw1, sw2, fw, pan, mt = dev("sw1", "cisco", "cisco_ios"), dev("sw2", "cisco", "c
 backup.store("sw1", BAD_IOS, mask=False)
 db.set_setting("scan_enabled", False)
 rows = A.scan(sw1)
-check("lookups off: the version row says so, the rows of the rules that apply follow (9 are for an ASA or a switch)", rows[0].check == A.SOFTWARE and rows[0].status == "N/A" and rows[0].message == A.OFF and len(rows) == 1 + len(H.CISCO) - 9, [(r.check, r.status) for r in rows])
+check("lookups off: the version row says so, the rows of the rules that apply follow (9 are for an ASA or a switch)", rows[0].check == A.SOFTWARE and rows[0].status == "N/A" and rows[0].message == A.OFF and len(rows) == 1 + len(of("cisco").rules) - 9, [(r.check, r.status) for r in rows])
 rule_rows = {r.check: r for r in rows[1:]}
 check("one row per rule, named 'Hardening: <rule>', with the backup's time on a finding", rule_rows["Hardening: Telnet allowed on VTY lines"].status == "FAIL"
       and rule_rows["Hardening: Telnet allowed on VTY lines"].message.startswith("line vty 0 4: transport input telnet ssh; line vty 5 15: transport input all (backup of 20")
@@ -928,25 +929,25 @@ check("no backup yet: one N/A row saying so, Cisco or FortiGate", [(r.check, r.s
 check("a vendor without rules: one N/A row saying so", [(r.check, r.status, r.message) for r in A.scan(mt)[1:]] == [("Hardening", "N/A", H.NO_RULES)])
 backup.store("edge-fw", BAD_FG, mask=True)
 fg_rows = A.scan(fw)[1:]
-check("a FortiGate backup: one row per FortiGate rule", len(fg_rows) == len(FG.RULES) and fg_rows[0].check == "Hardening: Admin access on a WAN interface" and fg_rows[0].status == "FAIL", [(r.check, r.status) for r in fg_rows[:2]])
+check("a FortiGate backup: one row per FortiGate rule", len(fg_rows) == len(FG.rules) and fg_rows[0].check == "Hardening: Admin access on a WAN interface" and fg_rows[0].status == "FAIL", [(r.check, r.status) for r in fg_rows[:2]])
 jn1, ar1 = dev("jn1", "juniper"), dev("ar1", "arista")
 backup.store("jn1", BAD_JN, mask=True); backup.store("ar1", BAD_AR, mask=True)
 jn_rows, ar_rows = A.scan(jn1)[1:], A.scan(ar1)[1:]
-check("a Junos backup: one row per Junos rule, named 'Hardening: <rule>', but for the two an SRX has", len(jn_rows) == len(JN.RULES) - len(SRX) and jn_rows[0].check == "Hardening: Telnet or HTTP management on" and jn_rows[0].status == "FAIL", [(r.check, r.status) for r in jn_rows[:2]])
-check("an Arista backup: one row per Arista rule", len(ar_rows) == len(AR.RULES) and ar_rows[0].check == "Hardening: Telnet on" and ar_rows[0].status == "FAIL", [(r.check, r.status) for r in ar_rows[:2]])
+check("a Junos backup: one row per Junos rule, named 'Hardening: <rule>', but for the two an SRX has", len(jn_rows) == len(JN.rules) - len(SRX) and jn_rows[0].check == "Hardening: Telnet or HTTP management on" and jn_rows[0].status == "FAIL", [(r.check, r.status) for r in jn_rows[:2]])
+check("an Arista backup: one row per Arista rule", len(ar_rows) == len(AR.rules) and ar_rows[0].check == "Hardening: Telnet on" and ar_rows[0].status == "FAIL", [(r.check, r.status) for r in ar_rows[:2]])
 backup.store("pan", BAD_IOS, mask=True)
 check("a backup that is not the vendor's format: one N/A row saying so", [(r.check, r.status, r.message) for r in A.scan(pan)[1:]] == [("Hardening", "N/A", "The backup could not be read as a PAN-OS configuration.")])
-db.set_setting("hardening_off", [k for k, *_ in H.RULES])
+db.set_setting("hardening_off", [k for k, *_ in H.rules()])
 check("every rule off: no hardening rows at all", len(A.scan(sw1)) == 1 and len(A.scan(fw)) == 1)
 db.set_setting("hardening_off", ["telnet"])
-check("one rule off: its row is missing", "Hardening: Telnet allowed on VTY lines" not in {r.check for r in A.scan(sw1)} and len(A.scan(sw1)) == len(H.CISCO) - 9)
+check("one rule off: its row is missing", "Hardening: Telnet allowed on VTY lines" not in {r.check for r in A.scan(sw1)} and len(A.scan(sw1)) == len(of("cisco").rules) - 9)
 db.set_setting("hardening_off", []); db.set_setting("scan_enabled", True)
 from core import display
 check("exports keep a rule row's name as worded", display.check_name("Hardening: No NTP server") == "Hardening: No NTP server")
 
 print("== Windows")
 import copy, json
-from core import hardening_windows as WIN
+WIN = of("windows")
 GU = lambda h: "{0CCE" + h + "-69AE-11D9-BED3-505054503030}"
 GOOD_WIN = {"v": 1, "build": "20348.5760", "dc": False, "joined": True,
     "reg": {"Smb1Server": 0, "Smb1ClientStart": 4, "SmbServerSigning": 1, "SmbClientSigning": 1, "LlmnrMulticast": 0, "LmCompatibilityLevel": 5, "RunAsPPL": 1,
@@ -970,8 +971,8 @@ def W(**edits):
 UNREAD = ("N/A", H.UNREAD_SETTING)
 good = W()
 DC = {"win ldap signing", "win spooler"}              # these two are for a domain controller; the sample is a member server
-check("a hardened Windows snapshot: every rule OK", len(good) == len(WIN.RULES) == 20 and all(v == (("N/A", H.NOT_HERE) if k in DC else ("OK", H.KEPT)) for k, v in good.items()), {k: v for k, v in good.items() if v[0] != "OK"})
-check("keys start win and the groups list Windows last", all(k.startswith("win ") for k, *_ in WIN.RULES) and H.GROUPS[-1][:3] == ("windows", "Windows", "Windows settings"))
+check("a hardened Windows snapshot: every rule OK", len(good) == len(WIN.rules) == 20 and all(v == (("N/A", H.NOT_HERE) if k in DC else ("OK", H.KEPT)) for k, v in good.items()), {k: v for k, v in good.items() if v[0] != "OK"})
+check("keys start win and the groups list Windows last", all(k.startswith("win ") for k, *_ in WIN.rules) and H.vendors()[-1][:3] == ("windows", "Windows", "Windows settings"))
 check("approved constants", H.NO_SETTINGS == "No Windows settings read yet. Run the health checks; an older agent needs updating." and H.UNREAD_SETTING == "Toner could not read this setting on this computer.")
 check("SMBv1: Start 3 fails with the approved message, mrxsmb10 absent (null) passes, Start unread is N/A", W(reg={"Smb1ClientStart": 3})["win smb1"] == ("FAIL", "SMBv1 is on: remove the FS-SMB1 feature, or set LanmanServer\\Parameters\\SMB1 to 0 and mrxsmb10\\Start to 4")
       and W(reg={"Smb1ClientStart": None})["win smb1"][0] == "OK" and W(reg={"Smb1ClientStart": "gone"})["win smb1"] == UNREAD)
@@ -1031,7 +1032,7 @@ check("no snapshot yet: one N/A row saying so", [(r.check, r.status, r.message) 
 check("a Linux agent device gets no rules", [(r.check, r.status, r.message) for r in A.scan(wl)[1:]] == [("Hardening", "N/A", H.NO_RULES)])
 db.set_device_settings(wd, {**GOOD_WIN, "reg": {**GOOD_WIN["reg"], "EnableLUA": 0}}, when=__import__("datetime").datetime(2026, 11, 9, 10, 5, 59))
 wrows = {r.check: r for r in A.scan(wd)[1:]}
-check("a snapshot: one row per Windows rule but for the two a domain controller has, a finding ends (read date time)", len(wrows) == len(WIN.RULES) - len(DC) and wrows["Hardening: UAC off"].status == "FAIL"
+check("a snapshot: one row per Windows rule but for the two a domain controller has, a finding ends (read date time)", len(wrows) == len(WIN.rules) - len(DC) and wrows["Hardening: UAC off"].status == "FAIL"
       and wrows["Hardening: UAC off"].message == "EnableLUA is 0: set User Account Control: Run all administrators in Admin Approval Mode to Enabled (read 2026-11-09 10:05)"
       and wrows["Hardening: SMBv1 on"].message == H.KEPT, [(r.check, r.message) for r in wrows.values()][:2])
 db.set_setting("hardening_off", ["win uac"])
@@ -1047,15 +1048,15 @@ pg = ScanningPage(); pg.load(); pg.show(); app.processEvents(); L = pg.rules
 def vendor(name): return next(t for t in L.vendors() if t.text(0).startswith(name))
 def rule(key): return next(it for it in L.rules() if it.data(0, Qt.ItemDataRole.UserRole) == key)
 def seen(): return [it.text(0) for it in L.rules() if not it.isHidden()]
-check("every rule, on, with its severity, under eight vendors, all closed", len(L.vendors()) == 8 and [it.data(0, Qt.ItemDataRole.UserRole) for t in sorted(L.vendors(), key=lambda t: [g[0] for g in H.GROUPS].index(t.data(0, Qt.ItemDataRole.UserRole))) for it in L.rules(t)] == [r[0] for r in H.RULES]
+check("every rule, on, with its severity, under eight vendors, all closed", len(L.vendors()) == 8 and [it.data(0, Qt.ItemDataRole.UserRole) for t in sorted(L.vendors(), key=lambda t: [g[0] for g in H.vendors()].index(t.data(0, Qt.ItemDataRole.UserRole))) for it in L.rules(t)] == [r[0] for r in H.rules()]
       and all(it.checkState(0) == ON for it in L.rules()) and rule("telnet").text(1) == "FAIL" and not any(t.isExpanded() for t in L.vendors()))
-used = {{"cisco": "Cisco", "windows": "Windows", "fortinet": "FortiGate", "juniper": "Juniper", "mikrotik": "MikroTik", "arista": "Arista", "paloalto": "Palo Alto", "hpe": "HPE"}[v] for v in {d["vendor"] for d in db.list_devices()} if v in H.BY_VENDOR}
+used = {{"cisco": "Cisco", "windows": "Windows", "fortinet": "FortiGate", "juniper": "Juniper", "mikrotik": "MikroTik", "arista": "Arista", "paloalto": "Palo Alto", "hpe": "HPE"}[v] for v in {d["vendor"] for d in db.list_devices()} if v in {x.id for x in H.vendors()}}
 check("the vendors that have devices come first, the others say so", used and all(any(t.text(0).startswith(u) for u in used) for t in L.vendors()[:len(used)]) and all(t.text(1).endswith("no devices") for t in L.vendors()[len(used):])
       and not any(t.text(1).endswith("no devices") for t in L.vendors()[:len(used)]), (used, [(t.text(0), t.text(1)) for t in L.vendors()]))
 was = signature(pg); L.find.setText("snmp"); L.vendors()[0].setExpanded(True); check("looking for a rule is no change to save", signature(pg) == was); L.find.clear()
 rule("http").setCheckState(0, OFF)
 check("a rule switched off is", signature(pg) != was and [r for r in pg.describe_extra() if r[1] == "off"] == [("Cisco (IOS, IOS XE, NX-OS, ASA): HTTP server on", "off")])
-check("the vendor shows that some are off, and how many", vendor("Cisco").checkState(0) == SOME and vendor("Cisco").text(1).startswith(f"1 off of {len(H.CISCO)}") and L.count.text() == f"{len(H.RULES)} rules, 1 switched off.", vendor("Cisco").text(1))
+check("the vendor shows that some are off, and how many", vendor("Cisco").checkState(0) == SOME and vendor("Cisco").text(1).startswith(f"1 off of {len(of("cisco").rules)}") and L.count.text() == f"{len(H.rules())} rules, 1 switched off.", vendor("Cisco").text(1))
 pg.save(); check("saved, installation-wide; a rule this version doesn't know stays off", db.get_setting("hardening_off") == ["http", "of another version"] and "hardening_off" in db.GLOBAL_ONLY, db.get_setting("hardening_off"))
 pg.load(); check("...and loads back off", rule("http").checkState(0) == OFF and rule("telnet").checkState(0) == ON)
 vendor("FortiGate").setCheckState(0, OFF); check("a vendor's tick switches all of its rules", all(it.checkState(0) == OFF for it in L.rules(vendor("FortiGate"))) and vendor("FortiGate").text(1).startswith("All off") and rule("telnet").checkState(0) == ON)
@@ -1068,12 +1069,12 @@ check("...and switches those and no others", sum(it.checkState(0) == OFF for it 
 L.all_on.click(); L.find.setText("fortigate ntp"); check("a vendor's name can be searched for too", seen() and all(it.parent().text(0) == "FortiGate" for it in L.rules() if not it.isHidden()), seen())
 L.find.setText("no such rule"); check("nothing found says so", not seen() and L.count.text().startswith("No rule matches.")); L.find.clear()
 L.show_.setCurrentIndex(L.show_.findData("off")); check("only those switched off", seen() == ["HTTP server on"], seen())
-L.show_.setCurrentIndex(L.show_.findData("FAIL")); check("only the FAIL rules", len(seen()) == sum(r[2] == "FAIL" for r in H.RULES)); L.show_.setCurrentIndex(0)
-check("cleared: closed again, with the ticks as they were", len(seen()) == len(H.RULES) and not any(t.isExpanded() for t in L.vendors()) and L.off() == ["http", "of another version"] and vendor("Cisco").checkState(0) == SOME)
+L.show_.setCurrentIndex(L.show_.findData("FAIL")); check("only the FAIL rules", len(seen()) == sum(r[2] == "FAIL" for r in H.rules())); L.show_.setCurrentIndex(0)
+check("cleared: closed again, with the ticks as they were", len(seen()) == len(H.rules()) and not any(t.isExpanded() for t in L.vendors()) and L.off() == ["http", "of another version"] and vendor("Cisco").checkState(0) == SOME)
 low = L.tree.height(); vendor("Cisco").setExpanded(True); check("the list grows with what is open", L.tree.height() > low); pg.close()
 db.set_setting("hardening_off", [])
 readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8").read()
-check("the README says so", "**Configuration hardening:**" in readme and "FortiGate:" in readme and "Palo Alto:" in readme and "Untick rules under Settings > Scanning" in readme)
+check("the README says so", "**Configuration hardening:**" in readme and "FortiGate" in readme and "Palo Alto" in readme and "### The hardening rules" in readme and "Untick rules under Settings > Scanning" in readme)
 from core.version import VERSION
 check("version 2.1.0", VERSION == "2.1.0")
 

@@ -793,10 +793,21 @@ def _freshen(devices, always=False):
             quiet.ignored()
 
 
+def _fresh_rules(devices):
+    """Newer hardening rules first, when it is time to look for them (core/rulepack.refresh)."""
+    from core import rulepack
+    if devices:
+        try:
+            rulepack.refresh()
+        except Exception:                                    # the scan goes on with the rules that are here
+            quiet.ignored()
+
+
 def scan_all(devices, on_rows=None, workers=4):
     """scan() each device, a few at a time (the sources rate-limit); on_rows(rows) per device as they finish. Returns every row."""
     from concurrent.futures import ThreadPoolExecutor
     _freshen(devices)
+    _fresh_rules(devices)
     out = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for rows in ex.map(_safe_scan, devices):

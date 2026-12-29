@@ -25,7 +25,7 @@ def check(name, cond, extra=""):
 
 def ask(key, text, plat="", vendor="cisco"):
     return {k: (s, m) for k, s, m in H.findings(text, plat, (), vendor)}.get(key, ("no such rule", ""))
-IOS, XE, NX, ASA = H.IOS, H.XE, H.NXOS, H.ASA
+IOS, XE, NX, ASA = "cisco_ios", "cisco_xe", "cisco_nxos", "cisco_asa"
 OK = ("OK", H.KEPT)
 NOT_HERE = ("N/A", H.NOT_HERE)
 
@@ -161,8 +161,8 @@ check("...and with no product name the server side is unknown", win("win smb sig
 check("TLS 1.0 and 1.1 are on when nothing is set, on 24H2 and Server 2025 too", win("win tls", S25)[0] == "WARN" and win("win tls", W11, build="26200.1")[0] == "WARN" and win("win tls", W11, Tls10Server=0, Tls11Server=0) == OK)
 check("...a newer Windows whose default is not known is N/A", win("win tls", W11, build="28000.1") == ("N/A", H.UNREAD_SETTING))
 check("Credential Guard does not apply to Pro and Home", win("win credential guard", "Microsoft Windows 11 Pro") == NOT_HERE and win("win credential guard", HOME) == NOT_HERE)
-from core import hardening_windows as WIN
-check("...where Windows turns it on by itself, an unset value says so", win("win credential guard", W11, build="22621.1") == win("win credential guard", S25) == ("N/A", WIN.CG_DEFAULT), win("win credential guard", S25))
+ITSELF = "Windows turns this on by itself on this version when the hardware allows it; Toner does not read whether it is running."
+check("...where Windows turns it on by itself, an unset value says so", win("win credential guard", W11, build="22621.1") == win("win credential guard", S25) == ("N/A", ITSELF), win("win credential guard", S25))
 check("...set to 0 there, or unset on an older Windows, it is a finding", win("win credential guard", S25, CredGuardPolicy=0)[0] == "WARN" and win("win credential guard", "Microsoft Windows Server 2022 Standard", build="20348.1")[0] == "WARN")
 check("LAN Manager level 3 (the default) and 4 warn, lower fails", win("win ntlm")[0] == "WARN" and win("win ntlm", LmCompatibilityLevel=4)[0] == "WARN" and win("win ntlm", LmCompatibilityLevel=2)[0] == "FAIL" and win("win ntlm", LmCompatibilityLevel=5) == OK)
 
@@ -239,7 +239,7 @@ nx = dev("n9k", "cisco", NX)
 backup.store("n9k", NXCFG + "ntp server 10.0.0.1\n", mask=False)
 rows = {r.check: r for r in A.scan(nx)[1:]}
 gone = [k for k, s, m in H.findings(NXCFG, NX) if m in (H.NOT_HERE, H.NOT_SWITCH)]
-check("a rule that does not apply to the device has no row", len(gone) > 10 and not any(r.message in (H.NOT_HERE, H.NOT_SWITCH) for r in rows.values()) and len(rows) == len(H.CISCO) - len(gone), list(rows))
+check("a rule that does not apply to the device has no row", len(gone) > 10 and not any(r.message in (H.NOT_HERE, H.NOT_SWITCH) for r in rows.values()) and len(rows) == len(next(v for v in H.vendors() if v.id == "cisco").rules) - len(gone), list(rows))
 check("a kept rule reads 'No problem found', not 'not found'", H.KEPT == "No problem found" and rows["Hardening: No NTP server"].message == "No problem found")
 asa = dev("asa", "cisco", ASA)
 backup.store("asa", "hostname fw\nsnmp-server community *****\n", mask=False)
