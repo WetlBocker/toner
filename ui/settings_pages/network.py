@@ -10,9 +10,10 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox,
                                QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QTimeEdit, QVBoxLayout, QWidget)
-from core import agents, audit, db, maintenance, orgs, proxy, tunnel
+from core import agents, audit, db, maintenance, orgs, proxy, tunnel, winfirewall
 from ui import groupnames, status
 from ui.agentcounts import AgentCounts
+from ui.firewallcheck import FirewallCheck
 from ui.widgets import GroupPicker
 from ui.kit import CardForm, InlineMessage, Switch, when_empty
 from ui.settings_base import Collapsible, Page, actions, note, result_line, row_of, spin
@@ -406,6 +407,9 @@ class AgentsPage(Page):
         self.token_days.setSpecialValueText("never")
         self.cert_note = note()
         self.banner = InlineMessage()                                     # one line that says whether this works, before any of the settings
+        self._asked = False                                               # Check again was pressed, and the answer is not in yet
+        self.wall = FirewallCheck(self)                                   # Windows Firewall, looked at when the page is opened
+        self.wall.done.connect(self._looked)
         self.copy_fw = QPushButton("Copy")
         self.copy_fw.setAutoDefault(False)
         self.copy_fw.clicked.connect(lambda: QApplication.clipboard().setText(self.firewall.text()))
@@ -473,7 +477,7 @@ class AgentsPage(Page):
             self.print.setText(agents.fingerprint())
         except Exception as e:
             self.print.setText(f"(could not make the certificate: {e})")
-        self.firewall.setText(f'New-NetFirewallRule -DisplayName "Toner agent receiver" -Direction Inbound -Protocol TCP -LocalPort {self.port.value()} -Action Allow')
+        self.firewall.setText(winfirewall.allow_command(self.port.value()))
         s = agents.status()
         if s["running"]:
             self.status.setText(f"Listening on port {s['port']}. {s['accepted']} report(s) accepted, {s['rejected']} refused since Toner started.")
@@ -498,10 +502,26 @@ class AgentsPage(Page):
                 self.counts.count()
         else:
             self.counts.hide()
+        if self.isVisible():
+            self.wall.look()
+        self._say_computers()
+
+    def _look_again(self):
+        if self.wall.look(again=True):
+            for b in self.banner.buttons:
+                b.setEnabled(False)
+            self.banner.buttons[-1].setText("Checking...")
+            self._asked = True
+
+    def _looked(self):
+        if self._asked:                                                   # said afresh, even in the same words
+            self._asked = False
+            self.banner.clear()
         self._say_computers()
 
     def showEvent(self, e):
         super().showEvent(e)
+        self.wall.look()
         if db.above_orgs():                                                  # counted when the page is opened, not each time Settings is filled
             self.counts.count()
 
@@ -519,9 +539,15 @@ class AgentsPage(Page):
                                    + ("They are listed under Inventory > Agents in their organization" if above else "They are listed under Inventory > Agents")
                                    + ", where you can revoke or remove one." + self._old_scripts(n["old_scripts"]))
         todo = []
-        if s["running"]:
+        wall = self.wall.blocked()
+        if wall:
+            said = ("warn", f"Listening on port {s['port']}, but Windows Firewall is probably keeping other computers out: " + winfirewall.explain(wall))
+            todo = [("Check again", self._look_again)]
+            if wall["why"] == "none":
+                todo.insert(0, ("Copy command", lambda port=s["port"]: QApplication.clipboard().setText(winfirewall.allow_command(port))))
+        elif s["running"]:
             said = ("ok", f"Receiving reports on port {s['port']}." + ("" if n is None else " No computer has reported yet." if not n["agents"] else
-                                                                      f" {n['agents']} computer{'s' if n['agents'] != 1 else ''} reporting"
+                                                                      f" {n['agents'] - n['silent']} computer{'s' if n['agents'] - n['silent'] != 1 else ''} reporting"
                                                                       + (f", {n['silent']} silent." if n["silent"] else ".")))
         elif s["error"]:
             said = ("fail", "The receiver could not start: " + s["error"])

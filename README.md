@@ -353,6 +353,11 @@ Add a device with Vendor **Windows** and choose how to monitor it:
   them in PowerShell as an administrator, then restart Toner. Another port under Advanced works too, but agents that are
   already installed know the old one and need a new package or script.
 
+  If it says that Windows Firewall is probably keeping other computers out, no rule lets the agents' reports in on a network this computer
+  is on. That can happen after months of working: Windows takes a network for a new one (a new router or Wi-Fi card) and calls it public,
+  while the rules are for private ones. **Copy command** gives the rule to add, for every kind of network. Toner looks when the page is
+  opened, and says nothing when another computer has connected in the last hour or the firewall can't be read.
+
   The binary agent is a Windows service ("Toner Agent", LocalSystem) in `C:\ProgramData\Toner Agent`; the script agent is a scheduled task
   running as SYSTEM in the same folder. Either only sends: no port, no commands. Toner is
   identified by its certificate fingerprint built into the package, and each computer gets its own token, good for

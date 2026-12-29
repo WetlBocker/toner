@@ -856,6 +856,11 @@ class _Server(http.server.ThreadingHTTPServer):
         if not _slots.acquire(blocking=False):
             return self.shutdown_request(request)           # full: turned away instead of given a thread
         try:
+            if client_address[0] not in ("127.0.0.1", "::1", request.getsockname()[0]):       # (this computer's own agent passes no firewall)
+                self.owner.reached = time.monotonic()
+        except OSError:
+            quiet.ignored()
+        try:
             super().process_request(request, client_address)
         except Exception:
             _slots.release()
@@ -875,6 +880,7 @@ class Receiver:
     def __init__(self, port, bind="0.0.0.0"):
         self.port, self.bind = int(port), bind
         self.accepted = self.rejected = 0
+        self.reached = None                       # when another computer last connected: proof that the firewall lets them in
         self.error, self.reserved = "", False
         self.httpd = None
         self.thread = None
@@ -962,6 +968,18 @@ def status():
     r = _receiver
     return {"running": running(), "port": r.port if running() else _configured_port(),
             "error": r.error if r else "", "reserved": bool(r and r.reserved), "accepted": r.accepted if r else 0, "rejected": r.rejected if r else 0}
+
+
+def reached(minutes):
+    """Whether another computer has connected in the last minutes."""
+    r = _receiver
+    return bool(r and r.reached is not None and time.monotonic() - r.reached < minutes * 60)
+
+
+def local_only():
+    """Whether the receiver listens for this computer alone, so no firewall matters."""
+    r = _receiver
+    return bool(r and ipaddress.ip_address(r.bind).is_loopback)
 
 
 def stop():
