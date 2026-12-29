@@ -23,7 +23,7 @@ log = logging.getLogger("toner")
 URL = "https://github.com/WetlBocker/toner-rule-pack/releases/latest/download/toner-rules.json"
 HOSTS = updates.ALLOWED_HOSTS
 # The public keys a release may be signed with (toner-rule-pack's docs/publishing.md). To change the key, ship the new one beside the old one first.
-KEYS = ()
+KEYS = ("xDlnQ5NCZz3/lSSlc5enAgiRvB6a6xDBEsXuFba4wS0=",)
 SCHEMA = 1
 MAX = 8 * 1024 * 1024
 EVERY, FMT = cvedb.EVERY, cvedb.FMT                                            # how often to look, and how rules_checked is written

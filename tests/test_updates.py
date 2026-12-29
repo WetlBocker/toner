@@ -37,6 +37,8 @@ def pump(cond, n=500):
         if cond(): break
     QCoreApplication.processEvents()
 asked = []
+check("the key shipped is the one Toner's releases are signed with", [updates.signedfile.key_id(k) for k in updates.KEYS] == ["0971d1b47a3c79c9"], updates.KEYS)
+updates.KEYS = ()                          # the fake releases here are not signed, except where a key is set below
 QMessageBox.question = staticmethod(lambda *a, **k: (asked.append(a[2]), QMessageBox.StandardButton.Yes)[1])
 
 # the installer is only ever started through updates.launch_installer: record how, instead of running anything

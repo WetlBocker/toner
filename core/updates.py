@@ -39,10 +39,11 @@ APPIMAGE = re.compile(r"^Toner-(\d+(?:\.\d+){1,3})-x86_64\.AppImage$", re.I)
 SETUP = WINDOWS_SETUP if sys.platform == "win32" else APPIMAGE   # what this system downloads from a release
 CHUNK = 65536
 PRODUCT = "toner"                                               # what a signature must be for
-# The public keys a release may be signed with (made by packaging/sign_release.py). Empty: releases are checked by checksum only.
+# The public keys a release may be signed with (made by packaging/sign_release.py; with none, by checksum only).
 # To change the key, ship the new one beside the old one first: a copy only knows the keys it came with.
-KEYS = ()
+KEYS = ("DkAlL9xF5EP3Gwbvg/8gPu6q3ybtPRhf0+nc/8omhyE=",)
 SIG_MAX = 16 * 1024
+FROM_THE_PAGE = " Or download the installer from the release page."
 
 
 class UpdateError(Exception):
@@ -129,6 +130,11 @@ def _ssl_reason(e):
     """The useful part of an SSLError, such as 'certificate verify failed: self-signed certificate in certificate chain'."""
     m = re.search(r"certificate verify failed: ([^()\]]+)", str(e))
     return ("the certificate was not trusted (" + m.group(1).strip() + ")") if m else str(e)[:120]
+
+
+def _ssl_failed(e, url):
+    host = urlparse(getattr(getattr(e, "request", None), "url", "") or url).hostname or "GitHub"
+    return f"The download from {host} failed its security check: {_ssl_reason(e)}. {trust.SSL_HINT}"
 
 
 def fetch_latest(repo=REPO, timeout=10):
@@ -236,6 +242,8 @@ def check_signature(rel, sha, timeout=15):
                 raw += block
                 if len(raw) > SIG_MAX:
                     raise UpdateError(NOT_SIGNED)
+    except requests.exceptions.SSLError as e:                    # said as for the installer (fetch), which comes from the same place
+        raise UpdateError(_ssl_failed(e, rel.sig_url) + FROM_THE_PAGE) from None
     except requests.RequestException as e:
         raise UpdateError(f"Could not fetch the release's signature: {type(e).__name__}. Try again later.") from None
     try:
@@ -258,7 +266,7 @@ def download(rel, dest_dir=None, progress=None, cancel=None, timeout=30):
     os.makedirs(dest_dir, exist_ok=True)
     final = os.path.join(dest_dir, re.sub(r"[^\w.\-]", "_", rel.asset_name))
     fetch(rel.asset_url, final, want, rel.asset_size, progress=progress, cancel=cancel, timeout=timeout,
-          hint=" Or download the installer from the release page.")
+          hint=FROM_THE_PAGE)
     _remember(dest_dir, rel.version, final, want)
     return final, want
 
@@ -292,8 +300,7 @@ def fetch(url, final, want, size=0, hosts=None, progress=None, cancel=None, time
             raise UpdateError("The download does not match its published checksum. It was discarded and not installed.")
         os.replace(part, final)
     except requests.exceptions.SSLError as e:
-        host = urlparse(getattr(getattr(e, "request", None), "url", "") or url).hostname or "GitHub"
-        raise UpdateError(f"The download from {host} failed its security check: {_ssl_reason(e)}. {trust.SSL_HINT}{hint}") from None
+        raise UpdateError(_ssl_failed(e, url) + hint) from None
     except requests.RequestException as e:
         raise UpdateError(f"The download failed: {type(e).__name__}: {str(e)[:100]}") from None
     finally:
