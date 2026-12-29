@@ -133,11 +133,15 @@ except updates.UpdateError as e:
 check("a failed check says the certificate was not trusted, and what to do", "not trusted (self-signed certificate in certificate chain)" in m1 and "Windows certificate store" in m1, m1)
 rel = updates.Release(version="9.9.9", tag="v9.9.9", name="x", notes="", page_url="", published="")
 rel.asset_name, rel.asset_url, rel.sha256 = "Toner-Setup-9.9.9.exe", "https://github.com/WetlBocker/toner/releases/download/v9.9.9/Toner-Setup-9.9.9.exe", "0" * 64
-try:
-    updates.download(rel, dest_dir=os.path.join(SP, "dl%d" % int(time.time()))); m2 = ""
-except updates.UpdateError as e:
-    m2 = str(e)
-check("a failed download says the same and points to the release page", "failed its security check" in m2 and "SSL inspection" in m2 and "release page" in m2, m2)
+keys = updates.KEYS
+for what, updates.KEYS in (("the installer", ()), ("the signature", keys)):        # with a key of its own Toner fetches the signature first
+    rel.sig_url = rel.asset_url + ".sig"
+    try:
+        updates.download(rel, dest_dir=os.path.join(SP, "dl%d" % int(time.time()))); m2 = ""
+    except updates.UpdateError as e:
+        m2 = str(e)
+    check(f"a failed download of {what} says the same and points to the release page", "failed its security check" in m2 and "SSL inspection" in m2 and "release page" in m2, m2)
+updates.KEYS = keys
 updates.requests.get = real_get
 
 print(f"\n{ok} passed, {bad} failed")
