@@ -5,7 +5,7 @@ core/scanreports.py, made from its file alone."""
 import logging
 from datetime import datetime, timedelta
 
-from core import brand, db, display, periods, reports
+from core import accepted, brand, db, display, periods, reports
 from core.reportdoc import Heading, Level, Para, Report, Row, Table, Text
 from core.reports import ORDER, _n
 from drivers.base import Result
@@ -44,7 +44,7 @@ def _scan(names, want):
     state = {d: (reports.hard_state if want == "hardening_report" else reports.vuln_state)(rows) for d, rows in by.items()}
     told = [r for d, rows in by.items() if state[d] != "N/A" for r in rows]
     return {"count": {s: sum(v == s for v in state.values()) for s in ORDER}, "devices": len(state), "last": last,
-            "serious_on": len({r.device for r in told if r.status in ("FAIL", "ERROR")}),
+            "accepted": sum(accepted.is_accepted(r) for r, _at in kept), "serious_on": len({r.device for r in told if r.status in ("FAIL", "ERROR")}),
             "serious": sum(r.status in ("FAIL", "ERROR") for r in told), "moderate": sum(r.status == "WARN" for r in told)}
 
 
@@ -64,7 +64,7 @@ def gather(report, days, now, stop=None):
             if org in db.each_org():                         # (not one that was just removed)
                 log.exception("Global's report: organization %s could not be read", org)
                 out.append({"org": org, "name": db.org_name(org), "unread": True, **(dict.fromkeys(("devices", "runs", "healthy", "reachable", "runs_before", "healthy_before"), 0)
-                            if report == "trend" else {"count": dict.fromkeys(ORDER, 0), "devices": 0, "last": "", "serious_on": 0, "serious": 0, "moderate": 0})})
+                            if report == "trend" else {"count": dict.fromkeys(ORDER, 0), "devices": 0, "last": "", "serious_on": 0, "serious": 0, "moderate": 0, "accepted": 0})})
     return out
 
 
@@ -167,14 +167,14 @@ def _vuln_doc(rows, _days, now):
 def _hard_doc(rows, _days, now):
     count = {s: sum(r["count"][s] for r in rows) for s in ORDER}
     on, could = sum(r["serious_on"] for r in rows), sum(count.values()) - count["N/A"]
-    serious, moderate = sum(r["serious"] for r in rows), sum(r["moderate"] for r in rows)
+    serious, moderate, known = (sum(r[k] for r in rows) for k in ("serious", "moderate", "accepted"))
     verdict = ("No device's configuration could be checked" if not could else
                f"{on:,} of {_n(could, 'checked device')} {'has' if on == 1 else 'have'} a serious hardening problem" if on else
-               f"No serious hardening problem on {_n(could, 'device')}" if moderate else f"{_n(could, 'device keeps', 'devices keep')} every hardening rule")
+               f"No serious hardening problem on {_n(could, 'device')}" if moderate else f"No open hardening finding on {_n(could, 'device')}" if known else f"{_n(could, 'device keeps', 'devices keep')} every hardening rule")
     found = reports._and([_n(serious, "serious finding") if serious else "", _n(moderate, "moderate one" if serious else "moderate finding") if moderate else ""])
-    detail = " ".join(x for x in (f"{found}{_where(rows, lambda r: r['serious'] or r['moderate'])}." if found else "", f"{_n(count['N/A'], 'device')} could not be checked." if count["N/A"] else "", _unread(rows).strip()) if x)
+    detail = " ".join(x for x in (f"{found}{_where(rows, lambda r: r['serious'] or r['moderate'])}." if found else "", f"{_n(known, 'finding is', 'findings are')} accepted." if known else "", f"{_n(count['N/A'], 'device')} could not be checked." if count["N/A"] else "", _unread(rows).strip()) if x)
     return _doc("Toner Hardening Report", ["Covers every organization"], now, verdict, detail, [
-        reports.hard_share(count),
+        reports.hard_share(count, bool(known)),
         *_scanned(rows, lambda r: (r["serious_on"], r["serious"], r["moderate"]), [("With a serious problem", 14), ("Serious findings", 14), ("Moderate findings", 14), ("Devices scanned", 14)],
                   lambda r: [_number(r["serious_on"], "FAIL"), _number(r["serious"]), _number(r["moderate"])]),
         Para("A finding is a rule that a device does not keep. The rules and the devices are in each organization's own report.", muted=True)])

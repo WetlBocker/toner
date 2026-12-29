@@ -282,7 +282,7 @@ def vulnerable(vuln, advs, state, hot, share, advisories):
 # ---------------------------------------------------------------- hardening
 def hardened(hard, kept, share, second):
     """The parts of the hardening report: (page one, the rest, {device: place})."""
-    from core.reports import BAD, ORDER, _anchor, _rule
+    from core.reports import BAD, ORDER, _accepted_table, _anchor, _rule
     title, place = places(hard)
     words = WORDS["hard"]
     every = [r for d, rows in hard.items() if kept[d] != "N/A" for r in rows]
@@ -319,6 +319,7 @@ def hardened(hard, kept, share, second):
                  Table([("Device", 20), (title, 24), ("Rules", 32), ("Serious", 11), ("Moderate", 13)],
                        [Row([Text(d, url=f"#{_anchor(d)}", bold=True), place[d], Meter([(s, sum(r.status == s for r in hard[d])) for s in ORDER], f"{n[d][2]} of {len(hard[d])} kept"), str(n[d][0]), str(n[d][1])])
                         for d in most[:MOST]])]
+    rest += _accepted_table(every)
     missed = {}
     for d in hard:
         if kept[d] == "N/A":

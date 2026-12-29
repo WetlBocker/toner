@@ -166,6 +166,12 @@ def _mask_findings(c):
         if masked != (r["message"] or ""):
             changed.append((masked, r["id"]))
     c.executemany("UPDATE scan_results SET message=? WHERE id=?", changed)
+    changed = []                                         # an accepted one the same way, so it still matches the scan's (core/accepted.py)
+    for r in c.execute("SELECT rowid AS id, finding FROM accepted_findings").fetchall():
+        masked = ": ".join(backup.mask_secrets(part) for part in r["finding"].split(": "))
+        if masked != r["finding"]:
+            changed.append((masked, r["id"]))
+    c.executemany("UPDATE accepted_findings SET finding=? WHERE rowid=?", changed)
 
 
 def secrets_kept():

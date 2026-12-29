@@ -352,11 +352,19 @@ class ResultsTab(QWidget):
             menu.addAction("Ping", lambda: ping_popup(self, dev["name"], dev["host"]))
         if item.data(1, URL_ROLE):
             menu.addAction("Open advisory page", lambda: self.open_link(item))
+        self._more_menu(menu, item)
         diag = db.get_diagnostics(device, check or None, 1)
         if diag:
             menu.addSeparator()
             menu.addAction("Show raw device output...", lambda: self.show_diagnostic(device, diag[0]))
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _more_menu(self, menu, item):
+        """What a section adds to the right-click menu of `item` (ui/scanning.py)."""
+
+    def _all_ok(self, rows):
+        """What the row of a device without a problem says."""
+        return "all OK"
 
     def show_diagnostic(self, device, diag):
         from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QPlainTextEdit
@@ -446,7 +454,7 @@ class ResultsTab(QWidget):
                     top.setToolTip(4, ", ".join(f"{counts[s]} {s}" for s in ("ERROR", "FAIL", "WARN") if s in counts))
                 else:
                     unsure = reports.unconfirmed(rows)
-                    top.setText(4, unsure.message if unsure else "all OK")
+                    top.setText(4, unsure.message if unsure else self._all_ok(rows))
             else:
                 top.setText(2, "Running..." if self._active else "No results")
             self.table.addTopLevelItem(top)
