@@ -66,7 +66,7 @@ def log(action, detail="", who=None):
         if _counts(e):
             with _lost_lock:
                 _lost[org] = _lost.get(org, 0) + 1
-            log_.warning("An audit entry could not be written (%s): %s", type(e).__name__, action)
+            log_.warning("An audit entry could not be written (%s)", type(e).__name__)
         return False
     if missing:
         with _lost_lock:

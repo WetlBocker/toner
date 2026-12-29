@@ -20,7 +20,7 @@ ok = bad = 0
 def check(name, cond, extra=""):
     global ok, bad
     if cond: ok += 1; print("  ok  ", name)
-    else: bad += 1; print("  FAIL", name, extra)
+    else: bad += 1; print("  FAIL", name, extra)            # extra: which lines, never what they hold
 
 m, term = backup.mask_secrets, backup.mask_terminal
 S = "Zq9Secret77"
@@ -52,11 +52,11 @@ HIDE = {
 }
 for vendor, lines in HIDE.items():
     left = [l for l in lines if S in m(l)]
-    check(f"{vendor}: {len(lines)} ways to write one", not left, [(l, m(l)) for l in left])
-    check(f"{vendor}: masking twice changes nothing more", all(m(m(l)) == m(l) for l in lines), [(m(l), m(m(l))) for l in lines if m(m(l)) != m(l)])
+    check(f"{vendor}: {len(lines)} ways to write one", not left, [lines.index(l) for l in left])
+    check(f"{vendor}: masking twice changes nothing more", all(m(m(l)) == m(l) for l in lines), [i for i, l in enumerate(lines) if m(m(l)) != m(l)])
 check("what isn't the secret stays", m(f" client 10.1.1.1 server-key 7 {S}") == " client 10.1.1.1 server-key 7 <masked>" and m(f" path ftp://bob:{S}@10.1.1.1/x") == " path ftp://bob:<masked>@10.1.1.1/x"
       and m(f"        set secondary-key ENC {S}\n        set server 10.0.0.5") == "        set secondary-key <masked>\n        set server 10.0.0.5"
-      and m(PEM).startswith("-----BEGIN ENCRYPTED PRIVATE KEY-----\n<masked>\n-----END"), (m(f" client 10.1.1.1 server-key 7 {S}"), m(PEM)))
+      and m(PEM).startswith("-----BEGIN ENCRYPTED PRIVATE KEY-----\n<masked>\n-----END"))
 
 print("== look-alikes left alone")
 KEEP = """service password-encryption
@@ -104,7 +104,7 @@ $5 per month and $PATH
 0100.5e00.0001 is $1 thing""".split("\n")
 for line in KEEP:
     if "description" in line: continue
-    check(f"left as it is: {line.strip()}", m(line) == line, m(line))
+    check(f"left as it is: {line.strip()}", m(line) == line)
 check("a device's own ***** stays, so a rule can say the device hides it", m(" ikev1 pre-shared-key *****") == " ikev1 pre-shared-key *****")
 
 print("== quick on hostile text")
@@ -134,13 +134,13 @@ Community   : {S}
 Interface   : Vlan10
 sw1#show version"""
 got = term(LOG)
-check("every secret is gone, after a prompt too", S not in got, got)
+check("every secret is gone, after a prompt too", S not in got)
 check("the prompts, the commands and the rest are there, line for line", got.count("\n") == LOG.count("\n") and all(x in got for x in ("sw1(config)#username bob secret <masked>", "[admin@MikroTik] /user> add name=y password=<masked>",
-      "Interface   : Vlan10", '"port": 22, "enabled": true', "sw1#show version", "RP/0/RSP0/CPU0:xr1#show run")), got)
+      "Interface   : Vlan10", '"port": 22, "enabled": true', "sw1#show version", "RP/0/RSP0/CPU0:xr1#show run")))
 got = term("sw1#show key\n" + PEM + "\nsw1#show clock")
-check("a private key goes whole, and the lines after it keep their prompts", S not in got and got.endswith("sw1#show clock") and got.count("\n") == PEM.count("\n") + 2, got)
+check("a private key goes whole, and the lines after it keep their prompts", S not in got and got.endswith("sw1#show clock") and got.count("\n") == PEM.count("\n") + 2)
 PLAIN = "sw1#show interfaces status\nGi1/0/1  uplink   connected  trunk  a-full a-1000 10/100/1000BaseTX\nsw1#show ip bgp summary\n10.0.0.1 4 65001 10 20 5 0 0 1d 5\nPassword:\nUptime: 5 days\nSecret: disabled\n10:05:33 up"
-check("ordinary output is untouched", term(PLAIN) == PLAIN, term(PLAIN))
+check("ordinary output is untouched", term(PLAIN) == PLAIN)
 check("nothing at all is fine", term("") == "" and term(None) == "")
 
 print("== what the Assistant is handed")
@@ -150,14 +150,14 @@ db.set_setting("ai_run_commands", True)
 T.cmdrun.runnable = lambda d: (True, "")
 T.cmdrun.run_on_device = lambda d, cmds, **k: {"device": "sw1", "ok": True, "outputs": [(c, f"enable secret 9 {S}\nhostname sw1") for c in cmds], "error": "", "seconds": 0.1}
 r = T.run("run_commands", {"device": "sw1", "commands": ["show running-config"]}, None, ())
-check("a command's output: the device's secret is hidden though the vault doesn't know it", S not in r and "<masked>" in r and "hostname sw1" in r, r)
+check("a command's output: the device's secret is hidden though the vault doesn't know it", S not in r and "<masked>" in r and "hostname sw1" in r)
 sid = json.loads(T.run("list_session_logs", {}, None, ()))["sessions"][0]["id"]
 r = T.run("read_session_log", {"session_id": sid}, None, ())
-check("a session log: the same", S not in r and "hostname sw1" in r, r)
+check("a session log: the same", S not in r and "hostname sw1" in r)
 seen = {"page": "Sessions", "log": f"sw1#show run\nenable secret 9 {S}", "results": [{"device": "sw1", "output": f"$ show run\nsnmp-server community {S} RO"}], "rows": [{"check": "Hardening: x", "message": "enable password is set and enable secret is not"}]}
 r = T.run("whats_on_screen", {}, seen, ())
-check("a terminal on screen: the same", S not in r and "sw1#show run" in r, r)
-check("...while a finding's own words stay as they are", "enable password is set and enable secret is not" in r, r)
+check("a terminal on screen: the same", S not in r and "sw1#show run" in r)
+check("...while a finding's own words stay as they are", "enable password is set and enable secret is not" in r)
 check("...and the page's own copy isn't changed", S in seen["log"])
 
 print(f"\n{ok} passed, {bad} failed")
