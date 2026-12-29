@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "level": 1,
- "version": "2026.12.29",
+ "version": "2026.12.29.1",
  "common": "# What the scripts of every vendor share. Toner reads this file first, then the vendor's own.\n\n\ndef na(reason):\n    \"\"\"The rule can't be answered, or doesn't apply: shown as N/A with the reason.\"\"\"\n    return (\"na\", reason)\n\n\ndef warn(reason):\n    \"\"\"A lesser finding of a FAIL rule.\"\"\"\n    return (\"warn\", reason)\n\n\ndef unique(items):\n    \"\"\"The items once each, in order.\"\"\"\n    return list({i: True for i in items})\n\n\ndef first(pattern, items):\n    \"\"\"Group 1 of the first item that `pattern` fits, or None.\"\"\"\n    for i in items:\n        m = match(pattern, i)\n        if m:\n            return m[1]\n    return None\n\n\ndef number(text, otherwise):\n    return int(text) if text != None and text.isdigit() else otherwise\n\n\ndef count(items, one, many):\n    return \"%d %s\" % (len(items), one if len(items) == 1 else many)\n\n\ndef some_of(bad, every, what, example):\n    return \"%d of %d %s: %s\" % (len(bad), len(every), what, example)\n\n\ndef joined(findings):\n    \"\"\"The findings as one, or None (the rule is kept) when there are none.\"\"\"\n    return \"; \".join(findings) or None\n\n\ndef as_list(value):\n    return value if type(value) == \"list\" else [value]\n\n\ndef simple(check):\n    \"\"\"A rule that needs no script (`check:` in a vendor's .yaml).\n    when: only asked when this is present.   require / forbid: this must be, or must not be, there (a list of require: any one will do).\n    setting with is / is_not: its value, or `default` when it isn't written.\"\"\"\n    if \"when\" in check and not present(check[\"when\"]):\n        return None\n    value = \"\"\n    if \"require\" in check:\n        kept = any([present(x) for x in as_list(check[\"require\"])])\n    elif \"forbid\" in check:\n        kept = not any([present(x) for x in as_list(check[\"forbid\"])])\n    else:\n        value = setting(*check[\"setting\"])\n        value = check.get(\"default\", \"\") if value == None else value\n        kept = value in as_list(check[\"is\"]) if \"is\" in check else value not in as_list(check[\"is_not\"])\n    return None if kept else check[\"finding\"].replace(\"{value}\", value)\n",
  "vendors": [
   {
@@ -1216,7 +1216,7 @@
    "name": "Palo Alto",
    "config": "PAN-OS",
    "format": "panos",
-   "script": "# Palo Alto, over a PAN-OS XML export. find(path) gives elements, to be passed on to find, text and name; text(path) is None without one.\nOUTSIDE = r\"(?i)untrust|outside|internet|external|^wan$\"        # a zone's name is all a configuration says about where it faces\nMANAGEMENT = \".//deviceconfig/setting/management/\"\nSYSTEM = \".//deviceconfig/system/\"\n\n\ndef filled(path):\n    \"\"\"The elements at that path that hold text.\"\"\"\n    return [e for e in find(path) if text(\"\", e)]\n\n\ndef profiles():\n    return find(\".//network/profiles/interface-management-profile/entry\")\n\n\ndef yes(element, tag):\n    return text(tag, element) == \"yes\"\n\n\ndef telnet_http():\n    parts = [tag + \" no\" for tag in (\"disable-telnet\", \"disable-http\") if text(SYSTEM + \"service/\" + tag) == \"no\"]\n    for p in profiles():\n        on = [t for t in (\"telnet\", \"http\") if yes(p, t)]\n        if on:\n            parts.append(\"interface management profile %s: %s yes\" % (name(p), \" and \".join(on)))\n    return joined(parts)\n\n\ndef permitted_ip():\n    parts = []\n    if not find(SYSTEM + \"permitted-ip/entry\"):\n        parts.append(\"no permitted-ip on the management interface\")\n    for p in profiles():\n        if (yes(p, \"https\") or yes(p, \"ssh\")) and not find(\"permitted-ip/entry\", p):\n            parts.append(\"interface management profile %s allows https or ssh from anywhere\" % name(p))\n    return joined(parts)\n\n\ndef rule_any():\n    bad = []\n    for r in find(\".//rulebase/security/rules/entry\"):\n        if text(\"action\", r) != \"allow\" or yes(r, \"disabled\"):\n            continue\n        members = {t: [text(\"\", m) for m in find(t + \"/member\", r)] for t in (\"from\", \"to\", \"source\", \"destination\", \"application\", \"service\")}\n        outside = [z for z in members[\"from\"] if z and search(OUTSIDE, z)]\n        if (members[\"from\"] == [\"any\"] or outside) and members[\"service\"] in ([\"any\"], [\"application-default\"]) \\\n           and all([members[t] == [\"any\"] for t in (\"to\", \"source\", \"destination\", \"application\")]):\n            bad.append(\"rule %s: \" % name(r) + (\"everything from zone %s, allow\" % \", \".join(outside) if outside else \"any to any, allow\"))\n    return joined(bad)\n\n\ndef lockout():\n    if (text(MANAGEMENT + \"admin-lockout/failed-attempts\") or \"0\") == \"0\":\n        return \"admin-lockout failed-attempts is 0 or not set\"\n    return \"admin-lockout lockout-time is 0\" if (text(MANAGEMENT + \"admin-lockout/lockout-time\") or \"0\") == \"0\" else None\n\n\ndef tls():\n    profile = text(SYSTEM + \"ssl-tls-service-profile\")\n    if not profile:\n        return \"no SSL/TLS service profile on the management interface (TLS 1.0 allowed)\"\n    lowest = text(\".//ssl-tls-service-profile/entry[@name='%s']/protocol-settings/min-version\" % profile) or \"tls1-0\"\n    return \"profile %s: min-version %s\" % (profile, lowest) if lowest in (\"tls1-0\", \"tls1-1\") else None\n\n\ndef forwarded(log):\n    return find(\".//log-settings/%s//send-syslog/member\" % log) or filled(\".//deviceconfig/system//panorama-server\")\n\n\ndef log_forwarding():\n    return None if forwarded(\"system\") else \"system logs: no syslog server profile and no Panorama server\"\n\n\ndef config_log():\n    return None if forwarded(\"config\") else \"config logs: no syslog server profile: set one (Device > Log Settings > Configuration)\"\n\n\ndef ntp():\n    return None if filled(SYSTEM + \"ntp-servers//ntp-server-address\") else \"no ntp-servers\"\n\n\ndef idle_long():\n    minutes = text(MANAGEMENT + \"idle-timeout\") or \"60\"\n    return \"idle-timeout %s: set Idle Timeout to 10 or fewer (Device > Setup > Management > Authentication Settings)\" % minutes if number(minutes, 0) > 10 else None\n\n\ndef password_length():\n    length = text(\".//mgt-config/password-complexity/minimum-length\") or \"0\"\n    if text(\".//mgt-config/password-complexity/enabled\") == \"yes\" and number(length, 15) < 15:\n        return \"minimum-length %s: set Minimum Length to 15 (Device > Setup > Management > Minimum Password Complexity)\" % length\n    return None\n\n\ndef password_chars():\n    off = [k for k in (\"minimum-uppercase-letters\", \"minimum-lowercase-letters\", \"minimum-numeric-letters\", \"minimum-special-characters\")\n           if (text(\".//mgt-config/password-complexity/\" + k) or \"0\") == \"0\"]\n    return \", \".join(off) + \" 0: set Minimum Uppercase, Lowercase, Numeric and Special to 1 (Device > Setup > Management > Minimum Password Complexity)\" if off else None\n\n\ndef ntp_auth():\n    bad = []\n    for tag in (\"primary-ntp-server\", \"secondary-ntp-server\"):\n        server = SYSTEM + \"ntp-servers/\" + tag\n        if text(server + \"/ntp-server-address\") and not (present(server + \"/authentication-type/symmetric-key\") or present(server + \"/authentication-type/autokey\")):\n            bad.append(tag)\n    return \", \".join(bad) + \" authentication-type none: set Symmetric Key or Autokey (Device > Setup > Services)\" if bad else None\n\n\ndef snmp_trap():\n    # both the log-settings path and the server-profile path are read, as no real export was at hand to tell which\n    return joined([\"trap profile %s: version v2c: set Version to V3 (Device > Server Profiles > SNMP Trap)\" % name(e)\n                   for tag in (\"snmptrap\", \"snmp-trap\") for e in find(\".//%s/entry\" % tag) if find(\"version/v2c\", e)])\n\n\ndef ldap_ssl():\n    return joined([\"LDAP profile %s: ssl no: tick Require SSL/TLS (Device > Server Profiles > LDAP)\" % name(e)\n                   for e in find(\".//server-profile/ldap/entry\") if text(\"ssl\", e) == \"no\"])\n\n\ndef syslog_udp():\n    return joined([\"syslog profile %s: transport UDP: set Transport to SSL (Device > Server Profiles > Syslog)\" % name(p)\n                   for p in find(\".//syslog/entry\") if any([(text(\"transport\", s) or \"UDP\").upper() == \"UDP\" for s in find(\"server/entry\", p)])])\n\n\ndef snmp_public():\n    community = text(SYSTEM + \"snmp-setting/access-setting/version/v2c/snmp-community-string\") or \"\"\n    if community == \"<masked>\":\n        return na(\"whether it is public or private cannot be told, \" + MASKED)\n    return \"community %s: change it (Device > Setup > Operations > SNMP Setup)\" % community if community.lower() in (\"public\", \"private\") else None\n",
+   "script": "# Palo Alto, over a PAN-OS XML export. find(path) gives elements, to be passed on to find, text and name; text(path) is None without one.\nOUTSIDE = r\"(?i)untrust|outside|internet|external|^wan$\"        # a zone's name is all a configuration says about where it faces\nMANAGEMENT = \".//deviceconfig/setting/management/\"\nSYSTEM = \".//deviceconfig/system/\"\n\n\ndef filled(path):\n    \"\"\"The elements at that path that hold text.\"\"\"\n    return [e for e in find(path) if text(\"\", e)]\n\n\ndef profiles():\n    return find(\".//network/profiles/interface-management-profile/entry\")\n\n\ndef yes(element, tag):\n    return text(tag, element) == \"yes\"\n\n\ndef telnet_http():\n    parts = [tag + \" no\" for tag in (\"disable-telnet\", \"disable-http\") if text(SYSTEM + \"service/\" + tag) == \"no\"]\n    for p in profiles():\n        on = [t for t in (\"telnet\", \"http\") if yes(p, t)]\n        if on:\n            parts.append(\"interface management profile %s: %s yes\" % (name(p), \" and \".join(on)))\n    return joined(parts)\n\n\ndef permitted_ip():\n    parts = []\n    if not find(SYSTEM + \"permitted-ip/entry\"):\n        parts.append(\"no permitted-ip on the management interface\")\n    for p in profiles():\n        if (yes(p, \"https\") or yes(p, \"ssh\")) and not find(\"permitted-ip/entry\", p):\n            parts.append(\"interface management profile %s allows https or ssh from anywhere\" % name(p))\n    return joined(parts)\n\n\ndef rule_any():\n    bad = []\n    for r in find(\".//rulebase/security/rules/entry\"):\n        if text(\"action\", r) != \"allow\" or yes(r, \"disabled\"):\n            continue\n        members = {t: [text(\"\", m) for m in find(t + \"/member\", r)] for t in (\"from\", \"to\", \"source\", \"destination\", \"application\", \"service\")}\n        outside = [z for z in members[\"from\"] if z and search(OUTSIDE, z)]\n        if (members[\"from\"] == [\"any\"] or outside) and members[\"service\"] in ([\"any\"], [\"application-default\"]) \\\n           and all([members[t] == [\"any\"] for t in (\"to\", \"source\", \"destination\", \"application\")]):\n            bad.append(\"rule %s: \" % name(r) + (\"everything from zone %s, allow\" % \", \".join(outside) if outside else \"any to any, allow\"))\n    return joined(bad)\n\n\ndef lockout():\n    if (text(MANAGEMENT + \"admin-lockout/failed-attempts\") or \"0\") == \"0\":\n        return \"admin-lockout failed-attempts is 0 or not set\"\n    return \"admin-lockout lockout-time is 0\" if (text(MANAGEMENT + \"admin-lockout/lockout-time\") or \"0\") == \"0\" else None\n\n\ndef tls():\n    profile = text(SYSTEM + \"ssl-tls-service-profile\")\n    if not profile:\n        return \"no SSL/TLS service profile on the management interface (TLS 1.0 allowed)\"\n    lowest = text(\".//ssl-tls-service-profile/entry[@name='%s']/protocol-settings/min-version\" % profile) or \"tls1-0\"\n    return \"profile %s: min-version %s\" % (profile, lowest) if lowest in (\"tls1-0\", \"tls1-1\") else None\n\n\ndef ssh_ciphers():\n    if text(SYSTEM + \"service/disable-ssh\") == \"yes\" and not any([yes(p, \"ssh\") for p in profiles()]):\n        return None\n    profile = text(SYSTEM + \"ssh/mgmt/server-profile\")\n    if not profile:\n        return \"no SSH service profile for management: every cipher is allowed\"\n    if not find(SYSTEM + \"ssh/profiles/mgmt-profiles/server-profiles/entry[@name='%s']/ciphers/*\" % profile):\n        return \"SSH service profile %s: no ciphers chosen, every cipher is allowed\" % profile\n    return None\n\n\ndef forwarded(log):\n    return find(\".//log-settings/%s//send-syslog/member\" % log) or filled(\".//deviceconfig/system//panorama-server\")\n\n\ndef log_forwarding():\n    return None if forwarded(\"system\") else \"system logs: no syslog server profile and no Panorama server\"\n\n\ndef config_log():\n    return None if forwarded(\"config\") else \"config logs: no syslog server profile: set one (Device > Log Settings > Configuration)\"\n\n\ndef ntp():\n    return None if filled(SYSTEM + \"ntp-servers//ntp-server-address\") else \"no ntp-servers\"\n\n\ndef idle_long():\n    minutes = text(MANAGEMENT + \"idle-timeout\") or \"60\"\n    return \"idle-timeout %s: set Idle Timeout to 10 or fewer (Device > Setup > Management > Authentication Settings)\" % minutes if number(minutes, 0) > 10 else None\n\n\ndef password_length():\n    length = text(\".//mgt-config/password-complexity/minimum-length\") or \"0\"\n    if text(\".//mgt-config/password-complexity/enabled\") == \"yes\" and number(length, 15) < 15:\n        return \"minimum-length %s: set Minimum Length to 15 (Device > Setup > Management > Minimum Password Complexity)\" % length\n    return None\n\n\ndef password_chars():\n    off = [k for k in (\"minimum-uppercase-letters\", \"minimum-lowercase-letters\", \"minimum-numeric-letters\", \"minimum-special-characters\")\n           if (text(\".//mgt-config/password-complexity/\" + k) or \"0\") == \"0\"]\n    return \", \".join(off) + \" 0: set Minimum Uppercase, Lowercase, Numeric and Special to 1 (Device > Setup > Management > Minimum Password Complexity)\" if off else None\n\n\ndef ntp_auth():\n    bad = []\n    for tag in (\"primary-ntp-server\", \"secondary-ntp-server\"):\n        server = SYSTEM + \"ntp-servers/\" + tag\n        if text(server + \"/ntp-server-address\") and not (present(server + \"/authentication-type/symmetric-key\") or present(server + \"/authentication-type/autokey\")):\n            bad.append(tag)\n    return \", \".join(bad) + \" authentication-type none: set Symmetric Key or Autokey (Device > Setup > Services)\" if bad else None\n\n\ndef snmp_trap():\n    # both the log-settings path and the server-profile path are read, as no real export was at hand to tell which\n    return joined([\"trap profile %s: version v2c: set Version to V3 (Device > Server Profiles > SNMP Trap)\" % name(e)\n                   for tag in (\"snmptrap\", \"snmp-trap\") for e in find(\".//%s/entry\" % tag) if find(\"version/v2c\", e)])\n\n\ndef ldap_ssl():\n    return joined([\"LDAP profile %s: ssl no: tick Require SSL/TLS (Device > Server Profiles > LDAP)\" % name(e)\n                   for e in find(\".//server-profile/ldap/entry\") if text(\"ssl\", e) == \"no\"])\n\n\ndef syslog_udp():\n    return joined([\"syslog profile %s: transport UDP: set Transport to SSL (Device > Server Profiles > Syslog)\" % name(p)\n                   for p in find(\".//syslog/entry\") if any([(text(\"transport\", s) or \"UDP\").upper() == \"UDP\" for s in find(\"server/entry\", p)])])\n\n\ndef snmp_public():\n    community = text(SYSTEM + \"snmp-setting/access-setting/version/v2c/snmp-community-string\") or \"\"\n    if community == \"<masked>\":\n        return na(\"whether it is public or private cannot be told, \" + MASKED)\n    return \"community %s: change it (Device > Setup > Operations > SNMP Setup)\" % community if community.lower() in (\"public\", \"private\") else None\n",
    "rules": [
     {
      "id": "pa telnet http",
@@ -1303,7 +1303,7 @@
      "links": [
       [
        "PAN-OS Help: Device > Setup > Management",
-       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-management"
       ],
       [
        "Palo Alto Networks: Administrative Access Best Practices",
@@ -1327,7 +1327,7 @@
      "links": [
       [
        "PAN-OS Help: Device > Setup > Management",
-       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-management"
       ],
       [
        "Palo Alto Networks: Administrative Access Best Practices",
@@ -1351,7 +1351,7 @@
      "links": [
       [
        "PAN-OS Help: Device > Setup > Management",
-       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-management"
       ]
      ]
     },
@@ -1365,7 +1365,7 @@
      "links": [
       [
        "Configure an SSL/TLS Service Profile",
-       "https://docs.paloaltonetworks.com/pan-os/11-1/pan-os-admin/certificate-management/configure-an-ssltls-service-profile"
+       "https://docs.paloaltonetworks.com/ngfw/administration/certificate-management/configure-ssl-tls-service-profile"
       ]
      ]
     },
@@ -1393,7 +1393,7 @@
      "links": [
       [
        "PAN-OS Help: Global Services Settings",
-       "https://docs.paloaltonetworks.com/pan-os/10-1/pan-os-web-interface-help/device/device-setup-services/global-services-settings"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-services/global-services-settings"
       ]
      ]
     },
@@ -1423,6 +1423,10 @@
      "script": "snmp_public",
      "links": [
       [
+       "Monitor Statistics Using SNMP",
+       "https://docs.paloaltonetworks.com/ngfw/administration/monitoring/snmp-monitoring-and-traps/monitor-statistics-using-snmp"
+      ],
+      [
        "Palo Alto Networks: Administrative Access Best Practices",
        "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
       ]
@@ -1442,7 +1446,7 @@
      "links": [
       [
        "PAN-OS Help: Device > Setup > Management",
-       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-management"
       ]
      ]
     },
@@ -1456,7 +1460,7 @@
      "links": [
       [
        "PAN-OS Help: Device > Setup > Management",
-       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-management"
       ]
      ]
     },
@@ -1470,7 +1474,7 @@
      "links": [
       [
        "PAN-OS Help: Device > Setup > Management",
-       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-management"
       ]
      ]
     },
@@ -1490,7 +1494,7 @@
      "links": [
       [
        "PAN-OS Help: Device > Setup > Management",
-       "https://docs.paloaltonetworks.com/ngfw/help/10-2/device/device-setup-management"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-management"
       ]
      ]
     },
@@ -1504,7 +1508,7 @@
      "links": [
       [
        "PAN-OS Help: Global Services Settings",
-       "https://docs.paloaltonetworks.com/pan-os/10-1/pan-os-web-interface-help/device/device-setup-services/global-services-settings"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-services/global-services-settings"
       ]
      ]
     },
@@ -1524,7 +1528,7 @@
      "links": [
       [
        "PAN-OS Help: Global Services Settings",
-       "https://docs.paloaltonetworks.com/pan-os/10-1/pan-os-web-interface-help/device/device-setup-services/global-services-settings"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-setup-services/global-services-settings"
       ]
      ]
     },
@@ -1552,7 +1556,7 @@
      "links": [
       [
        "Forward Traps to an SNMP Manager",
-       "https://docs.paloaltonetworks.com/pan-os/11-1/pan-os-admin/monitoring/snmp-monitoring-and-traps/forward-traps-to-an-snmp-manager"
+       "https://docs.paloaltonetworks.com/ngfw/administration/monitoring/snmp-monitoring-and-traps/forward-traps-to-an-snmp-manager"
       ]
      ]
     },
@@ -1566,7 +1570,7 @@
      "links": [
       [
        "PAN-OS Help: Device > Server Profiles > LDAP",
-       "https://docs.paloaltonetworks.com/pan-os/11-1/pan-os-web-interface-help/device/device-server-profiles-ldap"
+       "https://docs.paloaltonetworks.com/ngfw/help/12-1/device/device-server-profiles-ldap"
       ]
      ]
     },
@@ -1583,6 +1587,29 @@
        "https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/configure-syslog-monitoring"
       ]
      ]
+    },
+    {
+     "id": "pa ssh ciphers",
+     "name": "SSH with every cipher allowed",
+     "severity": "WARN",
+     "why": "Without an SSH service profile the firewall also accepts old, weak ciphers and key exchanges for administrators.",
+     "fix": "Add a Management - Server profile under Device > Certificate Management > SSH Service Profile with the ciphers aes256-ctr and aes256-gcm, KEX ecdh-sha2-nistp256, 384 and 521, and MAC hmac-sha2-256 and 512. Choose it under Device > Setup > Management > SSH Management Profiles Settings, commit, and run set ssh service-restart mgmt. An old SSH program may no longer connect, so keep the web interface open.",
+     "added": "2026.12.29.1",
+     "script": "ssh_ciphers",
+     "links": [
+      [
+       "Configure an SSH Service Profile",
+       "https://docs.paloaltonetworks.com/ngfw/administration/certificate-management/configure-ssh-service-profile"
+      ],
+      [
+       "Refresh SSH Keys and Configure Key Options for Management Interface Connection",
+       "https://docs.paloaltonetworks.com/ngfw/pan-os-cli-quick-start/get-started-with-the-cli/refresh-ssh-keys-mgt-port-connection"
+      ],
+      [
+       "Palo Alto Networks: Administrative Access Best Practices",
+       "https://docs.paloaltonetworks.com/best-practices/10-1/administrative-access-best-practices/administrative-access-best-practices/deploy-administrative-access-best-practices"
+      ]
+     ]
     }
    ]
   },
@@ -1591,7 +1618,7 @@
    "name": "Juniper",
    "config": "Junos",
    "format": "junos",
-   "script": "# Junos: every active statement as the words from the root, groups merged in. has(\"system\", \"services\", \"ssh\") asks for a statement or block,\n# names(\"snmp\", \"community\") gives the words that come next, under(...) all the rest of each path.\nBUILT_IN = [\"super-user\", \"superuser\", \"operator\", \"read-only\"]\nOUTSIDE = r\"(?i)untrust|outside|internet|external|^wan$\"        # a zone's name is all a configuration says about where it faces\n\n\ndef is_srx():\n    \"\"\"Only an SRX has security zones.\"\"\"\n    return has(\"security\", \"zones\")\n\n\ndef delete_services(found):\n    return joined([\"%s: delete system services %s\" % (f, f) for f in found])\n\n\ndef telnet_http():\n    return delete_services([f for f, path in ((\"telnet\", [\"telnet\"]), (\"web-management http\", [\"web-management\", \"http\"])) if has(\"system\", \"services\", *path)])\n\n\ndef services():\n    return delete_services([s for s in (\"ftp\", \"finger\", \"rlogin\", \"rsh\", \"xnm-clear-text\") if has(\"system\", \"services\", s)])\n\n\ndef idle_timeout():\n    # the built-in classes have no timeout and cannot be edited, so a user on one is the finding\n    out = []\n    for c in names(\"system\", \"login\", \"class\"):\n        minutes = (names(\"system\", \"login\", \"class\", c, \"idle-timeout\") or [None])[0]\n        if minutes == None or number(minutes, 0) > 10:\n            out.append(\"class %s: idle-timeout %s: set system login class %s idle-timeout 10\" % (c, minutes or \"not set\", c))\n    for u in names(\"system\", \"login\", \"user\"):\n        c = (names(\"system\", \"login\", \"user\", u, \"class\") or [None])[0]\n        if c in BUILT_IN:\n            out.append(\"user %s: built-in class %s has no idle-timeout: use a login class with idle-timeout 10\" % (u, c))\n    return joined(out)\n\n\ndef password_length():\n    length = (names(\"system\", \"login\", \"password\", \"minimum-length\") or [\"6\"])[0]\n    return \"minimum-length %s: set system login password minimum-length 15\" % length if number(length, 15) < 15 else None\n\n\ndef snmp_community():\n    bad = []\n    communities = names(\"snmp\", \"community\")\n    for n in communities:\n        problems = [\"name is public or private\"] if n.lower() in (\"public\", \"private\") else []\n        if has(\"snmp\", \"community\", n, \"authorization\", \"read-write\"):\n            problems.append(\"authorization read-write\")\n        if problems:\n            bad.append(\"community %s: %s: rename it and set authorization read-only under snmp community\" % (community_name(n), \" and \".join(problems)))\n    if not bad and any([\"<masked>\" in n for n in communities]):\n        return na(\"whether it is public or private cannot be told, \" + MASKED)\n    return joined(bad)\n\n\ndef snmp_clients():\n    communities = names(\"snmp\", \"community\")\n    bad = [n for n in communities if not (has(\"snmp\", \"community\", n, \"clients\") or has(\"snmp\", \"community\", n, \"client-list-name\"))]\n    return \"%d of %d communities without clients: set snmp community %s clients\" % (len(bad), len(communities), community_name(bad[0])) if bad else None\n\n\ndef snmp_v2c():\n    communities = names(\"snmp\", \"community\")\n    users = unique(names(\"snmp\", \"v3\", \"usm\", \"local-engine\", \"user\") + names(\"snmp\", \"v3\", \"usm\", \"remote-engine\", \"user\"))\n    return \"%s (version 1 or 2c); %s: move to snmp v3\" % (count(communities, \"community\", \"communities\"), count(users, \"SNMPv3 user\", \"SNMPv3 users\")) if communities else None\n\n\ndef ntp_auth():\n    if not has(\"system\", \"ntp\", \"server\"):\n        return None\n    missing = [k for k in (\"authentication-key\", \"trusted-key\") if not has(\"system\", \"ntp\", k)]\n    return \" and \".join(missing) + \" not set: set system ntp authentication-key and trusted-key\" if missing else None\n\n\ndef lo0_filter():\n    if is_srx():                                # it limits management by each zone's host-inbound-traffic\n        return na(NOT_HERE)\n    # input-list is the same protection as input, so it counts\n    kept = any([has(\"interfaces\", \"lo0\", \"unit\", \"0\", \"family\", \"inet\", \"filter\", k) for k in (\"input\", \"input-list\")])\n    return None if kept else \"lo0 unit 0: no family inet filter input: set interfaces lo0 unit 0 family inet filter input\"\n\n\ndef policies():\n    \"\"\"{(zone or None, name...): {match condition: its words, \"permit\": []}}, in one pass: an SRX can have thousands.\"\"\"\n    found = {}\n    for p in under(\"security\", \"policies\"):\n        if len(p) > 5 and p[0] == \"from-zone\" and p[2] == \"to-zone\" and p[4] == \"policy\":\n            key, rest = (p[1], p[3], p[5]), p[6:]\n        elif len(p) > 2 and p[:2] == [\"global\", \"policy\"]:\n            key, rest = (None, None, p[2]), p[3:]\n        else:\n            continue\n        policy = found.setdefault(key, {})\n        if rest[:1] == [\"match\"] and len(rest) > 1:\n            policy.setdefault(rest[1], []).extend(rest[2:])\n        elif rest[:2] == [\"then\", \"permit\"]:\n            policy[\"permit\"] = []\n    return found\n\n\ndef policy_any():\n    if not is_srx():\n        return na(NOT_HERE)\n    bad = []\n    for (zone, _to, name), policy in policies().items():\n        zones = [zone] if zone else sorted(unique(policy.get(\"from-zone\") or [\"any\"]))        # a global policy without zones is for every zone\n        outside = [z for z in zones if z == \"any\" or search(OUTSIDE, z)]\n        wide = all([\"any\" in policy.get(k, []) for k in (\"source-address\", \"destination-address\", \"application\")]) \\\n            and all([\"any\" in (policy.get(k) or [\"any\"]) for k in (\"dynamic-application\", \"source-identity\", \"url-category\")])\n        if outside and wide and \"permit\" in policy:\n            bad.append(\"policy %s from-zone %s: any to any, permit\" % (name, \", \".join(outside)))\n    return joined(bad)\n\n\ndef zone_services():\n    if not is_srx():\n        return na(NOT_HERE)\n    bad = []\n    every = [\"host-inbound-traffic\", \"system-services\", \"all\"]\n    for z in names(\"security\", \"zones\", \"security-zone\"):\n        zone = [\"security\", \"zones\", \"security-zone\", z]\n        if search(OUTSIDE, z) and (has(*(zone + every)) or any([has(*(zone + [\"interfaces\", i] + every)) for i in names(*(zone + [\"interfaces\"]))])):\n            bad.append(\"security-zone %s: host-inbound-traffic system-services all: list only the services needed\" % z)\n    return joined(bad)\n",
+   "script": "# Junos: every active statement as the words from the root, groups merged in. has(\"system\", \"services\", \"ssh\") asks for a statement or block,\n# names(\"snmp\", \"community\") gives the words that come next, under(...) all the rest of each path.\nBUILT_IN = [\"super-user\", \"superuser\", \"operator\", \"read-only\"]\nWEAK = {                                    # what Junos 26.2 no longer takes in a VPN\n    \"encryption-algorithm\": [\"des-cbc\", \"3des-cbc\"],\n    \"authentication-algorithm\": [\"md5\", \"sha1\", \"hmac-md5-96\", \"hmac-sha1-96\", \"hmac-sha-256-96\"],\n    \"dh-group\": [\"group1\", \"group2\", \"group5\"],\n    \"perfect-forward-secrecy\": [\"group1\", \"group2\", \"group5\"],\n    \"proposal-set\": [\"basic\", \"compatible\", \"standard\"],\n}\nOUTSIDE = r\"(?i)untrust|outside|internet|external|^wan$\"        # a zone's name is all a configuration says about where it faces\n\n\ndef is_srx():\n    \"\"\"Only an SRX has security zones.\"\"\"\n    return has(\"security\", \"zones\")\n\n\ndef delete_services(found):\n    return joined([\"%s: delete system services %s\" % (f, f) for f in found])\n\n\ndef telnet_http():\n    return delete_services([f for f, path in ((\"telnet\", [\"telnet\"]), (\"web-management http\", [\"web-management\", \"http\"])) if has(\"system\", \"services\", *path)])\n\n\ndef services():\n    return delete_services([s for s in (\"ftp\", \"finger\", \"rlogin\", \"rsh\", \"xnm-clear-text\") if has(\"system\", \"services\", s)])\n\n\ndef rest_http():\n    if not has(\"system\", \"services\", \"rest\", \"http\"):\n        return None\n    listens = [a for words in under(\"system\", \"services\", \"rest\", \"http\", \"addresses\") for a in words]\n    if listens and all([a.startswith(\"127.\") for a in listens]):        # only the device itself can reach it\n        return None\n    return \"rest http: delete system services rest http\"\n\n\ndef idle_timeout():\n    # the built-in classes have no timeout and cannot be edited, so a user on one is the finding\n    out = []\n    for c in names(\"system\", \"login\", \"class\"):\n        minutes = (names(\"system\", \"login\", \"class\", c, \"idle-timeout\") or [None])[0]\n        if minutes == None or number(minutes, 0) > 10:\n            out.append(\"class %s: idle-timeout %s: set system login class %s idle-timeout 10\" % (c, minutes or \"not set\", c))\n    for u in names(\"system\", \"login\", \"user\"):\n        c = (names(\"system\", \"login\", \"user\", u, \"class\") or [None])[0]\n        if c in BUILT_IN:\n            out.append(\"user %s: built-in class %s has no idle-timeout: use a login class with idle-timeout 10\" % (u, c))\n    return joined(out)\n\n\ndef password_length():\n    length = (names(\"system\", \"login\", \"password\", \"minimum-length\") or [\"6\"])[0]\n    return \"minimum-length %s: set system login password minimum-length 15\" % length if number(length, 15) < 15 else None\n\n\ndef snmp_community():\n    bad = []\n    communities = names(\"snmp\", \"community\")\n    for n in communities:\n        problems = [\"name is public or private\"] if n.lower() in (\"public\", \"private\") else []\n        if has(\"snmp\", \"community\", n, \"authorization\", \"read-write\"):\n            problems.append(\"authorization read-write\")\n        if problems:\n            bad.append(\"community %s: %s: rename it and set authorization read-only under snmp community\" % (community_name(n), \" and \".join(problems)))\n    if not bad and any([\"<masked>\" in n for n in communities]):\n        return na(\"whether it is public or private cannot be told, \" + MASKED)\n    return joined(bad)\n\n\ndef snmp_clients():\n    communities = names(\"snmp\", \"community\")\n    bad = [n for n in communities if not (has(\"snmp\", \"community\", n, \"clients\") or has(\"snmp\", \"community\", n, \"client-list-name\"))]\n    return \"%d of %d communities without clients: set snmp community %s clients\" % (len(bad), len(communities), community_name(bad[0])) if bad else None\n\n\ndef snmp_v2c():\n    communities = names(\"snmp\", \"community\")\n    users = unique(names(\"snmp\", \"v3\", \"usm\", \"local-engine\", \"user\") + names(\"snmp\", \"v3\", \"usm\", \"remote-engine\", \"user\"))\n    return \"%s (version 1 or 2c); %s: move to snmp v3\" % (count(communities, \"community\", \"communities\"), count(users, \"SNMPv3 user\", \"SNMPv3 users\")) if communities else None\n\n\ndef ntp_auth():\n    servers = under(\"system\", \"ntp\", \"server\")\n    if all([any([s[0] == n and \"nts\" in s[1:] for s in servers]) for n in names(\"system\", \"ntp\", \"server\")]):\n        return None                             # no server, or each one signs its answers with Network Time Security\n    missing = [k for k in (\"authentication-key\", \"trusted-key\") if not has(\"system\", \"ntp\", k)]\n    return \" and \".join(missing) + \" not set: set system ntp authentication-key and trusted-key\" if missing else None\n\n\ndef lo0_filter():\n    if is_srx():                                # it limits management by each zone's host-inbound-traffic\n        return na(NOT_HERE)\n    # input-list is the same protection as input, so it counts\n    kept = any([has(\"interfaces\", \"lo0\", \"unit\", \"0\", \"family\", \"inet\", \"filter\", k) for k in (\"input\", \"input-list\")])\n    return None if kept else \"lo0 unit 0: no family inet filter input: set interfaces lo0 unit 0 family inet filter input\"\n\n\ndef policies():\n    \"\"\"{(zone or None, name...): {match condition: its words, \"permit\": []}}, in one pass: an SRX can have thousands.\"\"\"\n    found = {}\n    for p in under(\"security\", \"policies\"):\n        if len(p) > 5 and p[0] == \"from-zone\" and p[2] == \"to-zone\" and p[4] == \"policy\":\n            key, rest = (p[1], p[3], p[5]), p[6:]\n        elif len(p) > 2 and p[:2] == [\"global\", \"policy\"]:\n            key, rest = (None, None, p[2]), p[3:]\n        else:\n            continue\n        policy = found.setdefault(key, {})\n        if rest[:1] == [\"match\"] and len(rest) > 1:\n            policy.setdefault(rest[1], []).extend(rest[2:])\n        elif rest[:2] == [\"then\", \"permit\"]:\n            policy[\"permit\"] = []\n    return found\n\n\ndef policy_any():\n    if not is_srx():\n        return na(NOT_HERE)\n    bad = []\n    for (zone, _to, name), policy in policies().items():\n        zones = [zone] if zone else sorted(unique(policy.get(\"from-zone\") or [\"any\"]))        # a global policy without zones is for every zone\n        outside = [z for z in zones if z == \"any\" or search(OUTSIDE, z)]\n        wide = all([\"any\" in policy.get(k, []) for k in (\"source-address\", \"destination-address\", \"application\")]) \\\n            and all([\"any\" in (policy.get(k) or [\"any\"]) for k in (\"dynamic-application\", \"source-identity\", \"url-category\")])\n        if outside and wide and \"permit\" in policy:\n            bad.append(\"policy %s from-zone %s: any to any, permit\" % (name, \", \".join(outside)))\n    return joined(bad)\n\n\ndef zone_services():\n    if not is_srx():\n        return na(NOT_HERE)\n    bad = []\n    for z in names(\"security\", \"zones\", \"security-zone\"):\n        zone = [\"security\", \"zones\", \"security-zone\", z]\n        if not search(OUTSIDE, z):\n            continue\n        places = [zone] + [zone + [\"interfaces\", i] for i in names(*(zone + [\"interfaces\"]))]\n        for every in (\"all\", \"any-service\"):    # any-service is all, and every other port too\n            if any([has(*(p + [\"host-inbound-traffic\", \"system-services\", every])) for p in places]):\n                bad.append(\"security-zone %s: host-inbound-traffic system-services %s: list only the services needed\" % (z, every))\n    return joined(bad)\n\n\ndef vpn_weak():\n    bad, seen = [], False\n    for kind, title in ((\"ike\", \"IKE\"), (\"ipsec\", \"IPsec\")):\n        for part in (\"proposal\", \"policy\"):\n            for n in names(\"security\", kind, part):\n                seen = True\n                weak = [\" \".join(p) for p in under(\"security\", kind, part, n) if p[-1] in WEAK.get(p[0], [])]\n                if weak:\n                    bad.append(\"%s %s %s: %s\" % (title, part, n, \", \".join(weak)))\n    return joined(bad) if seen else na(NOT_HERE)\n",
    "rules": [
     {
      "id": "jn telnet http",
@@ -1603,7 +1630,11 @@
      "links": [
       [
        "Junos OS: Remote Access Overview",
-       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
+      ],
+      [
+       "Junos OS: Secure Web Access for Remote Management",
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/user-access/topics/topic-map/secure-web-access-remote-management.html"
       ]
      ],
      "plain": [
@@ -1621,7 +1652,11 @@
      "links": [
       [
        "Junos OS: Remote Access Overview",
-       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
+      ],
+      [
+       "Junos OS: Security Zones",
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/security-policies/topics/topic-map/security-zone-configuration.html"
       ]
      ]
     },
@@ -1638,7 +1673,7 @@
      "links": [
       [
        "Junos OS: Remote Access Overview",
-       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/user-access/topics/topic-map/junos-software-remote-access-overview.html"
       ]
      ]
     },
@@ -1655,7 +1690,7 @@
      "links": [
       [
        "Junos OS: Login Settings",
-       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
       ]
      ]
     },
@@ -1669,7 +1704,7 @@
      "links": [
       [
        "Junos OS: Login Settings",
-       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
       ]
      ]
     },
@@ -1683,7 +1718,7 @@
      "links": [
       [
        "Junos OS: Plain-Text Passwords",
-       "https://www.juniper.net/documentation/en_US/junos/topics/concept/authentication-plain-text-password-requirements.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/user-access/topics/topic-map/user-access-plaintext-password.html"
       ]
      ]
     },
@@ -1700,7 +1735,7 @@
      "links": [
       [
        "Junos OS: Login Settings",
-       "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/user-access/topics/topic-map/junos-os-login-settings.html"
       ]
      ]
     },
@@ -1714,7 +1749,7 @@
      "links": [
       [
        "Junos OS: Configure SNMP Communities",
-       "https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/topic-map/snmp-communities.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/topic-map/snmp-communities.html"
       ]
      ],
      "plain": [
@@ -1732,7 +1767,7 @@
      "links": [
       [
        "Junos OS: Configure SNMP Communities",
-       "https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/topic-map/snmp-communities.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/topic-map/snmp-communities.html"
       ]
      ]
     },
@@ -1746,7 +1781,7 @@
      "links": [
       [
        "Junos OS: Configure SNMPv3",
-       "https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/topic-map/configure-snmpv3.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/topic-map/configure-snmpv3.html"
       ]
      ]
     },
@@ -1763,7 +1798,7 @@
      "links": [
       [
        "Junos OS: Direct System Log Messages to a Remote Destination",
-       "https://www.juniper.net/documentation/en_US/junos/topics/topic-map/directing-system-log-messages-to-a-remote-destination.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/topic-map/directing-system-log-messages-to-a-remote-destination.html"
       ]
      ]
     },
@@ -1779,8 +1814,8 @@
      },
      "links": [
       [
-       "Junos OS: NTP client and server mode",
-       "https://www.juniper.net/documentation/en_US/junos/topics/task/configuration/ntp-configuring-client-server-mode.html"
+       "Junos OS: Example: Configure NTP",
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/time-mgmt/topics/example/example-configure-ntp.html"
       ]
      ]
     },
@@ -1789,12 +1824,16 @@
      "name": "NTP not authenticated",
      "severity": "WARN",
      "why": "Without authentication, someone who can answer as the time server can change the device's clock.",
-     "fix": "set system ntp authentication-key and set system ntp trusted-key, with the key on each server.",
+     "fix": "set system ntp authentication-key and set system ntp trusted-key, with the key on each server. Where Junos and the time server have Network Time Security, set system ntp server ADDRESS nts does it too.",
      "script": "ntp_auth",
      "links": [
       [
-       "Junos OS: NTP client and server mode",
-       "https://www.juniper.net/documentation/en_US/junos/topics/task/configuration/ntp-configuring-client-server-mode.html"
+       "Junos OS: NTP Authentication Keys",
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/time-mgmt/topics/concept/ntp-authentication-keys.html"
+      ],
+      [
+       "Junos OS: ntp statement",
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/cli-reference/topics/ref/statement/ntp-edit-system.html"
       ]
      ]
     },
@@ -1808,7 +1847,7 @@
      "links": [
       [
        "Junos OS: Firewall filter that protects the Routing Engine",
-       "https://www.juniper.net/documentation/us/en/software/junos/routing-policy/topics/example/routing-stateless-firewall-filter-security-protect-against-tcp-and-icmp-flood-configuring.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/routing-policy/topics/example/routing-stateless-firewall-filter-security-protect-against-tcp-and-icmp-flood-configuring.html"
       ]
      ]
     },
@@ -1822,7 +1861,7 @@
      "links": [
       [
        "Junos OS: Configuring Security Policies",
-       "https://www.juniper.net/documentation/us/en/software/junos/security-policies/topics/topic-map/security-policy-configuration.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/security-policies/topics/topic-map/security-policy-configuration.html"
       ]
      ],
      "plain": [
@@ -1835,17 +1874,59 @@
      "name": "Untrust zone allows all services in",
      "severity": "FAIL",
      "why": "With all services on, the firewall's own sign-in and management answer the internet.",
-     "fix": "Delete system-services all from the zone's host-inbound-traffic and list only what is needed, such as ike.",
+     "fix": "Delete system-services all and any-service from the zone's host-inbound-traffic and list only what is needed, such as ike.",
      "script": "zone_services",
      "links": [
       [
        "Junos OS: Security Zones",
-       "https://www.juniper.net/documentation/us/en/software/junos/security-policies/topics/topic-map/security-zone-configuration.html"
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/security-policies/topics/topic-map/security-zone-configuration.html"
+      ],
+      [
+       "Junos OS: system-services (Security Zones Host Inbound Traffic)",
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/cli-reference/topics/ref/statement/security-edit-system-service-zone-host-inbound-traffic.html"
       ]
      ],
      "plain": [
       "Firewall management open to the internet",
       "Anyone on the internet can try to sign in."
+     ]
+    },
+    {
+     "id": "jn rest http",
+     "name": "REST API over HTTP",
+     "severity": "FAIL",
+     "why": "The REST API signs in with a user's password, and over HTTP it is sent in clear text.",
+     "fix": "delete system services rest http. If something uses the REST API, first set up system services rest https with a certificate, and system services rest control allowed-sources with its addresses.",
+     "added": "2026.12.29.1",
+     "script": "rest_http",
+     "links": [
+      [
+       "Junos OS: Configuring the REST API",
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/rest-api/topics/task/rest-api-configuring.html"
+      ]
+     ],
+     "plain": [
+      "Device sign-ins sent unencrypted",
+      "Someone on the network can read the password."
+     ]
+    },
+    {
+     "id": "jn vpn weak",
+     "name": "VPN with weak algorithms",
+     "severity": "WARN",
+     "why": "DES, 3DES, MD5, SHA-1 and the Diffie-Hellman groups 1, 2 and 5 are outdated. Junos 26.2 no longer takes them, nor the proposal sets basic, compatible and standard, so such a tunnel is also in the way of an update.",
+     "fix": "Use aes-256-cbc or aes-256-gcm, sha-256 or sha-384 and dh-group group19 or group20 in the IKE proposal, and aes-256-gcm without an authentication-algorithm in the IPsec proposal. Name your own proposals in the policies in place of a proposal-set, with perfect-forward-secrecy keys group19 or group20. Change the other end at the same time, or the tunnel goes down.",
+     "added": "2026.12.29.1",
+     "script": "vpn_weak",
+     "links": [
+      [
+       "Junos OS 26.2R1: What's Changed",
+       "https://networkingdocs.hpe.com/documentation/rne/us/en/release-notes/Junos%20OS/26.2R1/What%27s%20Changed%20in%2026.2R1"
+      ],
+      [
+       "Junos OS: encryption-algorithm (Security IKE)",
+       "https://networkingdocs.hpe.com/documentation/us/en/software/junos/cli-reference/topics/ref/statement/encryption-algorithm-edit-security-ike.html"
+      ]
      ]
     }
    ]

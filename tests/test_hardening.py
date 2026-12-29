@@ -17,7 +17,12 @@ keyring.get_password = lambda s, u: STORE.get((s, u))
 keyring.delete_password = lambda s, u: STORE.pop((s, u), None)
 from PySide6.QtWidgets import QApplication
 app = QApplication([])
-from core import hardening as H
+from core import hardening as H, rulepack
+# The rules that were in Toner before they moved to toner-rule-pack: the lists below name each of them. A rule added since has its samples there,
+# and a pack with one more must not break these.
+_all = rulepack.current()
+_known = _all._replace(vendors=tuple(v._replace(rules=tuple(r for r in v.rules if not r.added)) for v in _all.vendors))
+rulepack.current = lambda: _known
 of = lambda vendor: next(v for v in H.vendors() if v.id == vendor)
 from core import advisories as A
 
@@ -1076,7 +1081,7 @@ db.set_setting("hardening_off", [])
 readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8").read()
 check("the README says so", "**Configuration hardening:**" in readme and "FortiGate" in readme and "Palo Alto" in readme and "### The hardening rules" in readme and "Untick rules under Settings > Scanning" in readme)
 from core.version import VERSION
-check("version 2.1.0", VERSION == "2.1.0")
+check("version 2.1.1", VERSION == "2.1.1")
 
 print("== final review fixes")
 jn_s = by(BAD_JN.replace("community public", "community s3cr3t"), "", vendor="juniper")
