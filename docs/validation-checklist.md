@@ -32,6 +32,10 @@ administrator), do it on a lab machine.
 | Meraki, UniFi | device status counts agree with the dashboard; firmware update flags |
 | Anything else | Generic SNMP: reachability, storage, interface table; try v2c then v3 |
 
+Also check the VLANs on **Tools > Topology**: for each vendor, click a trunk and an access link and compare the card with the device (`show interfaces switchport` on Cisco and Arista, `show vlans` or
+`show ethernet-switching interface` on Juniper, the VLAN page of HPE Aruba, the port's profile in UniFi, a guest's tag in Proxmox, a port group in vCenter). Change the native VLAN of one end of a test trunk and discover again: the
+link should get an exclamation mark.
+
 Also check **Configs**: back up the device, change one line, back up again. Toner should show a diff of exactly that line.
 
 ## Windows computers

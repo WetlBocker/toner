@@ -3,15 +3,16 @@ the Layer 2 map (LLDP / CDP), the Layer 3 map (networks, the internet, VPNs, BGP
 glyph, a status dot and the name and address beside it; a click opens a detail card, a double-click the device, a right-click
 the inventory's own device actions. The data comes from core/topology (discovery, roles, layouts, the kept discovery)."""
 import csv
+from collections import Counter
 from datetime import datetime
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView,
-                               QGridLayout, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
+                               QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import db, l3map, macs, perms, periods, toprates, topodraw, topology
+from core import db, l3map, macs, perms, periods, toprates, topodraw, topology, vlans
 from core.threads import Thread
 from ui import icons, theme, viewonly
 from ui import status as st
@@ -33,6 +34,9 @@ NEW = "#3FBF7F"
 BY_MAC = "#A98BDB"                          # a device known by its MAC address on a port
 DOWN = "#D9534F"
 LOAD = (("#2F86D1", 1.8), ("#C27A12", 3.2), ("#C2409E", 5.0))      # Live: how full a link is, by colour and by width (toprates.band)
+# VLANs in colours, on a light and on a dark theme: far enough apart for the common kinds of colour blindness, and none is the red of a port that is down
+VLAN_COLOURS = {False: ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"),
+                True: ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef")}
 LAYERS = ("l2", "l3")
 
 
@@ -69,6 +73,13 @@ def _muted(text=""):
     lab.setProperty("muted", True)
     lab.setWordWrap(True)
     return lab
+
+
+def colours_of(found):
+    """{VLAN: its colour} for the VLANs of the access links (one entry per link): the most used have one each, the others are left out."""
+    count = Counter(v for v in found if v)
+    first = sorted(sorted(count, key=lambda v: (-count[v], int(v)))[:len(VLAN_COLOURS[True])], key=int)
+    return dict(zip(first, VLAN_COLOURS[st.dark()]))
 
 
 def _heading(text):
@@ -260,6 +271,8 @@ class EdgeItem(QGraphicsItem):
         super().__init__()
         self.a, self.b, self.link, self.layer, self.short_ports, self.tip = a, b, link, layer, short_ports, tip
         self.live = None                                               # None: Live is off; else what toprates.Readings.link says, or False when it was not read
+        self.vlan, self.colours = None, {}                             # what the map shows of VLANs: None, 'all' or one; and each VLAN's colour
+        self.flag = None                                               # where the mark of VLANs that don't match stands on the line
         self.points, self.labels, self.run = [a.pos(), b.pos()], [], None
         self.marks = PortLabels(self)
         self.setZValue(1)
@@ -276,7 +289,11 @@ class EdgeItem(QGraphicsItem):
             return l.get("protocol", "") + (f" AS {l['as']}" if l.get("as") else "") + (f", {l['state']}" if l.get("state") else ""), ""
         if l.get("wireless") and not (l.get("a_port") and l.get("b_port")):
             return "wireless", ""
-        return self._port(l.get("a_port") or ""), self._port(l.get("b_port") or "")
+        return tuple(self._port(l.get(f"{s}_port") or "") + self._number(l.get(f"{s}_vlans")) for s in "ab")
+
+    def _number(self, port):
+        """The VLAN of an access port, beside its name while the links have their VLANs' colours."""
+        return f" · {port['native']}" if self.vlan == "all" and port and port["mode"] == "access" and port["native"] else ""
 
     def _port(self, text):
         if topology._MAC.match(text):                                  # a port known by its address only: its card has it
@@ -294,13 +311,21 @@ class EdgeItem(QGraphicsItem):
         for text, x, y, side in labels:
             w, h = fm.horizontalAdvance(text) + 12, fm.height() + 4
             self.labels.append((text, QRectF(x - w * (1 - side) / 2, y - h / 2, w, h)))
+        self.flag = self._flag_at() if self.link.get("mismatch") else None
         self.update()
+
+    def _flag_at(self):
+        """On the last stretch to the lower tile, which is this link's own (higher up several run together), clear of the labels."""
+        way = self.points if self.points[0].y() <= self.points[-1].y() else self.points[::-1]
+        spots = [a + (b - a) * f for a, b in list(zip(way, way[1:]))[::-1] for f in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8)]
+        clear = lambda q: not any(box.adjusted(-10, -10, 10, 10).contains(q) for _t, box in self.labels)
+        return next((q for q in spots if clear(q)), spots[0])
 
     def boundingRect(self):
         r = QPolygonF(self.points).boundingRect()
         for _text, box in self.labels:
             r = r.united(box)
-        return r.adjusted(-8, -8, 8, 8)
+        return r.adjusted(-10, -10, 10, 10)
 
     def _path(self):
         path = QPainterPath(self.points[0] if self.points else QPointF())
@@ -315,6 +340,8 @@ class EdgeItem(QGraphicsItem):
         band = stroker.createStroke(self._path())
         for _text, box in self.labels:
             band.addRect(box)
+        if self.flag:
+            band.addEllipse(self.flag, 10, 10)
         return band
 
     def mousePressEvent(self, e):
@@ -340,12 +367,25 @@ class EdgeItem(QGraphicsItem):
         faint.setAlphaF(0.9 if r else 0.5)
         return QPen(faint, 1.6)
 
+    def _vlan_pen(self):
+        """The link by its VLANs: in the colour of an access port's, thick for a trunk; or only the links that carry the one that was chosen."""
+        quiet, ink = QColor(_t().get("muted", "#8d9ea8")), QColor(_t().get("text", "#e1e8ec"))
+        faint = QColor(quiet)
+        faint.setAlphaF(0.45)
+        if self.vlan == "all":
+            kind, vlan = vlans.main(self.link)
+            return QPen(ink, 3.4) if kind == "trunk" else QPen(QColor(self.colours.get(vlan) or quiet), 2.6) if kind else QPen(faint, 1.6)
+        how = vlans.has(self.link, self.vlan)
+        return QPen(QColor(VLAN_COLOURS[st.dark()][0]), 4.0 if how == "tagged" else 2.2) if how else QPen(faint, 1.4)
+
     def _pen(self):
         t = _t()
         l = self.link
         live = self._live_pen() if self.live is not None and l.get("change") != "gone" else None
         if live:
             return live
+        if self.vlan and self.layer == "l2" and l.get("change") != "gone" and not l.get("down"):
+            return self._vlan_pen()
         width = 1.6 + (0.9 if l.get("count", 1) > 1 else 0)
         if l.get("kept"):                                              # its devices did not answer this time: as it was, faint
             pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))), width)
@@ -397,6 +437,8 @@ class PortLabels(QGraphicsItem):
         r = QRectF()
         for _text, box in self.edge.labels:
             r = r.united(box)
+        if self.edge.flag:
+            r = r.united(QRectF(self.edge.flag.x() - 9, self.edge.flag.y() - 9, 18, 18))
         return r.adjusted(-2, -2, 2, 2)
 
     def paint(self, p, option, widget=None):
@@ -409,6 +451,18 @@ class PortLabels(QGraphicsItem):
             p.drawRoundedRect(box, 6, 6)
             p.setPen(QColor(t.get("text", "#e1e8ec")))
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        if self.edge.flag:
+            _draw_flag(p, self.edge.flag, 8, t.get("bg", "#0f171b"))
+
+
+def _draw_flag(p, at, r, halo):
+    """The mark of a link whose ends don't match: an exclamation mark on amber."""
+    p.setPen(QPen(QColor(halo), 2))
+    p.setBrush(QColor(ONE_WAY))
+    p.drawEllipse(at, r, r)
+    p.setPen(QPen(QColor("#1b1206"), r / 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(at + QPointF(0, -r * 0.5), at + QPointF(0, r * 0.1))
+    p.drawPoint(at + QPointF(0, r * 0.5))
 
 
 class LegendKey(QWidget):
@@ -437,6 +491,8 @@ class LegendKey(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(self._colour))
             p.drawRoundedRect(QRectF(self.SAMPLE - 14, mid - 6, 12, 12), 3, 3)
+        elif self._kind == "flag":
+            _draw_flag(p, QPointF(self.SAMPLE - 9, mid), 6.5, self._colour)
         else:
             style = {"dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine, "dashdot": Qt.PenStyle.DashDotLine}.get(self._kind, Qt.PenStyle.SolidLine)
             p.setPen(QPen(QColor(self._colour), 4 if self._kind == "thick" else 2, style))
@@ -559,7 +615,7 @@ class MapView(QGraphicsView):
             super().contextMenuEvent(e)
 
     def set_legend(self, entries):
-        """[(kind, colour, text)]: kind 'swatch' or 'line' / 'dash' / 'dot' / 'dashdot' / 'thick'. Shown on an empty map too."""
+        """[(kind, colour, text)]: kind 'swatch', 'flag' or 'line' / 'dash' / 'dot' / 'dashdot' / 'thick'. Shown on an empty map too."""
         self.restyle()
         while self.legend_lay.count():
             w = self.legend_lay.takeAt(0).widget()
@@ -627,6 +683,7 @@ class MapView(QGraphicsView):
         for l in links:
             if l["a"] in self.boxes and l["b"] in self.boxes:
                 e = EdgeItem(self.boxes[l["a"]], self.boxes[l["b"]], l, self.layer, opts.get("short_ports", True), link_tip(l, self.layer, nodes))
+                e.vlan, e.colours = opts.get("vlan"), opts.get("colours") or {}
                 sc.addItem(e)
                 sc.addItem(e.marks)
                 self.lines.append(e)
@@ -675,8 +732,8 @@ class MapView(QGraphicsView):
             for it in (e, e.marks):
                 it.setOpacity(1.0 if (any(e.link is l for l in links) if links is not None else e.a.name in keep and e.b.name in keep) else 0.12)
 
-    def highlight(self, words):
-        """Search: the boxes whose caption or address has every word stay bright, with their neighbours; the rest fade."""
+    def highlight(self, words, among=None):
+        """Search: the boxes whose caption or address has every word stay bright, with their neighbours; the rest fade. among: only these can."""
         if not words:
             keep = set(self.boxes)
         else:                                                          # a whole address also finds the network it is in
@@ -685,11 +742,12 @@ class MapView(QGraphicsView):
             for e in self.lines:
                 if e.a.name in keep or e.b.name in keep:
                     keep |= {e.a.name, e.b.name}
+        keep = keep if among is None else keep & among
         for name, it in self.boxes.items():
             it.setOpacity(1.0 if name in keep else 0.16)
         for e in self.lines:
             for it in (e, e.marks):
-                it.setOpacity(1.0 if e.a.name in keep and e.b.name in keep else 0.12)
+                it.setOpacity(1.0 if e.a.name in keep and e.b.name in keep else 0.12 if words else 0.5)
 
 
 def short_name(name, drop_domain):
@@ -703,6 +761,15 @@ def port_text(l, side):
         members = ", ".join((m[0] if side == "a" else m[1]) for m in l.get("members", []) if (m[0] if side == "a" else m[1]))
         return f"{port} ({members})" if members else port
     return port
+
+
+def vlan_facts(l, a, b, names=None, long=False):
+    """[(what, in words)] of a link's VLANs: each end's port, once when both say the same, and what does not match."""
+    said = [(n, vlans.words(l.get(f"{s}_vlans"), names, long)) for s, n in (("a", a), ("b", b))]
+    said = [x for x in said if x[1]]
+    if len(said) == 2 and said[0][1] == said[1][1]:
+        said = [("Both ends", said[0][1])]
+    return [("VLANs", "\n".join(f"{n}: {x}" for n, x in said)), ("Doesn't match", "\n".join(l.get("mismatch") or ()))]
 
 
 def link_tip(l, layer, nodes=None):
@@ -724,6 +791,8 @@ def link_tip(l, layer, nodes=None):
         lines.append("the other end is a device Toner can't ask" if l.get("unasked") else "seen from one end only")
     if l.get("down"):
         lines.append("a port is down" if layer == "l2" else "the adjacency is down")
+    if layer == "l2":
+        lines += [x if k == "VLANs" else f"doesn't match: {x}" for k, text in vlan_facts(l, a, b) if text for x in text.split("\n")[:8]]
     if l.get("change") == "new":
         lines.append("new since the discovery before")
     elif l.get("change") == "gone":
@@ -782,7 +851,7 @@ class DetailCard(QFrame):
         for i, (k, v) in enumerate(facts):
             kl, vl = _muted(k), QLabel(str(v))
             vl.setWordWrap(True)
-            self.grid.addWidget(kl, i, 0)
+            self.grid.addWidget(kl, i, 0, Qt.AlignmentFlag.AlignTop)
             self.grid.addWidget(vl, i, 1)
             kl.show(); vl.show()                         # on a card already open Qt shows a new row later, and _fit would not count it
 
@@ -871,7 +940,7 @@ class LiveWorker(Thread):
 
 
 ROUTE_COLS = ["Router", "Destination", "Network", "Next hop", "Interface", "Source", "Distance", "Metric", "Table", "Change"]
-LINK_COLS = ["Layer", "Seen from", "Device A", "Port A", "Device B", "IP address", "Port B", "Protocol", "Link", "Change"]      # the address is Device B's
+LINK_COLS = ["Layer", "Seen from", "Device A", "Port A", "Device B", "IP address", "Port B", "Protocol", "Link", "Change", "VLANs A", "VLANs B", "VLAN mismatch"]      # the address is Device B's
 
 
 class TopologyTab(QWidget):
@@ -892,6 +961,7 @@ class TopologyTab(QWidget):
         self.by_mac = ({}, [])                                         # the tiles and links that core/macs.py adds to the Layer 2 map
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
         self.selected = {"l2": None, "l3": None}
+        self.vlan_ports, self.vlan_names, self.vlan_colours, self.vlan_wrong = vlans.Ports([]), {}, {}, []      # what the discovery read of VLANs
         self.on_path = None                                            # the layer whose map has a path lit up
         self.readings = self.live_worker = self.card_link = None       # Live: what was read (None while it is off), its thread, and the (link, layer) on the card
         self.live_timer = QTimer(self)
@@ -907,7 +977,7 @@ class TopologyTab(QWidget):
         rl.setSpacing(8)
         self.go = QPushButton("Discover neighbours")
         self.go.setProperty("primary", True)
-        self.go.setToolTip("Asks the devices the filter shows that can report neighbours: SNMP, an SSH login, or a firewall's API")
+        self.go.setToolTip("Asks the devices the filter shows that can report neighbours: SNMP, an SSH login, or a firewall's API; and Proxmox and vCenter for the VLANs that their guests use")
         self.status = _muted("")
         rl.addWidget(self.go)
         rl.addWidget(self.status)
@@ -945,6 +1015,15 @@ class TopologyTab(QWidget):
             row.addStretch(1)
             row.addWidget(w)
             rl.addLayout(row)
+        self.vlan_pick = QComboBox()
+        self.vlan_pick.setAccessibleName("VLANs")
+        self.vlan_pick.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)      # a VLAN's name may be long
+        self.vlan_pick.setMinimumContentsLength(17)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("VLANs"))
+        row.addStretch(1)
+        row.addWidget(self.vlan_pick)
+        rl.addLayout(row)
         self.show_ip = QCheckBox("Show management IP")
         self.show_platform = QCheckBox("Show platform / model")
         self.merge = QCheckBox("Bundle Port-Channels")
@@ -986,6 +1065,14 @@ class TopologyTab(QWidget):
         self.oneway_list.setMaximumHeight(120)
         self.oneway_list.setToolTip("Links one device reported and the other did not: the other's data was not loaded, CDP or LLDP is off on that port, or the cabling changed")
         rl.addWidget(self.oneway_list)
+        self.vlan_line = _muted("")
+        rl.addWidget(self.vlan_line)
+        self.vlan_list = QListWidget()
+        self.vlan_list.setMaximumHeight(150)
+        self.vlan_list.setWordWrap(True)
+        self.vlan_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.vlan_list.setToolTip("Links whose two ends don't agree: another native VLAN, a VLAN that one end lets through and the other does not, a trunk against an access port. Click one to see both ends")
+        rl.addWidget(self.vlan_list)
         rl.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidget(rail)
@@ -1030,7 +1117,8 @@ class TopologyTab(QWidget):
         links_page = QWidget()
         ll = QVBoxLayout(links_page)
         ll.setContentsMargins(0, 0, 0, 0)
-        self.links_filter = Segment((("all", "All"), ("oneway", "One-way"), ("both", "Both ends"), ("one", "One end")))
+        self.links_filter = Segment((("all", "All"), ("oneway", "One-way"), ("both", "Both ends"), ("one", "One end"), ("vlans", "Mismatch")))
+        self.links_filter.buttons["vlans"].setToolTip("Links whose two ends have VLANs that don't match")
         self.links_count = _muted("")
         self.csv_btn = QPushButton("Download CSV")
         self.links_count.setWordWrap(False)
@@ -1090,10 +1178,13 @@ class TopologyTab(QWidget):
         self.show_macs.clicked.connect(self._macs_ticked)
         self.csv_btn.clicked.connect(self.download_csv)
         self.oneway_list.itemClicked.connect(lambda it: (self.find.setText(it.data(Qt.ItemDataRole.UserRole) or ""), self.tab_l2.setChecked(True)))
+        self.vlan_list.itemClicked.connect(self._show_mismatch)
+        self.vlan_pick.currentIndexChanged.connect(lambda _i: self._vlan_picked())
         self.compare.activated.connect(lambda _i: self._compare_with(self.compare.currentData()))
         self.auto.activated.connect(lambda _i: self._schedule())
         self.auto_alert.clicked.connect(lambda _on: self._schedule())
         self.refresh()
+        self._list_vlans()
         self._legends()                                   # the legend is there before the first discovery too
         self._load()
 
@@ -1139,6 +1230,8 @@ class TopologyTab(QWidget):
     def _live(self, on):
         self.live_timer.stop()
         self.readings = toprates.Readings() if on else None
+        if on:
+            self.vlan_pick.setCurrentIndex(0)                          # one set of colours at a time
         self._show_live()
         if on:
             self._ask_live()
@@ -1151,7 +1244,7 @@ class TopologyTab(QWidget):
             self.live_timer.start(2000)
             return
         told = {r.get("from") or r["device"] for r in self.rows + self.l3rows}
-        due = self.readings.due([d for d in topology.devices() if d["key"] in told])
+        due = self.readings.due([d for d in topology.devices(hosts=False) if d["key"] in told])
         if not due:
             self.live_timer.start(toprates.EVERY * 1000)
             return
@@ -1198,6 +1291,7 @@ class TopologyTab(QWidget):
         self.nodes, self.links, self.nodes3, self.links3, self.by_mac, self.by_arp = {}, [], {}, [], ({}, []), []
         self._blank()
         self._list_routers()
+        self._list_vlans()
         away = self.running() and self.org != db.home()
         self.status.setText(f"A discovery of {db.org_name(self.org)} is still going. It is kept there." if away else "")
         self.changes_line.setText("")
@@ -1312,13 +1406,73 @@ class TopologyTab(QWidget):
         self.by_mac, self.by_arp = macs.add(nodes, links, l3), macs.by_arp(nodes, links, l3)
         self.roles = topology.roles_for({**nodes3, **self.by_mac[0], **nodes}, rows)
         self.roles.update({n: topology.role_of(info["said"], info["maker"]) for n, info in self.by_mac[0].items() if info.get("said") is not None and not info["inventory"]})
+        everyone = {**self.by_mac[0], **nodes}
+        for some in (self.links, self.by_mac[1]):
+            vlans.on_links(some, l3, everyone)
+        self._list_vlans(everyone)
         self.redraw()
+
+    # ---------------------------------------------------------------- VLANs
+    def _list_vlans(self, nodes=None):
+        """What was read of VLANs, and the choice of them: those that are on a link. The one that was chosen stays."""
+        links = self.links + self.by_mac[1]
+        ends = [p for l in links for p in (l.get("a_vlans"), l.get("b_vlans")) if p]
+        self.vlan_ports, self.vlan_names = vlans.Ports(self.l3rows, nodes), vlans.names_of(self.l3rows)
+        self.vlan_colours = colours_of(vlans.main(l)[1] for l in links)
+        found = sorted({n for p in ends for x in (p["carries"], p["native"]) if x != vlans.ALL for n in vlans.numbers(x)})
+        was = self.vlan_pick.currentData()
+        self.vlan_pick.blockSignals(True)
+        self.vlan_pick.clear()
+        self.vlan_pick.addItem("Not shown", None)
+        self.vlan_pick.addItem("Each in its colour", "all")
+        for v in map(str, found):
+            self.vlan_pick.addItem(self._vlan(v), v)
+        self.vlan_pick.setCurrentIndex(max(0, self.vlan_pick.findData(was)) if ends else 0)
+        self.vlan_pick.blockSignals(False)
+        self.vlan_pick.setEnabled(bool(ends))
+        self.vlan_pick.setToolTip("On the Layer 2 map: each access link in its VLAN's colour and trunks thick, or only the links that carry one VLAN" if ends else
+                                  "Discover neighbours to read the VLANs of the switches' ports" if not any(r.get("kind") == "vlans" for r in self.l3rows) else "No VLANs were read on the links of this map")
+        self.vlan_list.hide()
+        self.vlan_line.hide()
+        self.vlan_line.setText("")
+
+    def _vlan(self, v):
+        return f"{v} {self.vlan_names.get(v, '')}".strip()
+
+    def _vlan_picked(self):
+        if self.vlan_pick.currentData() and self.live.isChecked():
+            self.live.setChecked(False)
+        self.redraw()
+
+    def _vlan_checks(self, links):
+        """The links whose ends don't agree, and the devices whose VLANs could not be read."""
+        wrong = [l for l in links if l.get("mismatch")]
+        called = lambda n: n.split(" » ", 1)[1] if self.drawn["l2"][0][n].get("group") and " » " in n else topology.label_of(n, self.drawn["l2"][0])
+        checked = sum(1 for l in links if all((l.get(f"{s}_vlans") or {}).get("mode") for s in "ab"))
+        failed = [f"{db.label(n)} ({why[:80]})" for n, why in sorted(self.vlan_ports.errors.items())]
+        parts = [f"{len(wrong)} link{'s' if len(wrong) != 1 else ''} with VLANs that don't match" if wrong else f"VLANs match on the {checked} link{'s' if checked != 1 else ''} read at both ends" if checked else ""]
+        if failed:
+            parts.append("VLANs not read: " + "; ".join(failed[:5]) + (f"; and {len(failed) - 5} more" if len(failed) > 5 else ""))
+        text = ". ".join(x for x in parts if x)
+        self.vlan_line.setText(text + "." if text else "")
+        self.vlan_line.setVisible(bool(text))
+        self.vlan_list.clear()
+        self.vlan_wrong = wrong[:100]                                  # by number: Qt would hand back a copy of the link
+        for i, l in enumerate(self.vlan_wrong):
+            it = QListWidgetItem(f"{called(l['a'])} ⇄ {called(l['b'])}: {'; '.join(l['mismatch'])}")
+            it.setData(Qt.ItemDataRole.UserRole, i)
+            self.vlan_list.addItem(it)
+        self.vlan_list.setVisible(bool(wrong))
+
+    def _show_mismatch(self, item):
+        self.tab_l2.setChecked(True)
+        self.select_link(self.vlan_wrong[item.data(Qt.ItemDataRole.UserRole)], "l2")
 
     # ---------------------------------------------------------------- drawing
     def opts(self):
         return {"show_ip": self.show_ip.isChecked(), "show_platform": self.show_platform.isChecked(), "merge": self.merge.isChecked(),
                 "short_ports": self.short_ports.isChecked(), "drop_domain": self.drop_domain.isChecked(), "endpoints": self.endpoints.value(),
-                "layout": self.layout_mode.value(), "protocol": self.protocol.value(), "seen": self.seen.value()}
+                "layout": self.layout_mode.value(), "protocol": self.protocol.value(), "seen": self.seen.value(), "vlan": self.vlan_pick.currentData(), "colours": self.vlan_colours}
 
     def _filtered_l2(self):
         """The Layer 2 graph after the rail's filters: protocol, seen from, the funnel, then grouping and merging."""
@@ -1408,17 +1562,29 @@ class TopologyTab(QWidget):
         tiles = lambda nodes: [("swatch", topology.ROLE_COLORS[r], topology.ROLE_NAMES[r]) for r in topology.ROLES if r in used(nodes)]
         some = lambda links, key: not links or any(l.get(key) for l in links)          # an empty map explains every line, a drawn one its own
         same = lambda links, change: not links or any(l.get("change") == change for l in links)
+        flag = (not links or any(l.get("mismatch") for l in links), ("flag", t.get("bg", "#0f171b"), "VLANs don't match"))
         kinds = [(True, ("line", quiet, "Link")), (some(links, "channel"), ("thick", quiet, "Port-Channel")),
                  (any(l.get("unasked") and not l.get("wireless") for l in links) or not links, ("dash", quiet, "Neighbour Toner can't ask")),
                  (some(links, "oneway"), ("dash", ONE_WAY, "One-way")), (some(links, "wireless"), ("dot", WIRELESS, "Wireless")),
                  (any(l.get("mac") for l in links), ("dashdot", BY_MAC, "Seen by MAC address")),
                  (same(links, "new"), ("thick", NEW, "New")), (same(links, "gone"), ("dot", DOWN, "Gone")), (some(links, "down"), ("line", DOWN, "Port down"))]
+        vlan = self.vlan_pick.currentData()
+        if vlan and links:                                         # the lines are coloured by VLAN: what was said of them no longer holds
+            there = [l for l in links if l.get("change") != "gone" and not l.get("down")]
+            if vlan == "all":
+                mains = {vlans.main(l) for l in there}
+                kinds = [(("trunk", "") in mains, ("thick", t.get("text", "#e1e8ec"), "Trunk")), *((("access", v) in mains, ("thick", c, f"VLAN {self._vlan(v)}")) for v, c in self.vlan_colours.items()),
+                         (any(k == "access" and v not in self.vlan_colours for k, v in mains), ("thick", quiet, "Another or several VLANs")), (("", "") in mains, ("line", quiet, "VLANs not read"))]
+            else:
+                hows, blue = {vlans.has(l, vlan) for l in there}, VLAN_COLOURS[st.dark()][0]
+                kinds = [("tagged" in hows, ("thick", blue, f"VLAN {self._vlan(vlan)}, tagged")), ("untagged" in hows, ("line", blue, f"VLAN {self._vlan(vlan)}, untagged")), ("" in hows, ("line", quiet, "Without it, or not read"))]
+            kinds += [(any(l.get("change") == "gone" for l in links), ("dot", DOWN, "Gone")), (any(l.get("down") for l in links), ("line", DOWN, "Port down"))]
         load = []
         if self.readings is not None:
             limits = db.get_thresholds()["utilization"]
             load = [("line", LOAD[0][0], f"Under {limits['warn']:g}% full"), ("thick", LOAD[1][0], f"From {limits['warn']:g}%"), ("thick", LOAD[2][0], f"From {limits['fail']:g}%"), ("dot", DOWN, "Down now")]
             kinds = [(True, k) for k in load] + [(True, ("line", quiet, "Not read"))] + ([(True, ("dot", DOWN, "Gone"))] if any(l.get("change") == "gone" for l in links) else [])
-        self.l2.set_legend(tiles(nodes) + [k for on, k in kinds if on])
+        self.l2.set_legend(tiles(nodes) + [k for on, k in [*kinds, flag] if on])
         kinds = [(not links3 or any(l.get("protocol") == p for l in links3), ("line", topology.L3_COLORS[p], p)) for p in topology.L3_PROTOCOLS]
         kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (any(l.get("net") for l in links3), ("line", quiet, "Link")), (same(links3, "new"), ("thick", NEW, "New")),
                   (some(links3, "down"), ("line", DOWN, "Down")), (same(links3, "gone"), ("dot", DOWN, "Gone"))]
@@ -1426,8 +1592,10 @@ class TopologyTab(QWidget):
         self.l3.set_legend(tiles(nodes3) + [k for on, k in kinds if on])
 
     def _highlight(self):
-        for v in (self.l2, self.l3):
-            v.highlight(self.find.words())
+        vlan = self.vlan_pick.currentData()
+        among = {n for l in self.drawn["l2"][1] if vlans.has(l, vlan) for n in (l["a"], l["b"])} if vlan and vlan != "all" else None
+        self.l2.highlight(self.find.words(), among)
+        self.l3.highlight(self.find.words())
 
     def _stats(self):
         nodes, links = self.drawn["l2"]
@@ -1471,17 +1639,18 @@ class TopologyTab(QWidget):
         self.status.setText(msg)
         self.oneway_list.clear()
         for l in oneway[:50]:
-            from PySide6.QtWidgets import QListWidgetItem
             it = QListWidgetItem(f"{db.label(l['a'])} {l.get('a_port', '')} → {topology.label_of(l['b'], nodes)}")
             it.setData(Qt.ItemDataRole.UserRole, db.label(l["a"]))
             self.oneway_list.addItem(it)
         self.oneway_list.setVisible(bool(oneway))
+        self._vlan_checks([l for l in links if l["change"] != "gone"])
         self.tab_links.setText(f"Links  {len(live) + len(live3) + seen + len(arp)}")
 
     def _table_rows(self):
         out = []
         host = {d["key"]: d.get("host") or "" for d in db.list_devices()}                              # as on the map: the inventory's address first
         who = lambda x: (db.label(x["is"]) if x["is"] else topology.label_of(x["mac"], {x["mac"]: {"said": x["name"], "maker": x["maker"]}}), host.get(x["is"]) or x["addr"])
+        carried = lambda l: (vlans.words(l.get("a_vlans")), vlans.words(l.get("b_vlans")), "; ".join(l.get("mismatch") or ()))
         for layer, (nodes, links) in (("Layer 2", self.drawn["l2"]), ("Layer 3", self.drawn["l3"])):
             for l in links:
                 if l.get("group_link") or l.get("net"):                # a network's lines are its own card's, and in the Routes table
@@ -1489,19 +1658,19 @@ class TopologyTab(QWidget):
                 far = (topology.label_of(l["b"], nodes), host.get(l["b"]) or (nodes.get(l["b"]) or {}).get("addr") or "")
                 if l.get("mac"):
                     for x in nodes[l["b"]].get("seen") or [None]:      # each device on a port that has several
-                        out.append((layer, "by MAC address", topology.label_of(l["a"], nodes), port_text(l, "a"), *(who(x) if x else far), port_text(l, "b"), "", "", ""))
+                        out.append((layer, "by MAC address", topology.label_of(l["a"], nodes), port_text(l, "a"), *(who(x) if x else far), port_text(l, "b"), "", "", "", *carried(l)))
                     continue
                 seen = "gone" if l["change"] == "gone" else "not checked" if l.get("kept") else "both ends" if l.get("both") else "one-way" if l.get("oneway") else "one end"
                 proto = l.get("protocol") if layer == "Layer 3" else ", ".join(sorted(l.get("protocols") or []))
                 link = ("down" if l.get("down") else l.get("speed", "") or ("wireless" if l.get("wireless") else "")) if layer == "Layer 2" else (l.get("state", "") + (f" AS {l['as']}" if l.get("as") else ""))
-                out.append((layer, seen, topology.label_of(l["a"], nodes), port_text(l, "a"), *far, port_text(l, "b"), proto, link, l["change"]))
+                out.append((layer, seen, topology.label_of(l["a"], nodes), port_text(l, "a"), *far, port_text(l, "b"), proto, link, l["change"], *carried(l)))
             if layer == "Layer 2":
-                out += [(layer, "by ARP", db.label(d), face, *who(x), "", "", "", "") for d, face, x in self._arp_shown()]
+                out += [(layer, "by ARP", db.label(d), face, *who(x), "", "", "", "", "", "", "") for d, face, x in self._arp_shown()]
         return out
 
     def _fill_table(self):
         f = self.links_filter.value()
-        rows = [r for r in self._table_rows() if f == "all" or (f == "oneway" and r[1] == "one-way") or (f == "both" and r[1] == "both ends") or (f == "one" and r[1] in ("one end", "one-way"))]
+        rows = [r for r in self._table_rows() if f == "all" or (f == "oneway" and r[1] == "one-way") or (f == "both" and r[1] == "both ends") or (f == "one" and r[1] in ("one end", "one-way")) or (f == "vlans" and r[-1])]
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             for j, v in enumerate(r):
@@ -1643,6 +1812,8 @@ class TopologyTab(QWidget):
                      ("Port descriptions", f"{link.get('a_desc') or 'none'}  ⇄  {link.get('b_desc') or 'none'}" if link.get("a_desc") or link.get("b_desc") else ""),
                      ("Protocol", ", ".join(sorted(link.get("protocols") or []))),
                      ("Speed", link.get("speed", "") or ("wireless" if link.get("wireless") else ""))]
+        if layer == "l2":
+            facts += vlan_facts(link, a, b, self.vlan_names, long=True)
         if self.readings is not None and link.get("change") != "gone":
             r = self.readings.link(link)
             new = {s: n for s, n in (r["new"] if r else {}).items()}
@@ -1693,6 +1864,9 @@ class TopologyTab(QWidget):
         via = {r["via"] for r in self.rows if r["device"] == name and r.get("via")}
         if via:
             facts.append(("Source", ", ".join(sorted(via)) + (f", {self.at[:16]}" if self.at else "")))
+        if layer == "l2":
+            have = [v for v in sorted((self.vlan_ports.of.get(name) or {"names": {}})["names"], key=int) if int(v) not in vlans.RESERVED - {1}]
+            facts += [("VLANs", ", ".join(map(self._vlan, have[:20])) + (f" and {len(have) - 20} more" if len(have) > 20 else "")), ("VLANs not read", self.vlan_ports.errors.get(name, ""))]
         mine = [l for l in links if name in (l["a"], l["b"])]
         pinned = name in topology.top_tier(layer)
         if info.get("net"):
@@ -1817,8 +1991,8 @@ class TopologyTab(QWidget):
                 label_a, label_b = port_text(l, "a"), port_text(l, "b")
             pen = e._pen()
             links.append({"a": e.a.name, "b": e.b.name, "label_a": label_a, "label_b": label_b, "colour": pen.color().name(),
-                          "dashed": pen.style() != Qt.PenStyle.SolidLine, "dotted": pen.style() == Qt.PenStyle.DotLine, "width": 4 if l.get("channel") else 2,
-                          "points": [(q.x(), q.y()) for q in e.points], "marks": [(text, box.center().x(), box.center().y()) for text, box in e.labels]})
+                          "dashed": pen.style() != Qt.PenStyle.SolidLine, "dotted": pen.style() == Qt.PenStyle.DotLine, "width": 4 if l.get("channel") or e.vlan and pen.widthF() > 3 else 2,
+                          "points": [(q.x(), q.y()) for q in e.points], "marks": [(text, box.center().x(), box.center().y()) for text, box in e.labels] + ([("!", e.flag.x(), e.flag.y())] if e.flag else [])})
         min_x = min((tl["x"] for tl in tiles), default=0)
         min_y = min((tl["y"] for tl in tiles), default=0)
         for tl in tiles:                                               # the drawing starts at the top-left corner of the page

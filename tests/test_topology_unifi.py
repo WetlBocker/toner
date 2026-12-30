@@ -98,7 +98,7 @@ s = Session.made[-1]
 check("the API key goes in its header, with no login", s.headers.get("X-API-KEY") == "the-secret" and not [c for c in s.calls if c[0] == "POST"])
 check("the default site's device list is read", [c[1] for c in s.calls][:2] == ["https://10.0.0.1/proxy/network/api/self/sites", "https://10.0.0.1/proxy/network/api/s/default/stat/device"])
 check("...then its networks and its routing table, by reading only", [c[:2] for c in s.calls[2:]] == [("GET", "https://10.0.0.1/proxy/network/" + p) for p in
-      ("api/s/default/rest/networkconf", "v2/api/site/default/routes", "api/s/default/stat/routing", "api/s/default/rest/routing")], s.calls)
+      ("api/s/default/rest/networkconf", "v2/api/site/default/routes", "api/s/default/stat/routing", "api/s/default/rest/routing", "api/s/default/rest/networkconf", "api/s/default/rest/portconf")], s.calls)
 check("its rows come back as API rows of their own devices", len(l2) == 5 and l3 == [{"device": "udm", "kind": "note", "text": "live routing table not read: the console gave none"}] and {r["via"] for r in l2} == {"API"} and {r["device"] for r in l2} == {"udm", "Closet switch", "Lobby AP"})
 l2, _ = topology.discover({**dev, "site": "Branch"})
 check("a site is picked by its name", [c[1] for c in Session.made[-1].calls if c[1].endswith("stat/device")] == ["https://10.0.0.1/proxy/network/api/s/abc123/stat/device"])
