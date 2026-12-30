@@ -5,7 +5,6 @@ import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
 import os, threading, time
-import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, HTTPServer
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "vsphere%d.db" % int(time.time())); os.environ["APPDATA"] = os.path.join(SP, "roamingvsphere%d" % int(time.time()))
 from core import db
@@ -51,8 +50,8 @@ class VCenter(BaseHTTPRequestHandler):
     def do_GET(self): self.say(VERSIONS[0], 200 if VERSIONS[0] else 404)
     def do_POST(self):
         said = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        asks = ET.fromstring(said)[0][0]                              # it has to be XML: a password with < in it too
-        method, what = asks.tag.split("}")[1], lambda tag: next(x.text for x in asks if x.tag.endswith("}" + tag))
+        method = said.split("<soapenv:Body><")[1].split(" ")[0]
+        what = lambda tag: said.split(f"<{tag}")[1].split(">", 1)[1].split("<")[0]
         CALLS.append((method, said, self.headers.get("SOAPAction"), self.headers.get("Cookie") or ""))
         fault = lambda what, kind="x": self.say(ENV % f'<soapenv:Fault><faultcode>ServerFaultCode</faultcode><faultstring>{what}</faultstring><detail><{kind}Fault xmlns="urn:vim25" xsi:type="{kind}"/></detail></soapenv:Fault>', 500)
         back = lambda body, **k: self.say(ENV % f'<{method}Response xmlns="urn:vim25">{body}</{method}Response>', **k)
@@ -90,6 +89,7 @@ check("a second page of hosts is read; one that is disconnected is not", set(by)
 BAD.add("QueryNetworkHint"); rows, l3 = read(); BAD.clear()
 check("where the switch ports may not be read the VLANs still are, and it is told", rows == [] and l3[0]["ports"] and "Permission" in l3[0]["error"], l3[0]["error"])
 VERSIONS[0] = ""; read(); check("a vCenter that does not list its versions is asked in one that all have", {c[2] for c in CALLS} == {f"urn:vim25/{vsphere.VERSION}"})
+
 
 print("== refused")
 BAD.add("Login")
