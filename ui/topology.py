@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
                                QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import db, guests, l3map, macs, perms, periods, toprates, topodraw, topology, vlans
+from core import addresses, db, guests, l3map, macs, perms, periods, toprates, topodraw, topology, vlans
 from core.threads import Thread
 from ui import icons, theme, viewonly
 from ui import status as st
@@ -1094,6 +1094,16 @@ class TopologyTab(QWidget):
         self.vlan_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.vlan_list.setToolTip("Links whose two ends don't agree: another native VLAN, a VLAN that one end lets through and the other does not, a trunk against an access port. Click one to see both ends")
         rl.addWidget(self.vlan_list)
+        self.addr_line = _muted("")
+        rl.addWidget(self.addr_line)
+        self.addr_list = QListWidget()
+        self.addr_list.setMaximumHeight(150)
+        self.addr_list.setWordWrap(True)
+        self.addr_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.addr_list.setToolTip("Two devices on one IP address, and addresses outside the network of the VLAN, interface or cable they are on. Click one to see it on the map")
+        rl.addWidget(self.addr_list)
+        for w in (self.vlan_line, self.vlan_list, self.addr_line, self.addr_list):      # nothing to say before a discovery
+            w.hide()
         rl.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidget(rail)
@@ -1121,12 +1131,17 @@ class TopologyTab(QWidget):
         self.live.setToolTip("Reads each port's traffic, errors and state from the devices on the map every 30 seconds while the map is open, and colours the links by how full they are. "
                              "Devices read over SSH are asked every 5 minutes, a UniFi console with a user name every 2")
         self.save_btn = QPushButton("Save as...")
-        self.save_btn.setToolTip("Save the map as a picture, or as a diagram draw.io or Visio can open and edit")
+        self.save_btn.setToolTip("Save the map as a picture, or as a diagram draw.io or Visio can open and edit; or a copy without public addresses and domain names")
         menu = QMenu(self.save_btn)
         menu.addAction("PNG image", lambda: self.save_picture("png"))
         menu.addAction("SVG drawing", lambda: self.save_picture("svg"))
         menu.addAction("Draw.io diagram (.drawio)", lambda: self.save_picture("drawio"))
         menu.addAction("Visio drawing (.vsdx)", lambda: self.save_picture("vsdx"))
+        menu.addSeparator()
+        safe = menu.addMenu("Copy that is safe to share")
+        safe.setToolTipsVisible(True)
+        for label, kind in (("PNG image", "png"), ("SVG drawing", "svg"), ("Draw.io diagram (.drawio)", "drawio"), ("Visio drawing (.vsdx)", "vsdx"), ("Links table (.csv)", "csv")):
+            safe.addAction(label, lambda kind=kind: self.save_shared(kind)).setToolTip("Without public IP addresses, domain names, e-mail addresses and public AS numbers")
         self.save_btn.setMenu(menu)
         self.l2, self.l3 = MapView("l2"), MapView("l3")
         for v in (self.l2, self.l3):
@@ -1202,6 +1217,7 @@ class TopologyTab(QWidget):
         self.csv_btn.clicked.connect(self.download_csv)
         self.oneway_list.itemClicked.connect(lambda it: (self.find.setText(it.data(Qt.ItemDataRole.UserRole) or ""), self.tab_l2.setChecked(True)))
         self.vlan_list.itemClicked.connect(self._show_mismatch)
+        self.addr_list.itemClicked.connect(self._show_address)
         self.vlan_pick.currentIndexChanged.connect(lambda _i: self._vlan_picked())
         self.compare.activated.connect(lambda _i: self._compare_with(self.compare.currentData()))
         self.auto.activated.connect(lambda _i: self._schedule())
@@ -1314,6 +1330,7 @@ class TopologyTab(QWidget):
         """Another organization was picked: its own last discovery, or nothing."""
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3, self.by_mac, self.by_arp, self.guests = {}, [], {}, [], ({}, []), [], []
+        self.wrong_addresses, self.addresses_read = [], 0              # core/addresses.py
         self._blank()
         self._list_routers()
         self._list_vlans()
@@ -1437,6 +1454,7 @@ class TopologyTab(QWidget):
         for some in (self.links, self.by_mac[1]):
             vlans.on_links(some, l3, everyone)
         self._list_vlans(everyone)
+        self.wrong_addresses, self.addresses_read = addresses.check(everyone, self.links + self.by_mac[1], l3, self.guests, self.roles)
         self.redraw()
 
     # ---------------------------------------------------------------- VLANs
@@ -1494,6 +1512,32 @@ class TopologyTab(QWidget):
     def _show_mismatch(self, item):
         self.tab_l2.setChecked(True)
         self.select_link(self.vlan_wrong[item.data(Qt.ItemDataRole.UserRole)], "l2")
+
+    def _address_checks(self):
+        """What is wrong with the addresses that were read (core/addresses.py), whatever the map is narrowed to."""
+        n = len(self.wrong_addresses)
+        twice = sum(p["kind"] == "same" for p in self.wrong_addresses)
+        parts = [f"{twice} used twice"] * bool(twice) + [f"{n - twice} outside {'its' if n - twice == 1 else 'their'} network"] * (n > twice)
+        text = "Addresses: " + ", ".join(parts) if n else f"No address is used twice or outside its network, of the {self.addresses_read} read" if self.addresses_read > 1 and self.at else ""
+        self.addr_line.setText(text + "." if text else "")
+        self.addr_line.setVisible(bool(text))
+        self.addr_list.clear()
+        for i, p in enumerate(self.wrong_addresses[:100]):
+            it = QListWidgetItem(p["text"])
+            it.setData(Qt.ItemDataRole.UserRole, i)
+            self.addr_list.addItem(it)
+        self.addr_list.setVisible(bool(n))
+
+    def _show_address(self, item):
+        """The devices of a line on the map: the cable's card, or that of the first that has a tile, else of the tile of several that it is in, or of the device it was seen on."""
+        p = self.wrong_addresses[item.data(Qt.ItemDataRole.UserRole)]
+        self.tab_l2.setChecked(True)
+        drawn = self.drawn["l2"][0]
+        here = next((n for n in p["names"] if n in drawn), None) or next((n for n, info in drawn.items() if info.get("group") and any(x["mac"] in p["names"] for x in info.get("seen") or ())), None)
+        if p["link"] and all(n in drawn for n in p["names"]):
+            self.select_link(p["link"], "l2")
+        elif here or p["near"] or p["names"]:
+            self.select(here or (p["near"] or p["names"])[0], "l2")
 
     # ---------------------------------------------------------------- drawing
     def opts(self):
@@ -1689,6 +1733,7 @@ class TopologyTab(QWidget):
             self.oneway_list.addItem(it)
         self.oneway_list.setVisible(bool(oneway))
         self._vlan_checks([l for l in links if l["change"] != "gone"])
+        self._address_checks()
         self.tab_links.setText(f"Links  {len(live) + len(live3) + seen + len(arp) + sum(len(nodes[l['b']].get('seen') or [0]) if nodes[l['b']].get('guests') else 1 for ls in held.values() for l in ls)}")
 
     def _table_rows(self):
@@ -1813,6 +1858,7 @@ class TopologyTab(QWidget):
                 w = csv.writer(f)
                 w.writerow(cols)
                 w.writerows(rows)
+        return path
 
     # ---------------------------------------------------------------- the user's hand
     def relayout(self):
@@ -1921,6 +1967,7 @@ class TopologyTab(QWidget):
             own = sorted({(r["address"], r["name"] or r["interface"]) for r in self.l3rows if r.get("kind") == "net" and r["device"] == name and r["address"]})
             facts += [("Its addresses", ", ".join(f"{a} ({n})" if n else a for a, n in own[:12]) + (" …" if len(own) > 12 else "")),
                       ("Routes", sum(r["device"] == name and r["change"] != "gone" for r in self.route_rows) or ""), ("Not read", "; ".join(r["text"] for r in self.l3rows if r.get("kind") == "note" and r["device"] == name))]
+        facts += [("Address check", "\n".join(p["text"] + "." for p in self.wrong_addresses if name in p["names"] + p["near"]))]
         for of, what in (("vm", "Virtual machines"), ("wifi", "Wi-Fi clients")) if layer == "l2" else ():
             held = [r for r in self.guests if r["device"] == name and r["of"] == of]
             off = sum(not g["on"] for r in held for g in r["guests"])
@@ -2067,17 +2114,51 @@ class TopologyTab(QWidget):
             l["marks"] = [(text, x - min_x, y - min_y) for text, x, y in l["marks"]]
         return tiles, links
 
-    def save_picture(self, kind):
+    def save_shared(self, kind):
+        """A copy without what says whose network it is or how to reach it from outside (core/shareable.py)."""
+        from core.shareable import Share
+        share = Share([*self.nodes, *self.nodes3, *self.by_mac[0], *(d["name"] for d in db.list_devices()), *(g["name"] for r in self.guests for g in r["guests"])])
+        if kind == "csv":
+            rows = [tuple(share.text(x) for x in r) for r in self._table_rows()]
+            if not rows:
+                toast(self, "Nothing to save yet. Discover neighbours first.")
+                return
+            path = self._save_csv("topology-links-to-share.csv", LINK_COLS, rows)
+        else:
+            path = self.save_picture(kind, share)
+        if path:
+            toast(self, f"Saved to {path}. " + (f"Taken out: {share.said()}. " if share.said() else "There were no public addresses or domain names in it. ") + "Device names, Wi-Fi names and private addresses are still there.")
+
+    def save_picture(self, kind, share=None):
+        """The map as it is shown, to a file; its path. `share`: what takes out of every text what others should not see."""
         view = self.l3 if self.tab_l3.isChecked() else self.l2
         if not view.boxes:
             toast(self, "Nothing to save yet. Discover neighbours first.")
-            return
-        path, _ = QFileDialog.getSaveFileName(self, "Save as", f"topology-{view.layer}.{kind}", self.FILTERS.get(kind, self.FILTERS["png"]))
+            return ""
+        path, _ = QFileDialog.getSaveFileName(self, "Save as", f"topology-{view.layer}{'-to-share' if share else ''}.{kind}", self.FILTERS.get(kind, self.FILTERS["png"]))
         if not path:
-            return
+            return ""
+        was = [(it, it.caption, it.sub) for it in view.boxes.values()], [(e, e.labels) for e in view.lines]
+        try:
+            if share:
+                for it, caption, sub in was[0]:
+                    it.caption, it.sub = share.text(caption), share.text(sub)
+                for e, labels in was[1]:
+                    e.labels = [(share.text(text), box) for text, box in labels]
+            self._write_picture(view, kind, path, share)
+        finally:
+            for it, caption, sub in was[0]:
+                it.caption, it.sub = caption, sub
+            for e, labels in was[1]:
+                e.labels = labels
+        return path
+
+    def _write_picture(self, view, kind, path, share=None):
         if kind in ("drawio", "vsdx"):
             from core import topoexport
             tiles, links = self.diagram(view)
+            if share:
+                links = [{**l, "label_a": share.text(l["label_a"]), "label_b": share.text(l["label_b"])} for l in links]
             name = "Layer 3" if view.layer == "l3" else "Layer 2"
             if kind == "drawio":
                 with open(path, "w", encoding="utf-8") as f:
@@ -2085,7 +2166,8 @@ class TopologyTab(QWidget):
             else:
                 with open(path, "wb") as f:
                     f.write(topoexport.vsdx_bytes(name, tiles, links))
-            toast(self, f"Saved {len(tiles)} tiles and {len(links)} links to {path}")
+            if not share:
+                toast(self, f"Saved {len(tiles)} tiles and {len(links)} links to {path}")
             return
         sc = view.scene()
         if kind == "svg":

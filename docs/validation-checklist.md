@@ -40,6 +40,9 @@ Tick **Virtual machines** and **Wi-Fi clients** there too. For a Proxmox node an
 Meraki, Mist, Cisco Catalyst 9800 over SSH and over SNMP, an older Cisco controller, Aruba Instant, an Aruba controller, Ruckus ZoneDirector, MikroTik with its own radios and with CAPsMAN): pick an access point and compare how many
 are on each Wi-Fi name, and one client's address and VLAN, with the controller's own client page. The access point should be the tile that the switch already announced, not a second one. None of these were tried on real equipment yet.
 
+Read the **Addresses** lines under Checks on the same page: each has to be a real mistake. One that is not (a cluster, a pair that shares an address in a way of its own, a device with several networks) is worth a report. Then save a
+**Copy that is safe to share** of both maps and the Links table, and look for your public addresses and domain names in them.
+
 Also check **Configs**: back up the device, change one line, back up again. Toner should show a diff of exactly that line.
 
 ## Windows computers
