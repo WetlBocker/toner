@@ -234,11 +234,12 @@ def panos(text):
 
 
 # ---------------------------------------------------------------- where each one is
-def place(rows, tables):
+def place(rows, tables, guests=()):
     """The rows to keep: for each port that no CDP or LLDP neighbour is on, the devices behind it. `rows`: the discovery's Layer 2 rows. A
     device that several switches see is on the port that sees the fewest. A port that sees another of the switches leads to it: its devices
-    are that one's to tell."""
-    from core import topology
+    are that one's to tell. `guests`: the rows of core/guests.py: a virtual machine is seen where its host is, a Wi-Fi client where its access
+    point is, so a port with nothing else on it leads to that one."""
+    from core import guests as g, topology
     short = lambda p: topology.short_port(re.sub(r"^((?:[gx]e|et|ae)-?[\d/]+)\.\d+$", r"\1", p or ""))
     hosts = {}
     for d in db.list_devices():
@@ -248,8 +249,11 @@ def place(rows, tables):
         arp.update({m: a for m, a in t["arp"].items() if m not in arp})
         names.update({m: n for m, n in t["names"].items() if m not in names})
         own.update({m: t["device"] for m in t["own"]})
-    who = lambda m: own.get(m) or hosts.get(arp.get(m) or "-") or ""
-    links = topology.build_graph(rows)[1]
+    nodes, links = topology.build_graph(rows)
+    which = g.tiles(nodes, links, rows)
+    under = {m: host for r in guests if r.get("kind") == "guests" for host in [which(r)] for x in r["guests"] for m in x["macs"] if m not in own}
+    itself = lambda m: own.get(m) or hosts.get(arp.get(m) or "-") or ""
+    who = lambda m: under.get(m) or itself(m)
     taken = {}
     for l in links:
         for s in "ab":
@@ -291,17 +295,21 @@ def place(rows, tables):
         for m in free[k]:
             if m not in best or len(free[k]) < len(free[best[m]]):
                 best[m] = k
-    entry = lambda m: {"mac": m, "name": names.get(m, ""), "addr": arp.get(m, ""), "is": who(m), "maker": oui.maker(m)}
+    entry = lambda m: {"mac": m, "name": names.get(m, ""), "addr": arp.get(m, ""), "is": itself(m), "maker": oui.maker(m)}
     held = {}
     for m, k in best.items():
-        held.setdefault(k, []).append(entry(m))
+        if m not in under:
+            held.setdefault(k, []).append(entry(m))
+    for k, host in sorted({(k, under[m]) for m, k in best.items() if m in under}):
+        if not any(x["is"] == host for x in held.get(k, ())):               # its own address may be there too
+            held.setdefault(k, []).append({"mac": "", "name": "", "addr": "", "is": host, "maker": ""})
     order = lambda x: (not x["is"], not x["name"], _number(x["addr"]), x["mac"])
     for (d, p), xs in sorted(held.items()):
         out.append({"device": d, "kind": "macs", "port": p, "seen": sorted(xs, key=order)[:KEEP], "count": len({x["is"] or x["mac"] for x in xs})})
     rest, asked, done = {}, {t["device"] for t in tables}, set(best)
     for t in tables:
         for m, face in t["on"].items():
-            if m not in done and who(m) not in asked:
+            if m not in done and itself(m) not in asked:
                 done.add(m)
                 rest.setdefault((t["device"], face), {})[m] = entry(m)
     for (d, face), xs in sorted(rest.items()):
@@ -361,7 +369,7 @@ def add(nodes, links, l3rows, keys=None):
         if n == 1:
             name, x = next(iter(seen.items()))
             was = new.get(name) or {}                                      # one with two cables is one tile
-            new[name] = {"inventory": name in keys, "addr": was.get("addr") or x["addr"], "names": {x["mac"], topology._key(name), *was.get("names", ())}, "maker": was.get("maker") or x["maker"], "said": was.get("said") or x["name"], "by_mac": True}
+            new[name] = {"inventory": name in keys, "addr": was.get("addr") or x["addr"], "names": {x["mac"], topology._key(name), *was.get("names", ())} - {""}, "maker": was.get("maker") or x["maker"], "said": was.get("said") or x["name"], "by_mac": True}
             out.append(link(r, name))
         else:
             name = f"{r['device']} » {r['port']}"

@@ -80,7 +80,8 @@ def tree(nodes, links, roles, pinned=(), widths=None):
 
     if start:
         grow(start)
-    for n in sorted(left, key=lambda n: (-len(near[n]), n.lower(), n)):          # a part with none on top hangs from its best-connected device
+    held = {l["b"] for l in links if l.get("guest")}                          # virtual machines and Wi-Fi clients: a host with many is not the middle of the network
+    for n in sorted(left, key=lambda n: (n in held, -len(near[n] - held), -len(near[n]), n.lower(), n)):          # a part with none on top hangs from its best-connected device
         if n not in tier:
             grow([n])
     reach = lambda n: TEXT + max(60, widths.get(n, 60))

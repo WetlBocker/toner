@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import datetime
 
-from core import db, macs, oui, profiles, quiet, routing, snmp, vendors, vlans
+from core import db, guests, macs, oui, profiles, quiet, routing, snmp, vendors, vlans, wificlients
 from drivers import clichecks
 
 # the show commands per platform; a platform not listed (ASA) reports no Layer 2 neighbours
@@ -28,18 +28,19 @@ CLI = {"cisco_ios": ("show cdp neighbors detail", "show lldp neighbors detail"),
 CHANNELS = {"cisco_ios": "show etherchannel summary", "cisco_xe": "show etherchannel summary", "cisco_nxos": "show port-channel summary"}
 API_VENDORS = ("fortinet", "paloalto")
 UNIFI = ("unifi", "unifi_network")                 # a console on the network: its device list holds each device's LLDP table
-HOSTS = ("proxmox", "vmware")                      # asked for the VLANs their guests use; a vCenter also for the switch port each host is on
+HOSTS = ("proxmox", "vmware")                      # asked for their virtual machines and the VLANs these use; a vCenter also for the switch port each host is on
+CLOUDS = ("meraki", "mist")                        # asked for their access points' Wi-Fi clients
 NOTHING = ("No devices that can report neighbours: set SNMP on a device (its SNMP tab) or a credential profile with SNMP, an SSH login "
            "on a Cisco, Arista, Juniper, HPE or MikroTik device, or the API key on a Fortinet or Palo Alto firewall.")
 
 
 def devices(hosts=True):
     """The enabled devices that can be asked for neighbours: SNMP settings, an SSH vendor with commands, or an API firewall. `hosts`: and those
-    that are asked for their VLANs only."""
+    that are asked only for what they hold: their virtual machines or Wi-Fi clients."""
     out = []
     for d in db.list_devices(enabled_only=True):
         v = d.get("vendor") or ""
-        if profiles.snmp_configured(d) or vendors.is_snmp(v) or v in API_VENDORS or v in UNIFI or hosts and v in HOSTS:
+        if profiles.snmp_configured(d) or vendors.is_snmp(v) or v in API_VENDORS or v in UNIFI or hosts and v in HOSTS + CLOUDS:
             out.append(d)
         elif vendors.get(v).get("kind") == "ssh":
             plat = d.get("platform") or vendors.default_platform(v)
@@ -51,7 +52,7 @@ def devices(hosts=True):
 def discover(dev, tables=False):
     """(Layer 2 rows, Layer 3 rows) for one inventory device. A Layer 2 row: protocol, local_port, remote_name, remote_port,
     remote_desc, remote_addr, and for SNMP the local port's state (local_up, local_speed). A Layer 3 row: protocol (BGP, OSPF,
-    EIGRP), neighbor (its address), state, up, interface, as, router_id; or, with a 'kind', a network or a route of the device (core/routing.py), or its ports' VLANs (core/vlans.py). `tables`: its MAC address and ARP tables too (core/macs.py). Raises snmp.SnmpError / ValueError on failure."""
+    EIGRP), neighbor (its address), state, up, interface, as, router_id; or, with a 'kind', a network or a route of the device (core/routing.py), or its ports' VLANs (core/vlans.py), or its virtual machines or Wi-Fi clients (core/guests.py). `tables`: its MAC address and ARP tables too (core/macs.py). Raises snmp.SnmpError / ValueError on failure."""
     dev = profiles.resolve(dev)
     key = dev.get("key") or dev["name"]                          # Global: keyed apart from same-named devices
     v = dev.get("vendor") or ""
@@ -61,6 +62,8 @@ def discover(dev, tables=False):
     if v in HOSTS and not profiles.snmp_configured(dev):
         rows, l3 = _host_rows(dev)
         return [{"via": "API", "local_up": None, "local_speed": "", **r} for r in rows], [{"device": key, **r} for r in l3]
+    if v in CLOUDS and not profiles.snmp_configured(dev):
+        return [], [{"device": key, **r} for r in _cloud_rows(dev)]
     if profiles.snmp_configured(dev) or vendors.is_snmp(v):
         creds, port = snmp.credentials_for(dev)
         with snmp.Client(dev["host"], port, creds, timeout=4, retries=1) as c:
@@ -69,6 +72,7 @@ def discover(dev, tables=False):
             l3 = _routing_snmp(c) + _read(lambda: routing.from_snmp(c))
             carried = _vlans(lambda: vlans.from_snmp(c))
             l3 += _tables(lambda: macs.from_snmp(c, macs.vlan_client(dev["host"], port, creds))) if tables else []
+            l3 += _guests(key, lambda: wificlients.from_snmp(c, key))
         for r in rows:
             st = state.get(short_port(r["local_port"]))
             r["local_up"], r["local_speed"] = (st[0], st[1]) if st else (None, "")
@@ -89,13 +93,35 @@ def discover(dev, tables=False):
 
 
 def _host_rows(dev):
-    """(Layer 2 rows, VLAN rows) of a Proxmox cluster or a vCenter."""
+    """(Layer 2 rows, the rows of their VLANs and virtual machines) of a Proxmox cluster or a vCenter."""
     if dev["vendor"] == "vmware":
         from core import vsphere
         return vsphere.ask(dev, profiles.secret(dev), db.runtime_options()["http_timeout"])
     from drivers import DRIVERS
     drv = DRIVERS["proxmox"](dev, {}, db.runtime_options())
-    return [], vlans.proxmox(drv.data, dev.get("key") or dev["name"], {d["host"]: d["key"] for d in db.list_devices() if d.get("host")})
+    found = []
+    carried = vlans.proxmox(drv.data, dev.get("key") or dev["name"], {d["host"]: d["key"] for d in db.list_devices() if d.get("host")}, found)
+    return [], carried + found
+
+
+def _cloud_rows(dev):
+    """The Wi-Fi clients of a Meraki organization or a Mist one."""
+    from drivers import DRIVERS
+    drv = DRIVERS[dev["vendor"]](dev, {}, db.runtime_options())
+    if dev["vendor"] == "meraki":
+        return wificlients.rows(wificlients.meraki(drv._get, drv._org()["id"]))
+    try:
+        return wificlients.rows(wificlients.mist(drv.get, drv.org()))
+    finally:
+        drv.close()
+
+
+def _guests(key, read):
+    """The rows of the Wi-Fi clients that a reader gives, or one that says why not: the neighbours already read stay. What a device does not have is no error."""
+    try:
+        return wificlients.rows(read())
+    except Exception as e:
+        return [] if getattr(getattr(e, "response", None), "status_code", 0) == 404 else [guests.row(key, "wifi", [], error=routing.quiet_error(e))]
 
 
 def _vlans(read):
@@ -232,6 +258,7 @@ def _cli_rows(dev, tables=False):
             except Exception:                                   # a protocol the device does not run: its command errors or answers nothing
                 quiet.ignored()
         l3 += _read(lambda: routing.from_cli(plat, send)) + vlans.from_cli(plat, send, members)
+        l3 += _guests(dev.get("key") or dev["name"], lambda: wificlients.from_cli(plat, send, dev.get("key") or dev["name"]))
         if tables:
             l3 += macs.from_cli(plat, send, members)
     return rows, l3
@@ -264,6 +291,7 @@ def _api_rows(dev, tables=False):
         l3 += _read(lambda: routing.fortinet_networks(forti("system/interface?include_vlan=true"))) + _read(lambda: routing.fortinet_routes(forti("router/ipv4")))
         l3 += _tables(lambda: macs.fortinet(forti("network/arp"))) if tables else []
         l3 += _vlans(lambda: _firewall_vlans("fortinet", _firewall(dev)))
+        l3 += _guests(dev.get("key") or dev["name"], lambda: wificlients.fortinet(forti("wifi/client")))
         return parse_fortinet(r.json()), l3
     hdr = {"X-PAN-KEY": token}
     r = requests.get(f"{base}/api/", params={"type": "op", "cmd": "<show><lldp><neighbors>all</neighbors></lldp></show>"}, headers=hdr, **kw)
@@ -334,6 +362,17 @@ def unifi_console(dev):
                 quiet.ignored()
 
 
+def _once(read):
+    """What a reader gives, read when it is first asked for."""
+    got = []
+
+    def ask():
+        if not got:
+            got.append(read())
+        return got[0]
+    return ask
+
+
 def _unifi_rows(dev, tables=False):
     """(every managed device's LLDP neighbours, the gateway's networks and routes) from a console on the network."""
     key, rows, l3 = dev.get("key") or dev["name"], [], []
@@ -344,9 +383,11 @@ def _unifi_rows(dev, tables=False):
             routers = unifi_routers(devices, key, dev.get("host") or "")
             if routers:
                 l3 += _read(lambda: routing.unifi(get, lambda path: ask(f"v2/api/{path}"), site, routers))
-            l3 += _vlans(lambda: vlans.unifi(devices, get(f"s/{site}/rest/networkconf"), get(f"s/{site}/rest/portconf"), key, dev.get("host") or ""))
+            networks, clients = _once(lambda: get(f"s/{site}/rest/networkconf")), _once(lambda: get(f"s/{site}/stat/sta"))
+            l3 += _vlans(lambda: vlans.unifi(devices, networks(), get(f"s/{site}/rest/portconf"), key, dev.get("host") or ""))
+            l3 += _guests(key, lambda: wificlients.unifi(devices, clients(), networks(), key, dev.get("host") or ""))
             if tables:
-                l3 += _tables(lambda: macs.unifi(devices, get(f"s/{site}/stat/sta"), key, dev.get("host") or ""))
+                l3 += _tables(lambda: macs.unifi(devices, clients(), key, dev.get("host") or ""))
     return rows, [{"device": key, **r} for r in l3]
 
 
@@ -597,7 +638,9 @@ def collect(devices, workers=6, on_done=None, tables=None):
         found += [{**macs.table(), "device": n, "from": n} for n in futs.values() if n not in errors and not any(r["from"] == n for r in found)]
     if found:
         give = {r["device"]: r["from"] for r in found}
-        l3 = [r for r in l3 if r.get("kind") != "table"] + [{**r, "from": give[r["device"]]} for r in macs.place(rows, found)]
+        guests.fill(l3, found)
+        away = [r for r in last()["l3"] if r.get("kind") == "guests" and (r.get("from") or r["device"]) in errors]      # a host that did not answer has its machines still
+        l3 = [r for r in l3 if r.get("kind") != "table"] + [{**r, "from": give[r["device"]]} for r in macs.place(rows, found, l3 + away)]
     for r in rows:                                             # looked up here, off the window's thread: the full list of makers is 6 MB
         if _MAC.match(r.get("remote_name") or ""):
             r["remote_maker"] = oui.maker(r["remote_name"]) or (oui.maker(r["remote_port"]) if _MAC.match(r.get("remote_port") or "") else "")
@@ -858,7 +901,7 @@ def remember(rows, l3=(), errors=None):
     marking. The history has it too, when it found something else than the one before."""
     last_ = db.get_setting("topology_last")
     now = {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "rows": rows, "l3": list(l3), "errors": dict(errors or {})}
-    bare = lambda k: {**k, "l3": [r for r in k.get("l3") or [] if r.get("kind") not in ("macs", "vlans")]}       # who is on a port comes and goes: only the latest is kept
+    bare = lambda k: {**k, "l3": [r for r in k.get("l3") or [] if r.get("kind") not in ("macs", "vlans", "guests")]}       # who is on a port comes and goes: only the latest is kept
     db.set_setting("topology_prev", bare(last_) if isinstance(last_, dict) else None)
     db.set_setting("topology_last", now)
     kept = db.get_setting("topology_history") or []
@@ -1011,7 +1054,9 @@ ROLE_NAMES = {"router": "Router", "l3switch": "Layer 3 switch", "switch": "Switc
 ROLE_COLORS = {"router": "#2F6EA5", "l3switch": "#237356", "switch": "#3B8C68", "firewall": "#B5452E", "wlc": "#6A4C99",
                "ap": "#8857AE", "phone": "#9B7428", "server": "#56616B", "unknown": "#78838A"}
 NET_ROLES = ("internet", "network", "vpn", "remote")                # the Layer 3 map's tiles that are no device
-ROLES += NET_ROLES
+ROLES += ("vm", "client") + NET_ROLES
+ROLE_NAMES.update({"vm": "Virtual machine", "client": "Wi-Fi client"})
+ROLE_COLORS.update({"vm": "#3D7C8A", "client": "#A3567E"})
 ROLE_NAMES.update({"internet": "Internet", "network": "Network", "vpn": "VPN", "remote": "Network behind another router"})
 ROLE_COLORS.update({"internet": "#1B87B8", "network": "#4F5FB8", "vpn": "#A8467C", "remote": "#7A7FA3"})
 ENDPOINT_ROLES = ("phone", "ap", "server")
@@ -1258,7 +1303,7 @@ def build_l3(l3rows, l2nodes=None):
         else:
             links.append({"a": a, "b": b, "protocol": r["protocol"], "state": r.get("state", ""), "up": bool(r.get("up", True)), "as": r.get("as", ""),
                           "interface": r.get("interface", ""), "rows": [i], "both": False, "change": "", "down": not r.get("up", True), "speed": ""})
-    tells = {d["key"] for d in devices(hosts=False)} | {r["device"] for r in l3rows if r.get("kind") != "vlans"}
+    tells = {d["key"] for d in devices(hosts=False)} | {r["device"] for r in l3rows if r.get("kind") not in ("vlans", "guests")}
     for l in links:
         l["both"] = len({l3rows[i]["device"] for i in l["rows"]}) >= 2
         l["unasked"] = not l["both"] and not (l["a"] in tells and l["b"] in tells)
@@ -1328,9 +1373,10 @@ def cables_between(links, a, b):
 
 
 # ---------------------------------------------------------------- the picture: grouping, merging, tiers
-def group_endpoints(nodes, links, roles, mode="group"):
+def group_endpoints(nodes, links, roles, mode="group", keep=()):
     """Endpoints (phones, access points, hosts) outside the inventory: shown one by one ('each'), folded into one tile per
-    switch and kind ('group': '6 IP phones'), or left out ('hide'). Returns (nodes, links) to draw."""
+    switch and kind ('group': '6 IP phones'), or left out ('hide'). `keep`: those that something else hangs on (core/guests.py), which stay
+    tiles of their own in a group. Returns (nodes, links) to draw."""
     if mode == "each":
         return nodes, links
     gone_ends = {n for l in links if l.get("change") == "gone" for n in (l["a"], l["b"])}       # a link that went is shown as it was
@@ -1340,7 +1386,7 @@ def group_endpoints(nodes, links, roles, mode="group"):
         for l in links:
             near.setdefault(l["a"], set()).add(l["b"])
             near.setdefault(l["b"], set()).add(l["a"])
-        ends = {n for n in ends if len(near.get(n, ())) == 1 and not near[n] & ends}
+        ends = {n for n in ends if len(near.get(n, ())) == 1 and not near[n] & ends and n not in keep}
     if not ends:
         return nodes, links
     out_nodes = {n: info for n, info in nodes.items() if n not in ends}
