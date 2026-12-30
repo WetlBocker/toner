@@ -113,7 +113,7 @@ for sig in (P.open_device, P.open_ssh, P.run_checks, P.ping, P.add_device):
     sig.connect(lambda v, s=sig: got.append(v))
 P.inventory_action.connect(lambda a, k: got.append((a, k)))
 acts = dict(P.node_actions("core1"))
-check("a device's right-click offers the inventory's actions and the map's own", list(acts) == ["Details...", "Edit...", "Open SSH session", "Run Checks", "Scan for vulnerabilities", "Edit tags, folder, profile...", "Ping", "Put on the top tier", "Delete..."], list(acts))
+check("a device's right-click offers the inventory's actions and the map's own", list(acts) == ["Details...", "Edit...", "Open SSH session", "Run Checks", "Scan for vulnerabilities", "Edit tags, folder, profile...", "Ping", "Add a link...", "Note...", "Put on the top tier", "Delete..."], list(acts))
 acts["Details..."](); acts["Edit..."](); acts["Run Checks"](); acts["Delete..."]()
 check("...each reaching the app: the device key, or the inventory action with it", got == ["core1", ("edit", "core1"), ["core1"], ("delete", "core1")], got)
 acts = dict(P.node_actions("ap-1")); acts["Add to inventory..."]()
@@ -126,7 +126,7 @@ P.find.setText("ap-1"); QCoreApplication.processEvents()
 check("the search keeps the matching tile and its neighbour bright and fades the rest", P.l2.boxes["ap-1"].opacity() == 1.0 and P.l2.boxes["dist1"].opacity() == 1.0 and P.l2.boxes["core1"].opacity() < 0.5)
 P.find.setText(""); QCoreApplication.processEvents()
 P.tab_links.setChecked(True); QCoreApplication.processEvents()
-check("the Links tab lists both layers with Seen from, ports, protocol and state", P.table.columnCount() == 13 and P.table.rowCount() == 4 and {P.table.item(i, 0).text() for i in range(4)} == {"Layer 2", "Layer 3"}
+check("the Links tab lists both layers with Seen from, ports, protocol and state", P.table.columnCount() == 14 and P.table.rowCount() == 4 and {P.table.item(i, 0).text() for i in range(4)} == {"Layer 2", "Layer 3"}
       and any(P.table.item(i, 1).text() == "both ends" for i in range(4)) and any("AS 64500" in P.table.item(i, 8).text() for i in range(4)), [[P.table.item(i, j).text() for j in range(13)] for i in range(P.table.rowCount())])
 P.links_filter.set("both"); QCoreApplication.processEvents()
 check("...filtered to links seen from both ends", P.table.rowCount() == 1 and P.table.item(0, 2).text() == "core1")

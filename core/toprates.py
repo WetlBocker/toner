@@ -182,11 +182,15 @@ class Readings:
         'down', 'new' ({side: new errors})}, or None when neither end's port was read. A Port-Channel is its members together."""
         if l.get("group_link") or l.get("guest") or l.get("change") == "gone":      # a virtual machine's or a Wi-Fi client's has no port of its own
             return None
+        if l.get("folded"):                                                # several links to a folded tile: the fullest of them
+            each = [r for x in l["folded"] if (r := self.link(x))]
+            return {**max(each, key=lambda r: (r["util"] is not None, r["util"] or 0, not r["down"])), "down": all(r["down"] for r in each), "part": any(r["down"] or r["part"] for r in each)} if each else None
+        who = {s: l.get(f"{s}_in") or l[s] for s in "ab"}                   # the device itself, where its tile is a folded one
         names = {s: [m[i] for m in l["members"]] if l.get("channel") else [l.get(f"{s}_port")] for i, s in enumerate("ab")}
-        ends = {s: self._end(l[s], names[s]) for s in "ab"}
+        ends = {s: self._end(who[s], names[s]) for s in "ab"}
         if l.get("interface") and not ends["a"] and not ends["b"]:         # a line of the Layer 3 map: the interface of the device that told of it
-            side = "b" if l.get("of") == l["b"] else "a"
-            ends[side] = self._end(l[side], [l["interface"]])
+            side = "b" if l.get("of") == who["b"] else "a"
+            ends[side] = self._end(who[side], [l["interface"]])
         if not ends["a"] and not ends["b"]:
             return None
         out = {"in": None, "out": None, "speed": 0.0, "util": None, "new": {s: sum(p["new"] or 0 for p in ends[s]) for s in "ab" if any(p["new"] is not None for p in ends[s])}}

@@ -1073,9 +1073,9 @@ ROLE_NAMES = {"router": "Router", "l3switch": "Layer 3 switch", "switch": "Switc
 ROLE_COLORS = {"router": "#2F6EA5", "l3switch": "#237356", "switch": "#3B8C68", "firewall": "#B5452E", "wlc": "#6A4C99",
                "ap": "#8857AE", "phone": "#9B7428", "server": "#56616B", "unknown": "#78838A"}
 NET_ROLES = ("internet", "network", "vpn", "remote")                # the Layer 3 map's tiles that are no device
-ROLES += ("vm", "client") + NET_ROLES
-ROLE_NAMES.update({"vm": "Virtual machine", "client": "Wi-Fi client"})
-ROLE_COLORS.update({"vm": "#3D7C8A", "client": "#A3567E"})
+ROLES += ("vm", "client", "folded") + NET_ROLES
+ROLE_NAMES.update({"vm": "Virtual machine", "client": "Wi-Fi client", "folded": "Folded folder or location"})
+ROLE_COLORS.update({"vm": "#3D7C8A", "client": "#A3567E", "folded": "#44607D"})
 ROLE_NAMES.update({"internet": "Internet", "network": "Network", "vpn": "VPN", "remote": "Network behind another router"})
 ROLE_COLORS.update({"internet": "#1B87B8", "network": "#4F5FB8", "vpn": "#A8467C", "remote": "#7A7FA3"})
 ENDPOINT_ROLES = ("phone", "ap", "server")
@@ -1154,6 +1154,8 @@ def caption(name, info, drop_domain=True):
         return info["title"], ""
     if info.get("many"):
         return info["many"], ""
+    if info.get("fold"):
+        return info["fold"].partition(": ")[2], ""
     if info.get("said") and _MAC.match(name):
         return short_name(info["said"], drop_domain), name
     if info.get("maker") and _MAC.match(name):
@@ -1168,7 +1170,7 @@ def label_of(name, nodes):
         return " ".join(dict.fromkeys(x for x in (info["title"], info["subnet"]) if x))
     info = nodes.get(name) or {}
     who, mac = caption(name, info, False)
-    return f"{who} {mac}" if mac else who if info.get("many") else db.label(name)
+    return f"{who} {mac}" if mac else who if info.get("many") or info.get("fold") else db.label(name)
 
 
 def short_name(name, drop_domain=True):
