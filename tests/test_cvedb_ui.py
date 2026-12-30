@@ -67,6 +67,7 @@ rows = [Result("fg", A.SOFTWARE, "WARN", "7.0.10", "FortiOS 7.0.10"), Result("fg
 db.save_scan(rows)
 from ui.scanning import ScanningTab
 from ui.vulntab import VulnTab
+db.set_setting("scanning_by_device", ["vuln", "hard"])      # the lists by device (tests/test_scan_tabs.py has those by what was found)
 tab = ScanningTab(); tab.resize(1000, 600); tab.show(); app.processEvents()
 top = tab.table.topLevelItem(0); kids = [(top.child(i).text(1), top.child(i).text(4)) for i in range(top.childCount())]
 check("on Scanning it is in view, not folded under 'checks do not apply'", (A.UNSETTLED, MAYBE) in kids, kids)

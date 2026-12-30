@@ -48,6 +48,7 @@ from ui.toast import toast
 
 ROLE = Qt.ItemDataRole.UserRole
 URL_ROLE = Qt.ItemDataRole.UserRole + 1          # on an advisory row's Check cell: the page its id opens
+ROW_ROLE = Qt.ItemDataRole.UserRole + 2          # on a check row's Check cell: its Result, as listed
 OPEN_TIP = "Double-click to open the advisory page"
 AUTO_OPEN = 0                        # devices opened by themselves when a run ends or the page loads: none, every row starts closed (the user's wish)
 
@@ -193,7 +194,7 @@ class ResultsTab(QWidget):
             counts[r.status] = counts.get(r.status, 0) + 1
         self.chips.set_counts(counts)
         if self.stored:
-            n = len([g for g in self._group().values() if g])
+            n = len([g for g in self._everything().values() if g])
             self.summary.setText(f"{self.LATEST} {n} device{'s' if n != 1 else ''}, from {at[:16]} ({display.ago(at)}). {self.FRESH}")
             self.summary.setToolTip("Each device shows the newest run that included it.")
             worst_first = list(dict.fromkeys(device_of(r.device) for r in self.results if is_problem(r.status)))
@@ -229,7 +230,7 @@ class ResultsTab(QWidget):
     def _enter(self):
         item = self.table.currentItem()
         if item is not None:
-            self.open_device.emit(self.device_row(item).data(0, ROLE))
+            self.open_device.emit(self.device_key(item))
 
     def expand_all(self):
         self.table.expandAll()
@@ -238,15 +239,17 @@ class ResultsTab(QWidget):
         """The page a row's check opens, or '' (the Scanning tab's advisory rows have one)."""
         return ""
 
-    def _link(self, item, r):
+    def _link(self, item, r, col=1):
+        """`item` shows the row `r`: its page, when it has one, opens from the cell that names it (`col`)."""
+        item.setData(1, ROW_ROLE, r)
         url = self.link_for(r)
         if url:
             item.setData(1, URL_ROLE, url)
-            item.setToolTip(1, OPEN_TIP)
-            item.setForeground(1, self.table.palette().color(QPalette.ColorRole.Link))      # looks like the link it is
-            font = item.font(1)
+            item.setToolTip(col, OPEN_TIP)
+            item.setForeground(col, self.table.palette().color(QPalette.ColorRole.Link))      # looks like the link it is
+            font = item.font(col)
             font.setUnderline(True)
-            item.setFont(1, font)
+            item.setFont(col, font)
 
     def open_link(self, item):
         """Open the row's advisory page; True when it had one."""
@@ -339,21 +342,21 @@ class ResultsTab(QWidget):
         item = self.table.itemAt(pos)
         if item is None:
             return
-        top = self.device_row(item)
-        device = top.data(0, ROLE)
-        check = item.text(1) if (item.parent() and item.data(1, ROLE) != "device") or item.data(1, ROLE) == "check" else ""
+        device, row = self.device_key(item), item.data(1, ROW_ROLE)
+        check = row.check if row else item.text(1) if item.parent() and item.data(1, ROLE) != "device" else ""
         menu = QMenu(self)
         menu.addAction("Copy row", lambda: QApplication.clipboard().setText(
             "\t".join(item.text(i) for i in range(self.table.columnCount()))))
-        menu.addAction("Open device details", lambda: self.open_device.emit(device))
-        dev = db.find_device(device)
+        if device:
+            menu.addAction("Open device details", lambda: self.open_device.emit(device))
+        dev = db.find_device(device) if device else None
         if dev and dev.get("host"):
             from ui.pingpop import ping_popup
             menu.addAction("Ping", lambda: ping_popup(self, dev["name"], dev["host"]))
         if item.data(1, URL_ROLE):
             menu.addAction("Open advisory page", lambda: self.open_link(item))
         self._more_menu(menu, item)
-        diag = db.get_diagnostics(device, check or None, 1)
+        diag = db.get_diagnostics(device, check or None, 1) if device else None
         if diag:
             menu.addSeparator()
             menu.addAction("Show raw device output...", lambda: self.show_diagnostic(device, diag[0]))
@@ -408,6 +411,10 @@ class ResultsTab(QWidget):
                 groups.setdefault(device_of(r.device), []).append(r)
         return groups
 
+    def _everything(self):
+        """_group's rows whatever part of them a section lists (ui/scanning.py)."""
+        return self._group()
+
     def visible_counts(self):
         """OK / WARN / FAIL / ERROR counts of what is shown (the client's devices)."""
         counts = {}
@@ -416,16 +423,17 @@ class ResultsTab(QWidget):
                 counts[r.status] = counts.get(r.status, 0) + 1
         return counts
 
-    def repopulate(self):
+    def check_text(self, check):
+        """How a row's check is named in the list."""
+        return check
+
+    def _fill(self):
+        """The list's rows: a device's worst status, and its checks under it."""
         groups = self._searched(self._group())
         worst = lambda rs: max((SEVERITY.get(r.status, 0) for r in rs), default=-1)
         order = list(groups) if self._active else sorted(groups, key=lambda n: (-worst(groups[n]), n.lower()))
         bold = QFont()
         bold.setBold(True)
-        self._building = True
-        self.table.setUpdatesEnabled(False)
-        self.table.invisibleRootItem().takeChildren()      # the old rows go to Python, which deletes them once: clear() deleted them behind its
-                                                           # back, and an item still referenced was deleted again later (a crash on Linux)
         for name in order:
             rows = sorted(groups[name], key=lambda r: (-SEVERITY.get(r.status, 0), r.status == "N/A", r.device, r.check))
             bad = [r for r in rows if is_problem(r.status)]
@@ -446,7 +454,9 @@ class ResultsTab(QWidget):
                 top.setText(2, status)
                 if bad:                                   # say what is wrong, so a collapsed row is readable without opening it
                     first = bad[0]
-                    what = first.check if device_of(first.device) == first.device else f"{first.device.split(' / ', 1)[1]}: {first.check}"
+                    what = self.check_text(first.check)
+                    if device_of(first.device) != first.device:
+                        what = f"{first.device.split(' / ', 1)[1]}: {what}"
                     detail = first.message or first.value
                     top.setText(4, display.said(what, detail))
                     if len(bad) > 1:
@@ -460,7 +470,8 @@ class ResultsTab(QWidget):
             self.table.addTopLevelItem(top)
             if len(rows) == 1 and len(listed) == 1:           # one check: the device row says it all, with nothing to open
                 only = listed[0]
-                top.setText(1, only.check if device_of(only.device) == only.device else f"{only.device.split(' / ', 1)[1]}: {only.check}")
+                called = self.check_text(only.check)
+                top.setText(1, called if device_of(only.device) == only.device else f"{only.device.split(' / ', 1)[1]}: {called}")
                 top.setData(1, ROLE, "check")                  # the right-click menu treats this row as the check it carries
                 top.setText(3, only.value)
                 top.setText(4, only.message if only.message else ("" if only.status in ("OK", "N/A") else only.value))
@@ -473,6 +484,13 @@ class ResultsTab(QWidget):
             for label in sorted(subs, key=lambda l: (-worst(subs[l]), l.lower())):
                 self._add_sub_device(top, name, label, subs[label])
             top.setExpanded(name in self.expanded)
+
+    def repopulate(self):
+        self._building = True
+        self.table.setUpdatesEnabled(False)
+        self.table.invisibleRootItem().takeChildren()      # the old rows go to Python, which deletes them once: clear() deleted them behind its
+                                                           # back, and an item still referenced was deleted again later (a crash on Linux)
+        self._fill()
         if not self._active:
             self.chips.set_counts(self.visible_counts())
         self.columns.apply()
@@ -485,11 +503,15 @@ class ResultsTab(QWidget):
             self.hint.set_text("Nothing matches this filter", "Every device is listed under All results")
             self.hint.set_actions([("Show all results", self.show_all)])
         else:
-            self.hint.set_text(*self.HINT)
-            self.hint.set_actions([(self.RUN, lambda: self.start())])
+            self.hint.set_text(*self._nothing())
+            self.hint.set_actions([] if self._active else [(self.RUN, lambda: self.start())])
         self.hint.setVisible(empty)
         self.chips.restyle()
         self._fit()
+
+    def _nothing(self):
+        """(headline, line under it) for a list with no rows."""
+        return self.HINT
 
     def _add_checks(self, parent, rows, key):
         """rows' check rows under `parent`; two or more that do not apply are folded into one row that opens."""
@@ -516,7 +538,7 @@ class ResultsTab(QWidget):
         top.addChild(node)
         if len(rows) == 1:
             only = rows[0]
-            node.setText(1, only.check)
+            node.setText(1, self.check_text(only.check))
             node.setData(1, ROLE, "check")
             node.setText(3, only.value)
             node.setText(4, only.message if only.message else ("" if only.status in ("OK", "N/A") else only.value))
@@ -524,7 +546,7 @@ class ResultsTab(QWidget):
             return
         bad = [r for r in rows if is_problem(r.status)]
         if bad:
-            node.setText(4, display.said(bad[0].check, bad[0].message or bad[0].value) + (f"   (+{len(bad) - 1} more)" if len(bad) > 1 else ""))
+            node.setText(4, display.said(self.check_text(bad[0].check), bad[0].message or bad[0].value) + (f"   (+{len(bad) - 1} more)" if len(bad) > 1 else ""))
         else:
             node.setText(4, "all OK")
         self._add_checks(node, rows, key)
@@ -532,8 +554,7 @@ class ResultsTab(QWidget):
 
     def _check_row(self, r):
         """One check's row under its device (or under one of a console's devices)."""
-        label = r.check
-        child = QTreeWidgetItem(["", label, r.status, r.value, r.message, ""])
+        child = QTreeWidgetItem(["", self.check_text(r.check), r.status, r.value, r.message, ""])
         self._link(child, r)
         return child
 
@@ -543,6 +564,10 @@ class ResultsTab(QWidget):
         while item.parent() is not None:
             item = item.parent()
         return item
+
+    def device_key(self, item):
+        """The device an item is about, or '' (a row of the Scanning page that is about several)."""
+        return self.device_row(item).data(0, ROLE)
 
     def running(self):
         return bool(self.worker and self.worker.isRunning())

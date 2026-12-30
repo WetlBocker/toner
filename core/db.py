@@ -79,7 +79,8 @@ LOWER_IS_WORSE = {"uptime", "wifi_signal", "cert_days", "sensor_battery", "wan_u
 DEFAULT_SETTINGS = {
     # general
     "retention_days": 90, "workers": 25, "ssh_log_days": 365, "audit_syslog": {},
-    "scanning_charts": True, "default_verify_ssl": True, "default_ssh_port": 22, "scan_confirm_over": 256,
+    "scanning_charts": True, "scanning_tab": "vuln", "scanning_by_device": [],
+    "default_verify_ssl": True, "default_ssh_port": 22, "scan_confirm_over": 256,
     # connections
     "ssh_timeout": 20, "http_timeout": 15, "retries": 1, "retry_delay": 3,
     "iplookup_url": "https://api.ipstack.com/{ip}?access_key={key}",       # the IP look-up provider (core/iplookup.py); its key is in the vault
@@ -152,7 +153,7 @@ DEFAULT_SETTINGS = {
 }
 # Per-machine state that must not travel in an exported settings file (channel secrets stay in
 # the vault, so an imported channel would be broken).
-NOT_PORTABLE = {"trend_round", "vuln_report_round", "hardening_report_round", "vault_provider", "vault_config", "vault_collections_migrated", "org_current", "org_last_id", "window_geometry", "splitters", "inventory_details_hidden", "ansible_distro", "ansible_playbooks", "ansible_server", "ansible_server_device", "sidebar_collapsed", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "acks", "client_scope", "onboarding_done", "inventory_columns", "results_columns", "scanning_columns", "topology_last", "topology_prev", "topology_positions", "topology_top", "topology_history", "topology_schedule_last", "notify_channels", "notify_snooze_until", "inventory_expanded", "snippets", "fileserver", "iperf_path", "openssl_path",
+NOT_PORTABLE = {"scanning_tab", "scanning_by_device", "trend_round", "vuln_report_round", "hardening_report_round", "vault_provider", "vault_config", "vault_collections_migrated", "org_current", "org_last_id", "window_geometry", "splitters", "inventory_details_hidden", "ansible_distro", "ansible_playbooks", "ansible_server", "ansible_server_device", "sidebar_collapsed", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "acks", "client_scope", "onboarding_done", "inventory_columns", "results_columns", "scanning_columns", "topology_last", "topology_prev", "topology_positions", "topology_top", "topology_history", "topology_schedule_last", "notify_channels", "notify_snooze_until", "inventory_expanded", "snippets", "fileserver", "iperf_path", "openssl_path",
                 "update_last_check", "update_skip", "update_pending", "sessions_expanded", "agent_enabled", "agent_enroll", "agent_bind",
                 "agent_address", "install_uid", "demarc", "assistant_button", "credential_manager_carried", "rules_key", "rules_signed",
                 "signin_session_hours", "signin_idle_minutes", "helper_off_notice"}
@@ -1400,7 +1401,7 @@ def ensure_folder_path(path):
 # ---------- settings ----------
 # Settings: Global's apply everywhere; an organization's file holds only the ones it changes (Settings > ... while it is picked).
 # These are about this computer or the whole program, so they are always read from and written to the Global file:
-GLOBAL_ONLY = {"credential_manager_carried", "rules_key", "rules_signed", "window_geometry", "splitters", "sidebar_collapsed", "inventory_details_hidden", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "onboarding_done", "org_current", "org_last_id",
+GLOBAL_ONLY = {"scanning_tab", "scanning_by_device", "credential_manager_carried", "rules_key", "rules_signed", "window_geometry", "splitters", "sidebar_collapsed", "inventory_details_hidden", "sessions_list_hidden", "settings_list_hidden", "tools_list_hidden", "automation_list_hidden", "onboarding_done", "org_current", "org_last_id",
                "theme", "motion", "contrast", "vendor_icons_folder", "font_size", "color_preset", "status_colors",
                "term_font", "rdp_embedded", "term_font_size", "term_scrollback", "term_scheme", "term_syntax", "scan_enabled", "hardening_off", "checks_at_once", "scan_schedule", "scan_groups", "scan_last", "cve_update", "cve_checked", "cve_sequence", "cve_error", "rules_update", "rules_checked", "rules_sequence", "rules_error", "paging_cmd",
                "hostkey_mode", "ssh_legacy_algorithms", "run_in_background", "iplookup_url", "metrics_port", "proxy", "ssh_tunnel",

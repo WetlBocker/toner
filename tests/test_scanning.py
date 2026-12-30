@@ -353,6 +353,7 @@ db.set_home(db.GLOBAL)
 
 print("== the Scanning tab")
 import ui.scanning as S
+db.set_setting("scanning_by_device", ["vuln", "hard"])      # the lists by device (tests/test_scan_tabs.py has those by what was found)
 tab = S.ScanningTab(); tab.resize(1000, 600); tab.show(); app.processEvents()
 check("laid out like Results, with its own words", tab.header.title.text() == "Scanning" and tab.run_btn.text() == "Scan" and tab.export_btn.text() == "Export..."
       and [a.text() for a in tab.export_btn.menu().actions()] == ["CSV", "HTML report", "PDF report"] and not tab.schedule_note.isVisible())
@@ -372,7 +373,7 @@ while tab.running() and time.time() - t0 < 30: app.processEvents(); time.sleep(0
 from _pause import ended; ended()
 check("Scan runs just those devices and shows their rows", not tab.running() and tab.summary.text() == "2 devices, 10 checks" and tab.table.topLevelItemCount() == 2, tab.summary.text())
 top = next(tab.table.topLevelItem(i) for i in range(tab.table.topLevelItemCount()) if tab.table.topLevelItem(i).text(0) == "c9300")
-check("the device row says the worst, and the advisory rows sit under it", top.text(2) == "FAIL" and top.text(1) == "6 checks" and ("cisco-sa-iosxe-webui" in top.text(4) or "CVE-2023-20198" in top.text(4))
+check("the device row says the worst, and the advisory rows sit under it", top.text(2) == "FAIL" and top.text(1) == "5 checks" and ("cisco-sa-iosxe-webui" in top.text(4) or "CVE-2023-20198" in top.text(4))
       and {top.child(k).text(1) for k in range(top.childCount())} >= {"Software version", "Known exploited (CISA)", "cisco-sa-dhcp-dos-abc"}, (top.text(1), top.text(2), top.text(4)))
 from ui.results import URL_ROLE, OPEN_TIP
 kids = {top.child(k).text(1): top.child(k) for k in range(top.childCount())}
@@ -411,7 +412,7 @@ check("the PDF is landscape with clickable links to named destinations", b"/Medi
 out2 = os.path.join(SP, "scan.csv"); S.QFileDialog.getSaveFileName = lambda *a, **k: (out2, "")
 tab.export("CSV", "CSV (*.csv)", S.reports.to_csv, False)
 csv_text = open(out2, encoding="utf-8").read()
-check("...and CSV, one line per check with its result", csv_text.startswith("Device,Check,Status,Value,Message") and csv_text.count("\n") == 11 and "edge-fw,CVE-2024-1111,WARN,\"CVSS 7.5, EPSS" in csv_text, csv_text)
+check("...and CSV, one line per check with its result", csv_text.startswith("Device,Check,Status,Value,Message") and csv_text.count("\n") == 9 and "edge-fw,CVE-2024-1111,WARN,\"CVSS 7.5, EPSS" in csv_text, csv_text)
 tab.results = []; tab.last_ran = []; tab.repopulate()
 check("the empty hint says Scan", tab.hint.isVisible() and tab.hint.head.text() == "No scans yet" and tab.hint.sub.text() == "Choose devices and press Scan")
 from ui.results import ResultsTab
