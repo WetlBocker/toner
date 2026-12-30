@@ -945,6 +945,22 @@ b2 = demarc._try_lock(lock_path)
 check("once it lets go, another can", b2 is not None)
 b2.close()
 
+print("== the sender's thread")
+import threading
+begun, went = threading.Event(), []
+class Slow(threading.Thread):                              # the service starts the sender on one thread while another stops the service
+    def start(self):
+        begun.set(); time.sleep(.3); super().start()
+class Threads:                                             # `threading` as core.demarc sees it, with a thread that is slow to start
+    Thread = Slow
+    __getattr__ = lambda self, n: getattr(threading, n)
+demarc.stop(); demarc.threading = Threads(); starter = threading.Thread(target=demarc.apply); starter.start(); begun.wait(5)
+try: demarc.stop()
+except Exception as e: went.append(e)
+starter.join(5); demarc.threading = threading
+check("stopping while it is being started waits for it, and ends it", went == [] and demarc._thread is None and not any(t.name == "demarc" for t in threading.enumerate()), went)
+demarc.stop()
+
 # ================================================================ Settings > Connections > Demarc
 print("== Settings > Connections > Demarc")
 from PySide6.QtWidgets import QApplication

@@ -1062,6 +1062,7 @@ def status_lines(queue=None):
 
 # ---------------------------------------------------------------- the background thread
 _thread = None
+_starting = threading.Lock()              # apply() and stop() come from different threads: a thread is seen once it is started
 _stop = threading.Event()
 _kick = threading.Event()
 
@@ -1092,10 +1093,11 @@ def _run():
 def apply():
     """Start the sender (it waits quietly until Demarc is connected and sending is on)."""
     global _thread
-    if _thread is None or not _thread.is_alive():
-        _stop.clear()
-        _thread = threading.Thread(target=_run, name="demarc", daemon=True)
-        _thread.start()
+    with _starting:
+        if _thread is None or not _thread.is_alive():
+            _stop.clear()
+            _thread = threading.Thread(target=_run, name="demarc", daemon=True)
+            _thread.start()
     kick()
 
 
@@ -1105,8 +1107,12 @@ def kick():
 
 def stop():
     global _thread
-    _stop.set()
+    with _starting:
+        t = _thread
+        _stop.set()
     _kick.set()
-    if _thread is not None:
-        _thread.join(5)
-    _thread = None
+    if t is not None:
+        t.join(5)
+    with _starting:
+        if _thread is t:
+            _thread = None
