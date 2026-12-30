@@ -30,17 +30,18 @@ API_VENDORS = ("fortinet", "paloalto")
 UNIFI = ("unifi", "unifi_network")                 # a console on the network: its device list holds each device's LLDP table
 HOSTS = ("proxmox", "vmware")                      # asked for their virtual machines and the VLANs these use; a vCenter also for the switch port each host is on
 CLOUDS = ("meraki", "mist")                        # asked for their access points' Wi-Fi clients
+OPNSENSE = "opnsense"                              # asked for its networks, and who has which address; for neighbours it needs a plugin
 NOTHING = ("No devices that can report neighbours: set SNMP on a device (its SNMP tab) or a credential profile with SNMP, an SSH login "
-           "on a Cisco, Arista, Juniper, HPE or MikroTik device, or the API key on a Fortinet or Palo Alto firewall.")
+           "on a Cisco, Arista, Juniper, HPE or MikroTik device, or the API key on a Fortinet, Palo Alto or OPNsense firewall.")
 
 
 def devices(hosts=True):
     """The enabled devices that can be asked for neighbours: SNMP settings, an SSH vendor with commands, or an API firewall. `hosts`: and those
-    that are asked only for what they hold: their virtual machines or Wi-Fi clients."""
+    that are asked for something else first: their virtual machines, Wi-Fi clients or networks."""
     out = []
     for d in db.list_devices(enabled_only=True):
         v = d.get("vendor") or ""
-        if profiles.snmp_configured(d) or vendors.is_snmp(v) or v in API_VENDORS or v in UNIFI or hosts and v in HOSTS + CLOUDS:
+        if profiles.snmp_configured(d) or vendors.is_snmp(v) or v in API_VENDORS or v in UNIFI or hosts and v in HOSTS + CLOUDS + (OPNSENSE,):
             out.append(d)
         elif vendors.get(v).get("kind") == "ssh":
             plat = d.get("platform") or vendors.default_platform(v)
@@ -64,6 +65,9 @@ def discover(dev, tables=False):
         return [{"via": "API", "local_up": None, "local_speed": "", **r} for r in rows], [{"device": key, **r} for r in l3]
     if v in CLOUDS and not profiles.snmp_configured(dev):
         return [], [{"device": key, **r} for r in _cloud_rows(dev)]
+    if v == OPNSENSE and not profiles.snmp_configured(dev):
+        rows, l3 = _opnsense_rows(dev, tables)
+        return [{"device": key, "via": "API", "local_up": None, "local_speed": "", **r} for r in rows], [{"device": key, **r} for r in l3]
     if profiles.snmp_configured(dev) or vendors.is_snmp(v):
         creds, port = snmp.credentials_for(dev)
         with snmp.Client(dev["host"], port, creds, timeout=4, retries=1) as c:
@@ -82,6 +86,14 @@ def discover(dev, tables=False):
             except Exception as e:                              # its neighbours were read: they stay
                 more, carried = [], [vlans.row(error=routing.quiet_error(e))]
             rows += [{"via": "API", "local_up": None, "local_speed": "", **r} for r in more]
+        if v == OPNSENSE and profiles.secret(dev):              # its API knows the names of its networks and its DHCP clients; SNMP the ports' speed
+            try:
+                more, better = _opnsense_rows(dev, tables)
+            except Exception as e:
+                more, better = [], [routing.note(f"API not read: {routing.quiet_error(e)}")]
+            rows += [] if rows else [{"via": "API", "local_up": None, "local_speed": "", **r} for r in more]
+            told = {r.get("kind") for r in better if r.get("kind") != "note" and not r.get("error")}
+            l3, carried = [r for r in l3 if r.get("kind") not in told] + [r for r in better if r.get("kind") != "vlans"], [r for r in better if r.get("kind") == "vlans"] or carried
         l3 += carried if any(r["ports"] for r in carried) else _vlans_beside_snmp(dev) or carried
     elif v in API_VENDORS:
         rows, l3 = _api_rows(dev, tables)
@@ -102,6 +114,13 @@ def _host_rows(dev):
     found = []
     carried = vlans.proxmox(drv.data, dev.get("key") or dev["name"], {d["host"]: d["key"] for d in db.list_devices() if d.get("host")}, found)
     return [], carried + found
+
+
+def _opnsense_rows(dev, tables=False):
+    from core import opnsense
+    from drivers import DRIVERS
+    drv = DRIVERS[OPNSENSE](dev, {}, db.runtime_options())
+    return opnsense.read(lambda path: drv.get(path, optional=True), tables)
 
 
 def _cloud_rows(dev):
