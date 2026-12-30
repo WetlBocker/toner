@@ -264,11 +264,12 @@ class DeviceView(QDialog):
         hl = QVBoxLayout(hist)
         hl.setContentsMargins(0, SPACE["gap"], 0, 0)
         self.hist_bar = bar = QHBoxLayout()
+        hl.addLayout(bar)                              # before it is filled: PySide keeps a wrapper for every item a layout holds when it is added,
+        #                                                and the range moves to the Trends tab, which deletes its item (see ui/widgets.py _let_go)
         bar.addWidget(QLabel("Checks"))
         bar.addWidget(self.pick)
         bar.addWidget(self.range)
         bar.addStretch()
-        hl.addLayout(bar)
         hl.addWidget(self.panels, 1)
         self.pick.changed.connect(self.draw)
         self.trends = []                               # the same checks as areas over time, a chart per scale, with the limits as dashed lines
