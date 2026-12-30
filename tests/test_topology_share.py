@@ -89,4 +89,5 @@ n = len(told); menu.actions()[0].trigger()
 check("nothing is said when no file was chosen", len(told) == n)
 tab.shutdown()
 print(f"{ok} passed, {bad} failed")
-_sys.stdout.flush(); _os._exit(1 if bad else 0)
+from _leave import leave
+leave(1 if bad else 0)                                         # os._exit runs PySide's clean-up on Windows, which can crash after the last check
