@@ -151,7 +151,7 @@ print("== on the map")
 CODES.clear()
 topology.remember([{**r, "from": "gate"} for r in run()[0]], [])
 nodes, links = topology.build_graph([{**r, "from": "gate"} for r in run()[0]])
-one = next(l for l in links if "sw1.example.com" in (l["a"], l["b"]))
+one = next(l for l in links if {l["a"], l["b"]} == {"gate", "sw1.example.com"})
 check("its cable to a switch, which is the inventory's", nodes["sw1.example.com"]["inventory"] and topology.roles_for(nodes, [])["gate"] == "firewall", nodes.keys())
 seen = [{"device": "sw1.example.com", "from": "sw1.example.com", "protocol": "LLDP", "local_port": "Gi1/0/1", "remote_name": "gate", "remote_port": "igb1", "remote_desc": "", "remote_addr": ""}]
 _n, links = topology.build_graph(seen)
