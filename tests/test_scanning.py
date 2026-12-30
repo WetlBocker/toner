@@ -356,7 +356,7 @@ import ui.scanning as S
 db.set_setting("scanning_by_device", ["vuln", "hard"])      # the lists by device (tests/test_scan_tabs.py has those by what was found)
 tab = S.ScanningTab(); tab.resize(1000, 600); tab.show(); app.processEvents()
 check("laid out like Results, with its own words", tab.header.title.text() == "Scanning" and tab.run_btn.text() == "Scan" and tab.export_btn.text() == "Export..."
-      and [a.text() for a in tab.export_btn.menu().actions()] == ["CSV", "HTML report", "PDF report"] and not tab.schedule_note.isVisible())
+      and [(a.text(), [f.text() for f in a.menu().actions()]) for a in tab.export_btn.menu().actions()] == [(w, ["CSV", "HTML report", "PDF report"]) for w in ("Vulnerabilities", "Hardening", "Both")] and not tab.schedule_note.isVisible())
 check("it opens on the latest stored scan", tab.stored and tab.summary.text().startswith("Latest scan of 5 devices") and tab.summary.text().endswith("Scan again for fresh ones."), tab.summary.text())
 tab.charts_btn.setChecked(True); tab.resize(1280, 700); app.processEvents(); tab.draw_charts()
 import ui.chartspec as cs_mod

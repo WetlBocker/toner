@@ -5,7 +5,7 @@ device's closed row names one finding only, so on a Cisco device "Hardening: Tel
 
 **What.** Two tabs on the page, Vulnerabilities and Hardening, with the number of devices each has a problem on. One scan fills both. Each
 tab is listed by what was found (the default: each advisory or rule once, its devices under it) or by device, and remembers which. The
-chips, the search box, the filter and Export work on the open tab. Charts and Check CVEs belong to Vulnerabilities.
+chips, the search box and the filter work on the open tab. Export asks which to write: Vulnerabilities, Hardening or Both. Charts and Check CVEs belong to Vulnerabilities.
 
 **Approaches considered.** Joshua picked the first.
 

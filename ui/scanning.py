@@ -23,9 +23,12 @@ from ui.vulntab import band_slices
 from ui.webchart import ChartView
 
 DEVICE_ROLE = Qt.ItemDataRole.UserRole + 3         # on a row under a finding: the device it is about
-# each tab: its name, what one line of it is, the export's title and its file name's word
-TABS = {VULN: ("Vulnerabilities", "vulnerability", "Toner Vulnerability Report", "vulnerability"),
-        HARD: ("Hardening", "rule", "Toner Hardening Report", "hardening")}
+BOTH = "both"
+TABS = {VULN: ("Vulnerabilities", "vulnerability"), HARD: ("Hardening", "rule")}      # each tab: its name, and what one line of it is
+# what Export... can write: its name in the menu, the report's title, the file name's word, and what there is none of when it is empty
+EXPORTS = {VULN: ("Vulnerabilities", "Toner Vulnerability Report", "vulnerability", "vulnerability results"),
+           HARD: ("Hardening", "Toner Hardening Report", "hardening", "hardening results"),
+           BOTH: ("Both", "Toner Scan Report", "scan", "scan results")}
 
 
 class ScanWorker(Thread):
@@ -62,10 +65,13 @@ class ScanningTab(ResultsTab):
         self.group_by.setToolTip("List what was found once with the devices it is on, or list each device with what was found on it")
         self.group_by.currentIndexChanged.connect(self._grouped)
         self.export_btn = QPushButton("Export...")
+        self.export_btn.setToolTip("Writes the vulnerabilities, the hardening or both, for what the search box and the filter leave")
         menu = QMenu(self.export_btn)
+        kinds = {what: menu.addMenu(names[0]) for what, names in EXPORTS.items()}
         for text, pattern, fn, open_after in (("CSV", "CSV (*.csv)", reports.to_csv, False), ("HTML report", "HTML (*.html)", reports.save_html, True),
                                               ("PDF report", "PDF (*.pdf)", reports.save_pdf, True)):
-            menu.addAction(text, lambda _=False, t=text, p=pattern, f=fn, o=open_after: self.export(t, p, f, o))
+            for what, sub in kinds.items():
+                sub.addAction(text, lambda _=False, t=text, p=pattern, f=fn, o=open_after, w=what: self.export(t, p, f, o, w))
         self.export_btn.setMenu(menu)
         self.cve_btn = QPushButton(cvecheck.TITLE)
         self._cve_tip()
@@ -482,9 +488,11 @@ class ScanningTab(ResultsTab):
 
     _held = None
 
-    def _group(self):
-        """The tab's rows, by device. A device the scan has only the other tab's rows of is not listed."""
-        hard = self.tab == HARD
+    def _group(self, what=None):
+        """The rows of a tab (None: the open one, BOTH: all), by device. A device the scan has only the other tab's rows of is not listed."""
+        if what == BOTH:
+            return self._everything()
+        hard = (what or self.tab) == HARD
         kept = {name: (rows, [r for r in rows if reports.is_rule(r.check) == hard]) for name, rows in self._everything().items()}
         return {name: mine for name, (rows, mine) in kept.items() if mine or not rows}
 
@@ -494,7 +502,7 @@ class ScanningTab(ResultsTab):
         return {name: [next(marked) for _ in rows] for name, rows in groups.items()}
 
     def _rows_for_mode(self, rows):
-        if self.status_mode() == 4 and self.tab == HARD and rows and reports.hard_state(rows) == "N/A":
+        if self.status_mode() == 4 and rows and all(reports.is_rule(r.check) for r in rows) and reports.hard_state(rows) == "N/A":
             return False, rows                          # no rule of it could be told: not known to be healthy
         return super()._rows_for_mode(rows)
 
@@ -545,26 +553,29 @@ class ScanningTab(ResultsTab):
     def _save(self):
         db.save_scan(self.ran)
 
-    def shown_rows(self):
-        """The tab's rows, device by device, worst first: what an export holds, however the list is grouped."""
+    def shown_rows(self, what=None):
+        """A tab's rows (None: the open one, BOTH: all), device by device, worst first: what an export holds, however the list is grouped."""
         out = []
-        for rows in self._searched(self._group()).values():
-            for r in self._rows_for(rows)[1]:
+        for rows in self._searched(self._group(what)).values():
+            include, listed = self._rows_for(rows)
+            for r in listed if include else ():
                 copy = type(r)(**{**r.__dict__, "device": db.label_org(r.device)})
                 copy.url = self.link_for(r)                        # the report links an advisory id to its page
                 out.append(copy)
         return out
 
-    def export(self, title, pattern, fn, open_after):
-        rows = self.shown_rows()
+    def export(self, title, pattern, fn, open_after, what=None):
+        """Write what Export... was asked for (None: the open tab)."""
+        _name, heading, word, none = EXPORTS[what or self.tab]
+        rows = self.shown_rows(what)
         if not rows:
-            toast(self, "No scan results to export. Scan some devices first.")
+            toast(self, f"No {none} are shown. Clear the search and the filter." if self.results else "No scan results to export. Scan some devices first.")
             return
         ext = pattern.split("*")[-1].rstrip(")")
         folder = db.get_setting("report_folder")
-        start = os.path.join(folder, f"{brand.file_word()}-{TABS[self.tab][3]}-{datetime.now():%Y-%m-%d_%H%M}{ext}") if folder and os.path.isdir(folder) else ""
+        start = os.path.join(folder, f"{brand.file_word()}-{word}-{datetime.now():%Y-%m-%d_%H%M}{ext}") if folder and os.path.isdir(folder) else ""
         path, _ = QFileDialog.getSaveFileName(self, title, start, pattern)
         if path:
-            fn(rows, path, scope=db.org_name(db.home()), title=TABS[self.tab][2], kind=reports.SCAN)
+            fn(rows, path, scope=db.org_name(db.home()), title=heading, kind=reports.SCAN)
             if open_after:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(path))
