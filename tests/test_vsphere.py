@@ -4,7 +4,8 @@
 import os as _os, sys as _sys, tempfile as _tmp
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _os.environ.setdefault("SP", _tmp.mkdtemp(prefix="netcheck_test_"))
-import os, re, threading, time
+import os, threading, time
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, HTTPServer
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "vsphere%d.db" % int(time.time())); os.environ["APPDATA"] = os.path.join(SP, "roamingvsphere%d" % int(time.time()))
 from core import db
@@ -50,7 +51,8 @@ class VCenter(BaseHTTPRequestHandler):
     def do_GET(self): self.say(VERSIONS[0], 200 if VERSIONS[0] else 404)
     def do_POST(self):
         said = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        method = re.search(r"<soapenv:Body><(\w+) ", said).group(1)
+        asks = ET.fromstring(said)[0][0]                              # it has to be XML: a password with < in it too
+        method, what = asks.tag.split("}")[1], lambda tag: next(x.text for x in asks if x.tag.endswith("}" + tag))
         CALLS.append((method, said, self.headers.get("SOAPAction"), self.headers.get("Cookie") or ""))
         fault = lambda what, kind="x": self.say(ENV % f'<soapenv:Fault><faultcode>ServerFaultCode</faultcode><faultstring>{what}</faultstring><detail><{kind}Fault xmlns="urn:vim25" xsi:type="{kind}"/></detail></soapenv:Fault>', 500)
         back = lambda body, **k: self.say(ENV % f'<{method}Response xmlns="urn:vim25">{body}</{method}Response>', **k)
@@ -58,13 +60,13 @@ class VCenter(BaseHTTPRequestHandler):
         if method == "RetrieveServiceContent": return back('<returnval><rootFolder type="Folder">group-d1</rootFolder><propertyCollector type="PropertyCollector">propertyCollector</propertyCollector><viewManager type="ViewManager">ViewManager</viewManager><sessionManager type="SessionManager">SessionManager</sessionManager></returnval>')
         if method == "Login": return back("<returnval><key>s</key></returnval>", cookie="vmware_soap_session=abc; Path=/; HttpOnly")
         if "vmware_soap_session" not in (self.headers.get("Cookie") or ""): return fault("The session is not authenticated.", "NotAuthenticated")
-        if method == "CreateContainerView": return back(f'<returnval type="ContainerView">view-{re.search("<type>(.*?)</type>", said).group(1)}</returnval>')
+        if method == "CreateContainerView": return back(f'<returnval type="ContainerView">view-{what("type")}</returnval>')
         if method == "RetrievePropertiesEx":
             if "view-HostSystem" in said: return back(f"<returnval><token>1</token>{H1}</returnval>")
             if "view-DistributedVirtualPortgroup" in said: return back(f"<returnval>{''.join(GROUPS)}</returnval>")
             return back('<returnval><objects><obj type="VmwareDistributedVirtualSwitch">dvs-1</obj><propSet><name>uuid</name><val>50 11</val></propSet></objects></returnval>')
         if method == "ContinueRetrievePropertiesEx": return back(f"<returnval>{H2}{H3}</returnval>")
-        if method == "QueryNetworkHint": return back(HINT.get(re.search(r"<_this[^>]*>(.*?)</_this>", said).group(1), ""))
+        if method == "QueryNetworkHint": return back(HINT.get(what("_this"), ""))
         back("")
 srv = HTTPServer(("127.0.0.1", 0), VCenter); threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_port}"
