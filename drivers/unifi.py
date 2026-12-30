@@ -1,4 +1,4 @@
-from core import proxy, display, tlsverify
+from core import proxy, display, quiet, tlsverify
 import requests
 from .base import AuthRejected, Driver, OK, WARN, FAIL, grade, grade_low
 
@@ -34,6 +34,43 @@ def own_device(devices, host):
     gws = [d for d in devices if str(d.get("type") or "").lower() in ("ugw", "udm", "uxg")]
     return here[0] if here else gws[0] if len(gws) == 1 else None
 
+
+def listed(names):
+    return ", ".join(names[:6]) + (f" (+{len(names) - 6} more)" if len(names) > 6 else "")
+
+
+_PART_TYPES = {"lan": ("usw",), "wlan": ("uap",), "wan": ("ugw", "udm", "uxg")}      # the devices each part of a site's health is about
+
+
+def devices_down(part, h, devices):
+    """Why UniFi rates the LAN, the Wi-Fi or the internet of a site badly: its devices of that kind that are not connected, by name, else
+    how many UniFi counts. '' when neither says."""
+    down = [f"{d.get('name') or d.get('mac') or '?'} ({STATES.get(d.get('state'), d.get('state'))})" for d in devices
+            if str(d.get("type") or "").lower() in _PART_TYPES.get(part, ()) and d.get("state") != 1]
+    n = h.get("num_disconnected")
+    return listed(down) or (f"{n} disconnected" if n else "")
+
+
+def vpns_down(h, read_networks, read_connections):
+    """Why UniFi rates a site's VPN badly: its tunnels and VPN clients that are not connected, by name. The list of connections has an entry for
+    each one that is up or coming up, by the id of its network; one that is not in it is down. What can't be read or matched leaves the
+    two numbers UniFi gives with the rating. Of the networks only these fields are read: the list also holds VPN keys."""
+    try:
+        vpns = {str(n["_id"]): str(n.get("name") or "VPN without a name") for n in read_networks()
+                if n.get("purpose") in ("site-vpn", "vpn-client") and n.get("enabled") is not False}
+        state = {str(c["network_id"]): str(c.get("status") or "").lower() for c in read_connections()["connections"]} if vpns else {}
+    except Exception:                                    # an older console, or an account that may not see them
+        quiet.ignored()
+        vpns = {}
+    down = [f"{name} ({state.get(i) or 'not connected'})" for i, name in vpns.items() if state.get(i) != "connected"]
+    if down:
+        return listed(down)
+    if vpns:
+        return "every VPN is connected, so UniFi's rating may be wrong"
+    up, off = h.get("site_to_site_num_active"), h.get("site_to_site_num_inactive")
+    return f"site-to-site VPNs: {up or 0} up, {off} down" if off else ""
+
+
 class UnifiDriver(Driver):
     def run(self):
         d = self.dev
@@ -45,10 +82,13 @@ class UnifiDriver(Driver):
         # requests lets REQUESTS_CA_BUNDLE (core/trust.py sets it) override a session's verify=False, so each call carries the flag itself
         sign_in(s, base, d["username"], self.password, timeout, verify)
 
-        def get(url):
+        def read(url):
             resp = s.get(url, timeout=timeout, verify=verify)
             resp.raise_for_status()
-            return resp.json()["data"]
+            return resp.json()
+
+        def get(url):
+            return read(url)["data"]
 
         # The API path needs the site's internal name; accept the display name too.
         want = (d.get("site") or "default").strip()
@@ -69,7 +109,13 @@ class UnifiDriver(Driver):
         out = []
         for h in health if self.enabled("site health") else []:
             ok = h.get("status") in ("ok", "unknown")
-            out.append(self.result(f"site {h['subsystem']}", OK if ok else WARN, h.get("status", "?")))
+            part, why = h["subsystem"], ""
+            if not ok and part == "vpn":                 # asked for only now: a healthy site costs the console no more calls
+                why = vpns_down(h, lambda: get(f"{api}/rest/networkconf"),
+                                lambda: read(f"{base}/proxy/network/v2/api/site/{match['name']}/vpn/connections"))
+            elif not ok:
+                why = devices_down(part, h, devices)
+            out.append(self.result(f"site {part}", OK if ok else WARN, h.get("status", "?"), why))
         own = own_device(devices, d.get("host"))
         for dev in devices:
             self.safe(out, "device", lambda dev=dev: self.check_device(dev, dev is own))

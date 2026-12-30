@@ -398,6 +398,8 @@ Proxies and jump hosts do not apply to Windows devices.
 Add a device with vendor *UniFi* and pick **How to monitor**:
 
 - **Console login**: user name and password; also covers port errors, uplinks and channel utilisation.
+  *Site LAN*, *Site WLAN*, *Site WAN*, *Site WWW* and *Site VPN* are UniFi's own ratings of the site; for one that is not ok, Toner
+  names the devices or VPNs that are not connected, where UniFi says so.
 - **Network API**, **Protect API**: an API key made on the console (developer.ui.com says to create keys at unifi.ui.com). The Site
   field picks a Network site (`default`, a name, or `*` for all). A console running both gets two devices.
 - **Site Manager in the cloud**: one key reads every console and site on the account through api.ui.com; the Site field can narrow it.
