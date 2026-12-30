@@ -181,6 +181,19 @@ gate.clear(); inside.clear(); S.start(now=LATER); inside.wait(5)
 threading.Timer(.3, gate.set).start()
 check("closing Toner ends it, and Global's report cut short is still due", S.stop(10) and last(0) == LONG and S._left("trend") == [], (last(0), last(acme)))
 trends.make = real; S._stopping.clear()
+begun, went = threading.Event(), []
+class Slow(threading.Thread):                              # the service starts the look on one thread while another stops the service
+    def start(self):
+        begun.set(); time.sleep(.3); super().start()
+class Threads:                                             # `threading` as schedreports sees it, with a thread that is slow to start
+    Thread = Slow
+    __getattr__ = lambda self, n: getattr(threading, n)
+S.threading = Threads(); starter = threading.Thread(target=S.start, kwargs={"now": LATER}); starter.start(); begun.wait(5)
+try: went.append(S.stop(10))
+except Exception as e: went.append(e)
+starter.join(5); S.threading = threading
+check("stopping while the look is being started waits for it", went == [True] and S._stopping.is_set() and not S._thread.is_alive(), went)
+S.wait(20); S._stopping.clear()
 real_gather = globalreports.gather
 def removed(*a, **k):
     orgs.remove(cold); return real_gather(*a, **k)

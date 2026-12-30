@@ -20,6 +20,7 @@ _one = threading.Lock()                      # one look at a time in this progra
 _again = {}                                  # (the data, report, organization) -> not before
 _stopping = threading.Event()
 _thread = None
+_starting = threading.Lock()                 # start() and stop() come from different threads: a thread is seen once it is started
 
 
 def _left(report):
@@ -123,21 +124,25 @@ def run(now=None, scans=lambda: True, said=None, who=None):
 def start(**kw):
     """run() on a thread, unless one is still at it."""
     global _thread
-    if _thread is not None and _thread.is_alive():
-        return
-    _stopping.clear()
-    _thread = threading.Thread(target=run, kwargs=kw, daemon=True, name="toner-reports")
-    _thread.start()
+    with _starting:
+        if _thread is not None and _thread.is_alive():
+            return
+        _stopping.clear()
+        _thread = threading.Thread(target=run, kwargs=kw, daemon=True, name="toner-reports")
+        _thread.start()
 
 
 def wait(seconds=60):
     """Until the thread is done. True when it is."""
-    if _thread is not None:
-        _thread.join(seconds)
-    return _thread is None or not _thread.is_alive()
+    with _starting:
+        t = _thread
+    if t is not None:
+        t.join(seconds)
+    return t is None or not t.is_alive()
 
 
 def stop(seconds=5):
     """Toner closes: the report being made is finished if that is quick, and the rest wait for the next start."""
-    _stopping.set()
+    with _starting:
+        _stopping.set()
     return wait(seconds)
