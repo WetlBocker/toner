@@ -7,6 +7,7 @@ import os, sys, time
 SP = os.environ["SP"]; os.environ["NETCHECK_DB"] = os.path.join(SP, "volume%d.db" % int(time.time())); os.environ["APPDATA"] = SP
 from core import db
 db.init()
+db.set_setting("scanning_by_device", ["vuln", "hard"])      # the lists by device (tests/test_scan_tabs.py has those by what was found)
 from PySide6.QtWidgets import QApplication
 app = QApplication([])
 from drivers.base import Result
@@ -108,11 +109,12 @@ unknown = lambda name: [Result(name, "Software version", "N/A", "Microsoft Windo
                         Result(name, "Hardening: Guest account enabled", "N/A", "", "x"), Result(name, "Hardening: SMBv1 on", "OK", "", "not found")]
 tab, names, _ = filled("unknown", 1, "windows", unknown)
 top = tab.table.topLevelItem(0)
-kids = [top.child(i).text(1) for i in range(top.childCount())]
 check("the device row reads N/A and gives the version row's message, not 'all OK'", top.text(2) == "N/A" and top.text(4) == MSG, (top.text(2), top.text(4)))
-check("the version row stays in view; only the hardening N/A rows are folded", "Software version" in kids and "2 checks do not apply" in kids and len(kids) == 3, kids)
+check("...which is all this tab has on it", top.text(1) == "Software version" and top.childCount() == 0, top.text(1))
+tab.show_tab("hard"); top = tab.table.topLevelItem(0)
 bundle = next(top.child(i) for i in range(top.childCount()) if top.child(i).text(1).endswith("do not apply"))
-check("...and the bundle does not hold it", [bundle.child(i).text(1) for i in range(bundle.childCount())] == ["Hardening: Guest account enabled", "Hardening: UAC off"] or bundle.childCount() == 2 and "Software version" not in [bundle.child(i).text(1) for i in range(bundle.childCount())])
+check("the hardening N/A rows are folded, on their own tab", top.childCount() == 2 and sorted(bundle.child(i).text(1) for i in range(bundle.childCount())) == ["Guest account enabled", "UAC off"])
+tab.show_tab("vuln")
 tab.status_mode = lambda: 4
 check("Healthy devices leaves it out", tab._rows_for_mode(tab._group()[names[0]]) == (False, tab._group()[names[0]]))
 ok_rows = [Result("h", "Software version", "OK", "7.2.5", "m"), Result("h", "Known exploited (CISA)", "OK", "", "m")]

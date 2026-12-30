@@ -104,15 +104,17 @@ print("== the Scanning page")
 from ui import acceptfinding
 from ui.scanning import ScanningTab
 from ui.results import ROLE
+db.set_setting("scanning_by_device", ["vuln", "hard"]); db.set_setting("scanning_tab", "hard")      # the lists by device (tests/test_scan_tabs.py has those by what was found)
 page = ScanningTab(); page.resize(1200, 700); page.show(); page.load_stored(anyway=True); app.processEvents()
 def item(check_name, name="SW2"):
     top = next(page.table.topLevelItem(i) for i in range(page.table.topLevelItemCount()) if page.table.topLevelItem(i).text(0) == name)
-    return next(top.child(i) for i in range(top.childCount()) if top.child(i).text(1) == check_name)
+    return next(top.child(i) for i in range(top.childCount()) if top.child(i).text(1) == check_name.removeprefix("Hardening: "))
 def menu(it):
     m = QMenu(page); page._more_menu(m, it); return {a.text(): a for a in m.actions() if a.text()}
 page.table.expandAll()
 check("a finding's menu offers it", list(menu(item(TELNET))) == ["Accept this finding..."] and menu(item(TELNET))["Accept this finding..."].isEnabled())
-check("a kept rule's does not", menu(item(NTP)) == {} and menu(item("Software version")) == {})
+check("a kept rule's does not", menu(item(NTP)) == {})
+page.show_tab("vuln"); check("...nor anything on the other tab", all(menu(page.table.topLevelItem(i)) == {} for i in range(page.table.topLevelItemCount()))); page.show_tab("hard"); page.table.expandAll()
 perms.allowed = lambda key: False
 check("...nor is it on offer to who may not", not menu(item(TELNET))["Accept this finding..."].isEnabled()); perms.allowed = keep
 dlg = acceptfinding.AcceptDialog(page._findings(item(TELNET))[0], page)

@@ -185,7 +185,7 @@ class Main(QMainWindow):
         self.inventory.run_checks.connect(self.results.run_devices)
         self.inventory.tool_requested.connect(self.open_tool)                # right-click > Open in Tools
         self.dashboard.tool_requested.connect(self.open_tool)        # right-click > Run Checks (progress in the status bar)
-        self.inventory.scan_vulns.connect(lambda keys: (self.go("Scanning"), self.scanning.run_devices(keys)))
+        self.inventory.scan_vulns.connect(lambda keys: (self.go("Scanning"), self.scanning.scan_devices(keys)))
         self.scanning.open_device.connect(self.open_device_by_name)
         self.inventory.open_agent_settings.connect(self.open_agent_settings)
         self.results.open_device.connect(self.open_device_by_name)
