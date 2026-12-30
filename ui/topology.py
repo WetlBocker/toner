@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
                                QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import db, l3map, macs, perms, periods, toprates, topodraw, topology, vlans
+from core import db, guests, l3map, macs, perms, periods, toprates, topodraw, topology, vlans
 from core.threads import Thread
 from ui import icons, theme, viewonly
 from ui import status as st
@@ -163,6 +163,15 @@ def _glyph(role):
     elif role == "server":
         for y in (-9, -2, 5):
             p.addRect(QRectF(-9, y, 18, 5))
+    elif role == "vm":                                                 # a screen inside a screen: a computer that is in another
+        p.addRect(QRectF(-10, -9, 20, 15))
+        p.addRect(QRectF(-5, -5.5, 10, 8))
+        p.moveTo(0, 6); p.lineTo(0, 9.5); p.moveTo(-5, 9.5); p.lineTo(5, 9.5)
+    elif role == "client":                                             # a phone, and the waves it is on
+        p.addRoundedRect(QRectF(-9, -9, 10, 18), 2, 2)
+        p.moveTo(-5.5, 6); p.lineTo(-2.5, 6)
+        p.moveTo(4, -4); p.quadTo(7, 0, 4, 4)
+        p.moveTo(7, -7); p.quadTo(12.5, 0, 7, 7)
     elif role in ("network", "remote"):                                # one line that devices hang from
         p.moveTo(-10, 0); p.lineTo(10, 0)
         for x, y in ((-6, -7), (5, -7), (0, 7)):
@@ -287,6 +296,9 @@ class EdgeItem(QGraphicsItem):
             return l["label"], l["far"]
         if self.layer == "l3":
             return l.get("protocol", "") + (f" AS {l['as']}" if l.get("as") else "") + (f", {l['state']}" if l.get("state") else ""), ""
+        if l.get("guest"):                                             # a bridge, a port group or a Wi-Fi name, as it is written
+            said = l["a_port"]
+            return (said if len(said) < 24 else said[:22] + "…"), ""
         if l.get("wireless") and not (l.get("a_port") and l.get("b_port")):
             return "wireless", ""
         return tuple(self._port(l.get(f"{s}_port") or "") + self._number(l.get(f"{s}_vlans")) for s in "ab")
@@ -640,7 +652,9 @@ class MapView(QGraphicsView):
             dev = devs.get(name)
             sub = (dev.get("platform") or dev.get("details") or "") if opts.get("show_platform") and dev else ""
             if not sub and opts.get("show_ip", True):
-                sub = (dev.get("host") if dev else info.get("addr") or mac) or ""
+                sub = (dev.get("host") if dev else info.get("addr") or ("" if info.get("sub") else mac)) or ""
+            if info.get("sub"):                                    # a virtual machine's VLAN, and whether it is off
+                sub = ", ".join(x for x in (sub, info["sub"]) if x)
             out[name] = (caption, sub if sub != caption else "")
         return out
 
@@ -676,7 +690,7 @@ class MapView(QGraphicsView):
                          f"{db.label(name)}\n{topology.ROLE_NAMES.get(roles.get(name, 'unknown'))}" + (f"\n{info['addr']}" if info.get("addr") else "")
                          + ("" if info.get("inventory") else "\nnot in the inventory") + "\nClick for details, double-click to open, right-click for actions")
             n.tip = n.toolTip()
-            if info.get("by_mac"):
+            if info.get("by_mac") or info.get("guest") or info.get("guests"):
                 n.words = " ".join(f"{x['name']} {x['addr']} {x['mac']} {x['maker']} {db.label(x['is'])}" for x in info.get("seen") or ()) or " ".join(sorted(info["names"]))
             sc.addItem(n)
             self.boxes[name] = n
@@ -779,7 +793,7 @@ def link_tip(l, layer, nodes=None):
     elif layer == "l3":
         lines = [f"{a}  <->  {b}", l.get("protocol", "") + (f", AS {l['as']}" if l.get("as") else ""), l.get("state", "")]
     else:
-        lines = [f"{a} {l.get('a_port', '')}  <->  {b} {l.get('b_port', '')}", "seen by MAC address" if l.get("mac") else ", ".join(sorted(l.get("protocols") or [])), l.get("speed", ""),
+        lines = [f"{a} {l.get('a_port', '')}  <->  {b} {l.get('b_port', '')}", "seen by MAC address" if l.get("mac") else "runs on this host" if l.get("guest") == "vm" else ", ".join(sorted(l.get("protocols") or [])), l.get("speed", ""),
                  "wireless" if l.get("wireless") else ""]
     if l.get("channel"):
         lines.append(f"Port-Channel: {l.get('count', 1)} member{'s' if l.get('count', 1) != 1 else ''} (click the line to see them)")
@@ -787,7 +801,7 @@ def link_tip(l, layer, nodes=None):
         lines.append(f"{l['count']} links merged")
     if l.get("kept"):
         lines.append(f"not checked since {l['kept'][:16]}")
-    elif not l.get("both") and not l.get("group_link") and not l.get("mac") and l.get("change") != "gone":
+    elif not l.get("both") and not l.get("group_link") and not l.get("mac") and not l.get("guest") and l.get("change") != "gone":
         lines.append("the other end is a device Toner can't ask" if l.get("unasked") else "seen from one end only")
     if l.get("down"):
         lines.append("a port is down" if layer == "l2" else "the adjacency is down")
@@ -882,7 +896,8 @@ class DetailCard(QFrame):
 
     def show_node(self, name, info, role, facts, links, actions, nodes=None):
         self.title.setText(topology.caption(name, info, False)[0] if not info.get("group") or info.get("many") else name.split(" » ", 1)[1])
-        self.role.setText("Seen by MAC address, often behind a switch that announces nothing" if info.get("many") else
+        self.role.setText(f"{'Virtual machines' if info['guests'] == 'vm' else 'Wi-Fi clients'} on {topology.label_of(links[0]['a'], nodes or {}) if links else ''}" if info.get("guests") else
+                          "Seen by MAC address, often behind a switch that announces nothing" if info.get("many") else
                           topology.ROLE_NAMES.get(role, "Device") + ("" if info.get("inventory") or info.get("net") else ", not in the inventory"))
         self._facts(facts)
         self.links_head.show()
@@ -958,6 +973,7 @@ class TopologyTab(QWidget):
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3, self.roles = {}, [], {}, [], {}
         self.by_arp = []                                               # (router, interface, device) of those that no switch port explains
+        self.guests = []                                               # the hosts and access points with what hangs on them (core/guests.py)
         self.by_mac = ({}, [])                                         # the tiles and links that core/macs.py adds to the Layer 2 map
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
         self.selected = {"l2": None, "l3": None}
@@ -1041,6 +1057,11 @@ class TopologyTab(QWidget):
                 box.setToolTip(tip)
             rl.addWidget(box)
         rl.addWidget(self.show_macs)
+        self.show_vms, self.show_wifi = QCheckBox("Virtual machines"), QCheckBox("Wi-Fi clients")
+        self.show_vms.setToolTip("The virtual machines and containers of each Proxmox node and vCenter host, each with its VLAN")
+        self.show_wifi.setToolTip("The devices on Wi-Fi under their access point, by Wi-Fi name: from UniFi, Meraki, Mist, FortiGate, MikroTik, and Cisco, Aruba and Ruckus controllers")
+        for box in (self.show_vms, self.show_wifi):
+            rl.addWidget(box)
         rl.addSpacing(6)
         rl.addWidget(_heading("Checks"))
         tiles = QHBoxLayout()
@@ -1176,6 +1197,8 @@ class TopologyTab(QWidget):
         for box in (self.show_ip, self.show_platform, self.merge, self.short_ports, self.drop_domain, self.show_nets):
             box.toggled.connect(lambda _on: self.redraw())
         self.show_macs.clicked.connect(self._macs_ticked)
+        for box, key in ((self.show_vms, "topology_vms"), (self.show_wifi, "topology_wifi")):
+            box.clicked.connect(lambda on, key=key: (db.set_setting(key, on), self.redraw()))
         self.csv_btn.clicked.connect(self.download_csv)
         self.oneway_list.itemClicked.connect(lambda it: (self.find.setText(it.data(Qt.ItemDataRole.UserRole) or ""), self.tab_l2.setChecked(True)))
         self.vlan_list.itemClicked.connect(self._show_mismatch)
@@ -1208,6 +1231,8 @@ class TopologyTab(QWidget):
         self.auto.setCurrentIndex(max(0, self.auto.findData(db.get_setting("topology_schedule"))))
         self.auto_alert.setChecked(bool(db.get_setting("topology_alert")))
         self.show_macs.setChecked(bool(db.get_setting("topology_macs")))
+        self.show_vms.setChecked(bool(db.get_setting("topology_vms")))
+        self.show_wifi.setChecked(bool(db.get_setting("topology_wifi")))
         for w in (self.auto, self.auto_alert):
             viewonly.gate(w, perms.allowed("settings:Checks"))
         viewonly.gate(self.show_macs)                             # (ticking it may start a discovery)
@@ -1288,7 +1313,7 @@ class TopologyTab(QWidget):
     def reset_view(self):
         """Another organization was picked: its own last discovery, or nothing."""
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
-        self.nodes, self.links, self.nodes3, self.links3, self.by_mac, self.by_arp = {}, [], {}, [], ({}, []), []
+        self.nodes, self.links, self.nodes3, self.links3, self.by_mac, self.by_arp, self.guests = {}, [], {}, [], ({}, []), [], []
         self._blank()
         self._list_routers()
         self._list_vlans()
@@ -1404,7 +1429,9 @@ class TopologyTab(QWidget):
         self.nodes3, self.links3 = nodes3, links3
         self._list_routers()
         self.by_mac, self.by_arp = macs.add(nodes, links, l3), macs.by_arp(nodes, links, l3)
-        self.roles = topology.roles_for({**nodes3, **self.by_mac[0], **nodes}, rows)
+        self.guests = guests.find(l3, {**self.by_mac[0], **nodes}, links, rows)
+        held = {n: {"inventory": True} for r in self.guests for n in (r["device"], *(g["is"] for g in r["guests"])) if n in {d["key"] for d in db.list_devices()}}
+        self.roles = topology.roles_for({**held, **nodes3, **self.by_mac[0], **nodes}, rows)
         self.roles.update({n: topology.role_of(info["said"], info["maker"]) for n, info in self.by_mac[0].items() if info.get("said") is not None and not info["inventory"]})
         everyone = {**self.by_mac[0], **nodes}
         for some in (self.links, self.by_mac[1]):
@@ -1483,7 +1510,8 @@ class TopologyTab(QWidget):
         if keep is not None:
             links = [l for l in links if l["a"] in keep or l["b"] in keep]
         nodes = {n: info for n, info in self.nodes.items() if any(n in (l["a"], l["b"]) for l in links)}
-        nodes, links = topology.group_endpoints(nodes, links, self.roles, o["endpoints"])
+        kinds = self._guest_kinds()
+        nodes, links = topology.group_endpoints(nodes, links, self.roles, o["endpoints"], {r["device"] for r in self.guests if r["of"] in kinds})
         for l in links:
             if l["b"] in nodes and nodes[l["b"]].get("group"):
                 l["group_link"] = True
@@ -1497,7 +1525,14 @@ class TopologyTab(QWidget):
                 lines = [l for l in lines if l["a"] in keep or l["b"] in keep]
             nodes = {**{n: more[n] for l in lines for n in (l["a"], l["b"])}, **nodes}
             links = links + lines
-        return nodes, links
+        known = {**self.by_mac[0], **self.nodes}
+        more, lines = guests.draw(self.guests, nodes, o["endpoints"], kinds, keep)
+        nodes = {**nodes, **{n: known.get(n) or info for n, info in more.items()}}
+        return nodes, links + lines
+
+    def _guest_kinds(self):
+        """Which of virtual machines and Wi-Fi clients are on the map. Their host alone says them, so they are not among the links seen from both ends."""
+        return [k for k, box in (("vm", self.show_vms), ("wifi", self.show_wifi)) if box.isChecked()] if self.seen.value() != "both" else []
 
     def _arp_shown(self):
         """The devices that only an ARP table has, for the Links table: no switch said their port, so the map has no place for them."""
@@ -1505,7 +1540,9 @@ class TopologyTab(QWidget):
         if not self.show_macs.isChecked() or o["seen"] != "all":
             return []
         keep = {d["key"] for d in shown_devices([d for d in db.list_devices()], SearchBox("x"), self.funnel)} if self.funnel.active() else None
-        return [(d, face, x) for d, face, x in self.by_arp if (keep is None or d in keep) and (x["is"] or o["endpoints"] != "hide")]
+        kinds = self._guest_kinds()
+        shown = {m for r in self.guests if r["of"] in kinds for g in r["guests"] for m in g["macs"]} if o["endpoints"] != "hide" else set()
+        return [(d, face, x) for d, face, x in self.by_arp if x["mac"] not in shown and (keep is None or d in keep) and (x["is"] or o["endpoints"] != "hide")]
 
     def _filtered_l3(self):
         o = self.opts()
@@ -1514,7 +1551,7 @@ class TopologyTab(QWidget):
         return nodes, links
 
     def redraw(self):
-        if not (self.nodes or self.nodes3 or self.by_mac[0] or self.by_arp):
+        if not (self.nodes or self.nodes3 or self.by_mac[0] or self.by_arp or self.guests):
             self.drawn = {"l2": ({}, []), "l3": ({}, [])}
             self._blank()
             self._legends()
@@ -1526,8 +1563,8 @@ class TopologyTab(QWidget):
         roles = dict(self.roles)
         for layer, view, (nodes, links) in (("l2", self.l2, self._filtered_l2()), ("l3", self.l3, self._filtered_l3())):
             for n, info in nodes.items():
-                if info.get("group"):
-                    roles[n] = info["role"]
+                if info.get("group") or n not in roles and info.get("role"):
+                    roles[n] = self.roles[n] = info["role"]
             fixed, columns = topology.positions(layer), {}
             if o["layout"] == "tiers":
                 widths = {n: text_width(*two) for n, two in view.texts(nodes, o).items()}
@@ -1599,7 +1636,7 @@ class TopologyTab(QWidget):
 
     def _stats(self):
         nodes, links = self.drawn["l2"]
-        live = [l for l in links if l["change"] != "gone" and not l.get("mac")]
+        live = [l for l in links if l["change"] != "gone" and not l.get("mac") and not l.get("guest")]
         seen = sum(nodes[l["b"]].get("count") or 1 for l in links if l.get("mac"))
         arp = self._arp_shown()
         oneway = [l for l in live if l.get("oneway") and not l.get("kept")]
@@ -1630,8 +1667,16 @@ class TopologyTab(QWidget):
                 parts.append(f"{len(arp)} more only in an ARP table, in the Links table" + (f" ({left} are not listed: {macs.KEEP_ARP} for each interface at most)" if left else ""))
             if failed:
                 parts.append("MAC address table not read: " + "; ".join(failed[:5]))
+        held = {k: [l for l in links if l.get("guest") == k] for k in guests.KINDS}
+        count = lambda ls: sum(nodes[l["b"]].get("count") or 1 if nodes[l["b"]].get("guests") else 1 for l in ls)
+        for k, one, many, host, hosts in (("vm", "virtual machine", "virtual machines", "host", "hosts"), ("wifi", "Wi-Fi client", "Wi-Fi clients", "access point", "access points")):
+            if held[k]:
+                n, m = count(held[k]), len({l["a"] for l in held[k]})
+                parts.append(f"{n} {one if n == 1 else many} on {m} {host if m == 1 else hosts}")
+        if self.show_wifi.isChecked() and self.at and not held["wifi"]:
+            parts.append("No Wi-Fi clients were read: discover again, or see an access point's or controller's card")
         self.changes_line.setText(". ".join(parts) + ("." if parts else ""))
-        cabled = {n for l in links if not l.get("mac") for n in (l["a"], l["b"])}
+        cabled = {n for l in links if not l.get("mac") and not l.get("guest") for n in (l["a"], l["b"])}
         msg = (f"{self.at[:16]}: " if self.at else "") + f"{len(live)} link(s) between {len(cabled)} device(s)" + (f", {len(live3)} routing adjacencies" if live3 else "") + (f", {nets} network(s)" if nets else "") + "."
         errors = getattr(self, "errors", {}) or {}
         if errors:
@@ -1644,18 +1689,24 @@ class TopologyTab(QWidget):
             self.oneway_list.addItem(it)
         self.oneway_list.setVisible(bool(oneway))
         self._vlan_checks([l for l in links if l["change"] != "gone"])
-        self.tab_links.setText(f"Links  {len(live) + len(live3) + seen + len(arp)}")
+        self.tab_links.setText(f"Links  {len(live) + len(live3) + seen + len(arp) + sum(len(nodes[l['b']].get('seen') or [0]) if nodes[l['b']].get('guests') else 1 for ls in held.values() for l in ls)}")
 
     def _table_rows(self):
         out = []
         host = {d["key"]: d.get("host") or "" for d in db.list_devices()}                              # as on the map: the inventory's address first
-        who = lambda x: (db.label(x["is"]) if x["is"] else topology.label_of(x["mac"], {x["mac"]: {"said": x["name"], "maker": x["maker"]}}), host.get(x["is"]) or x["addr"])
+        who = lambda x: (db.label(x["is"]) if x["is"] else x["name"] if not x["mac"] else topology.label_of(x["mac"], {x["mac"]: {"said": x["name"], "maker": x["maker"]}}), host.get(x["is"]) or x["addr"])
         carried = lambda l: (vlans.words(l.get("a_vlans")), vlans.words(l.get("b_vlans")), "; ".join(l.get("mismatch") or ()))
         for layer, (nodes, links) in (("Layer 2", self.drawn["l2"]), ("Layer 3", self.drawn["l3"])):
             for l in links:
                 if l.get("group_link") or l.get("net"):                # a network's lines are its own card's, and in the Routes table
                     continue
                 far = (topology.label_of(l["b"], nodes), host.get(l["b"]) or (nodes.get(l["b"]) or {}).get("addr") or "")
+                if l.get("guest"):
+                    for x in nodes[l["b"]].get("seen") or [None]:
+                        g = x["guest"] if x else nodes[l["b"]].get("guest") or next((g for r in self.guests if r["device"] == l["a"] for g in r["guests"] if g["is"] == l["b"]), None)
+                        out.append((layer, "on Wi-Fi" if l["guest"] == "wifi" else "by its host", topology.label_of(l["a"], nodes), l["a_port"] or (g["port"] if l["guest"] == "vm" else nodes[l["b"]].get("on", "")), *(who(x) if x else far), "", "",
+                                    "wireless" if l["guest"] == "wifi" else "" if g["on"] else "off", "", "", guests.vlan_words([g]), ""))
+                    continue
                 if l.get("mac"):
                     for x in nodes[l["b"]].get("seen") or [None]:      # each device on a port that has several
                         out.append((layer, "by MAC address", topology.label_of(l["a"], nodes), port_text(l, "a"), *(who(x) if x else far), port_text(l, "b"), "", "", "", *carried(l)))
@@ -1803,6 +1854,12 @@ class TopologyTab(QWidget):
         elif layer == "l3":
             sub = f"{link.get('protocol', '')} adjacency"
             facts = [("State", link.get("state", "")), ("AS", link.get("as", "")), ("Interface", link.get("interface", ""))]
+        elif link.get("guest"):
+            group = self.drawn[layer][0][link["b"]]
+            wifi = link["guest"] == "wifi"
+            sub = "On Wi-Fi" if wifi else "Runs on this host" if not group.get("guests") else "Run on this host"
+            facts = [("Wi-Fi name" if wifi else "Plugged into", link["a_port"] or group.get("on", "")), ("VLANs", group["sub"]) if group.get("guests") else ("VLAN", ", ".join(self._vlan(str(v)) for v in sorted(vlans.numbers((link["a_vlans"] or {}).get("vlans", ""))))),
+                     ("Not checked", f"since {link['kept'][:16]}" if link["kept"] else "")]
         elif link.get("mac"):
             sub = "Seen by MAC address: on this port, or behind something on it that announces nothing"
             facts = [("Ports" if link["b_port"] else "Port", "  ⇄  ".join(x for x in (link["a_port"], link["b_port"]) if x)), ("Not checked", f"since {link['kept'][:16]}" if link["kept"] else "")]
@@ -1812,7 +1869,7 @@ class TopologyTab(QWidget):
                      ("Port descriptions", f"{link.get('a_desc') or 'none'}  ⇄  {link.get('b_desc') or 'none'}" if link.get("a_desc") or link.get("b_desc") else ""),
                      ("Protocol", ", ".join(sorted(link.get("protocols") or []))),
                      ("Speed", link.get("speed", "") or ("wireless" if link.get("wireless") else ""))]
-        if layer == "l2":
+        if layer == "l2" and not link.get("guest"):
             facts += vlan_facts(link, a, b, self.vlan_names, long=True)
         if self.readings is not None and link.get("change") != "gone":
             r = self.readings.link(link)
@@ -1851,8 +1908,11 @@ class TopologyTab(QWidget):
                 facts.append(("Version", sw["version"]))
         else:
             macs = sorted(x for x in info.get("names") or () if topology._MAC.match(x))
-            facts += [("Address", info.get("addr") or ""), ("MAC address", ", ".join(macs)), ("Maker", info.get("maker") or ""), ("Platform", self._desc(name))]
-            if info.get("many"):
+            facts += [("Address", info.get("addr") or ""), ("VLAN", ", ".join(self._vlan(str(v)) for v in sorted(vlans.numbers(info["guest"]["vlans"])))) if info.get("guest") else ("", ""), ("State", "off" if info.get("guest") and not info["guest"]["on"] else ""), ("MAC address", ", ".join(macs)), ("Maker", info.get("maker") or ""), ("Platform", self._desc(name))]
+            if info.get("guests"):
+                say = lambda x: ", ".join(s for s in (" ".join(s for s in (x["name"], x["addr"], "" if x["name"] else x["mac"]) if s), guests.vlan_words([x["guest"]]), "" if x["guest"]["on"] else "off") if s)
+                facts = [("Devices", "\n".join(say(x) for x in info["seen"][:12]) + (f"\nand {info['count'] - 12} more, in the Links table" if info["count"] > 12 else ""))]
+            elif info.get("many"):
                 say = lambda x: " ".join(s for s in (db.label(x["is"]) if x["is"] else x["name"] or (f"{x['maker']} device" if x["maker"] else ""), x["addr"], "" if x["is"] or x["name"] else x["mac"]) if s)
                 facts = [("Devices", "\n".join(say(x) for x in info["seen"][:12]) + (f"\nand {info['count'] - 12} more" if info["count"] > 12 else ""))]
             elif info.get("group"):
@@ -1861,6 +1921,10 @@ class TopologyTab(QWidget):
             own = sorted({(r["address"], r["name"] or r["interface"]) for r in self.l3rows if r.get("kind") == "net" and r["device"] == name and r["address"]})
             facts += [("Its addresses", ", ".join(f"{a} ({n})" if n else a for a, n in own[:12]) + (" …" if len(own) > 12 else "")),
                       ("Routes", sum(r["device"] == name and r["change"] != "gone" for r in self.route_rows) or ""), ("Not read", "; ".join(r["text"] for r in self.l3rows if r.get("kind") == "note" and r["device"] == name))]
+        for of, what in (("vm", "Virtual machines"), ("wifi", "Wi-Fi clients")) if layer == "l2" else ():
+            held = [r for r in self.guests if r["device"] == name and r["of"] == of]
+            off = sum(not g["on"] for r in held for g in r["guests"])
+            facts += [(what, ", ".join(guests.how_many(r) for r in held) + (f", {off} off" if off else "")), (f"{what} not read", "; ".join(r["error"] for r in self.l3rows if r.get("kind") == "guests" and r["device"] == name and r["of"] == of and r.get("error")))]
         via = {r["via"] for r in self.rows if r["device"] == name and r.get("via")}
         if via:
             facts.append(("Source", ", ".join(sorted(via)) + (f", {self.at[:16]}" if self.at else "")))
@@ -1875,7 +1939,7 @@ class TopologyTab(QWidget):
             actions = [("Details", lambda: self.open_device.emit(name)), ("SSH", lambda: self.open_ssh.emit(name)),
                        ("Run checks", lambda: self.run_checks.emit([name])), ("Ping", lambda: self.ping.emit(name))]
         elif info.get("many"):
-            actions = []
+            actions = [("Show each", lambda: self.endpoints.set("each"))] if info.get("guests") else []
         elif info.get("group"):
             actions = [("Show each", lambda: self.endpoints.set("each"))]
         else:
@@ -1956,7 +2020,7 @@ class TopologyTab(QWidget):
                     ("Edit tags, folder, profile...", lambda: self.inventory_action.emit("tags", name)), ("Ping", lambda: self.ping.emit(name)), tier,
                     ("Delete...", lambda: self.inventory_action.emit("delete", name))] if role_ok(a[0])]
         if info.get("many"):
-            return [("Details...", lambda: self.select(name, layer)), tier]
+            return [("Details...", lambda: self.select(name, layer)), *([("Show each", lambda: self.endpoints.set("each"))] if info.get("guests") else []), tier]
         if info.get("group"):
             return [("Show each", lambda: self.endpoints.set("each")), tier]
         if info.get("net"):

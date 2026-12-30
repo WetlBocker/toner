@@ -36,6 +36,10 @@ Also check the VLANs on **Tools > Topology**: for each vendor, click a trunk and
 `show ethernet-switching interface` on Juniper, the VLAN page of HPE Aruba, the port's profile in UniFi, a guest's tag in Proxmox, a port group in vCenter). Change the native VLAN of one end of a test trunk and discover again: the
 link should get an exclamation mark.
 
+Tick **Virtual machines** and **Wi-Fi clients** there too. For a Proxmox node and a vCenter host, compare the tile's card with the host's own list: names, VLANs, which are off. For Wi-Fi, do each kind you have (UniFi, FortiGate,
+Meraki, Mist, Cisco Catalyst 9800 over SSH and over SNMP, an older Cisco controller, Aruba Instant, an Aruba controller, Ruckus ZoneDirector, MikroTik with its own radios and with CAPsMAN): pick an access point and compare how many
+are on each Wi-Fi name, and one client's address and VLAN, with the controller's own client page. The access point should be the tile that the switch already announced, not a second one. None of these were tried on real equipment yet.
+
 Also check **Configs**: back up the device, change one line, back up again. Toner should show a diff of exactly that line.
 
 ## Windows computers

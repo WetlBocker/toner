@@ -38,6 +38,14 @@ HINT = {"net-host-1": """<returnval><device>vmnic0</device><connectedSwitchPort>
 <returnval><device>vmnic1</device></returnval>
 <returnval><device>vmnic2</device><lldpInfo><chassisId>AA:00:00:00:00:02</chassisId><portId>Ethernet7</portId><timeToLive>120</timeToLive><parameter><key>System Name</key><value xsi:type="xsd:string">sw2</value></parameter>
 <parameter><key>Management Address</key><value xsi:type="xsd:string">192.0.2.2</value></parameter><parameter><key>Port Description</key><value xsi:type="xsd:string">esx1 vmnic2</value></parameter></lldpInfo></returnval>"""}
+def vm(ref, name, host, power="poweredOn", cards="", net="", ip="", template="false"):
+    prop = lambda n, v: f"<propSet><name>{n}</name>{v}</propSet>" if v else ""
+    return (f'<objects><obj type="VirtualMachine">{ref}</obj>' + prop("name", f"<val>{name}</val>") + prop("runtime.host", f'<val type="HostSystem">{host}</val>') + prop("runtime.powerState", f"<val>{power}</val>") + prop("config.template", f"<val>{template}</val>")
+            + prop("config.hardware.device", f'<val xsi:type="ArrayOfVirtualDevice"><VirtualDevice xsi:type="VirtualDisk"><key>2000</key></VirtualDevice>{cards}</val>') + prop("guest.net", net and f'<val xsi:type="ArrayOfGuestNicInfo">{net}</val>') + prop("guest.ipAddress", ip and f"<val>{ip}</val>") + "</objects>")
+card = lambda mac, back: f'<VirtualDevice xsi:type="VirtualVmxnet3"><key>4000</key><backing xsi:type="x">{back}</backing><macAddress>{mac}</macAddress></VirtualDevice>'
+VMS = [vm("vm-1", "web &amp; shop", "host-1", cards=card("AA:00:00:00:00:41", "<deviceName>Servers &amp; more</deviceName>") + card("aa:00:00:00:00:42", "<port><switchUuid>50 11</switchUuid><portgroupKey>pg-1</portgroupKey></port>"), ip="192.0.2.141"),
+       vm("vm-2", "old", "host-2", "poweredOff", card("aa:00:00:00:00:43", "<deviceName>Gone</deviceName>")), vm("vm-3", "golden", "host-1", template="true"), vm("vm-4", "far", "host-3"),
+       vm("vm-5", "six", "host-1", cards=card("aa:00:00:00:00:45", "<port><portgroupKey>pg-2</portgroupKey></port>"), ip="fe80::1", net="<GuestNicInfo><ipAddress>fe80::1</ipAddress><ipAddress>192.0.2.145</ipAddress><macAddress>aa:00:00:00:00:45</macAddress></GuestNicInfo>")]
 ENV = '<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>%s</soapenv:Body></soapenv:Envelope>'
 CALLS, BAD, VERSIONS = [], set(), ['<?xml version="1.0"?><namespaces version="1.0"><namespace><name>urn:vim25</name><version>8.0.2.0</version><priorVersions><version>7.0</version></priorVersions></namespace></namespaces>']
 class VCenter(BaseHTTPRequestHandler):
@@ -63,6 +71,7 @@ class VCenter(BaseHTTPRequestHandler):
         if method == "RetrievePropertiesEx":
             if "view-HostSystem" in said: return back(f"<returnval><token>1</token>{H1}</returnval>")
             if "view-DistributedVirtualPortgroup" in said: return back(f"<returnval>{''.join(GROUPS)}</returnval>")
+            if "view-VirtualMachine" in said: return fault("Permission to perform this operation was denied.", "NoPermission") if "VirtualMachine" in BAD else back(f"<returnval>{''.join(VMS)}</returnval>")
             return back('<returnval><objects><obj type="VmwareDistributedVirtualSwitch">dvs-1</obj><propSet><name>uuid</name><val>50 11</val></propSet></objects></returnval>')
         if method == "ContinueRetrievePropertiesEx": return back(f"<returnval>{H2}{H3}</returnval>")
         if method == "QueryNetworkHint": return back(HINT.get(what("_this"), ""))
@@ -74,7 +83,8 @@ def read(user="svc@vsphere.local", password="p<&>"):
     api = vsphere.Vsphere(base, s, timeout=5); api.sign_in(user, password); got = vsphere.read(api); api.sign_out(); return got
 
 print("== reading")
-rows, l3 = read()
+rows, both = read()
+l3, machines = [r for r in both if r["kind"] == "vlans"], [r for r in both if r["kind"] == "guests"]
 methods = {c[0] for c in CALLS}
 check("only calls that read (a view is this session's own list)", methods == {"RetrieveServiceContent", "Login", "CreateContainerView", "RetrievePropertiesEx", "ContinueRetrievePropertiesEx", "QueryNetworkHint", "Logout"}, methods)
 check("in the newest version that vCenter speaks, with the password as it is", {c[2] for c in CALLS} == {"urn:vim25/8.0.2.0"} and "<password>p&lt;&amp;&gt;</password>" in next(c[1] for c in CALLS if c[0] == "Login"), {c[2] for c in CALLS})
@@ -86,6 +96,12 @@ check("a standard switch's port groups on its network ports; untagged, and tagge
 check("a distributed switch's, private VLANs and ranges too; not the uplinks or one that passes everything", by["esx1.corp.example"]["vmnic2"] == ("trunk", "30,40-42,55"), by["esx1.corp.example"])
 check("the port groups' names", l3[0]["names"] == {"20": "Servers & more", "30": "Database", "40": "", "41": "", "42": "", "55": "Private"} and l3[0]["uses"], l3[0]["names"])
 check("a second page of hosts is read; one that is disconnected is not", set(by) == {"esx1.corp.example", "esx2.corp.example"} and by["esx2.corp.example"] == {"vmnic0": ("", "")}, by)
+named = {g["name"]: (r["device"], g["macs"], g["addr"], g["vlans"], g["on"], g["port"]) for r in machines for g in r["guests"]}
+check("the virtual machines of each host: their network cards, the port groups these are in and their VLANs", named.get("web & shop") == ("esx1.corp.example", ["aa:00:00:00:00:41", "aa:00:00:00:00:42"], "192.0.2.141", "20,30", True, "Servers & more, Database"), named)
+check("...one that is off; one on a port group with several VLANs, by its IPv4 address", named.get("old") == ("esx2.corp.example", ["aa:00:00:00:00:43"], "", "", False, "Gone") and named.get("six") == ("esx1.corp.example", ["aa:00:00:00:00:45"], "192.0.2.145", "40-42", True, "Firewall"), named)
+check("...not the templates, nor those of a host that is not connected", set(named) == {"web & shop", "old", "six"} and [r["count"] for r in machines] == [2, 1], named)
+BAD.add("VirtualMachine"); rows2, l32 = read(); BAD.clear()
+check("an account that may not see them still gives the rest, and it is told", rows2 == rows and [r for r in l32 if r["kind"] == "vlans"] == l3 and "Permission" in l32[-1]["error"], l32[-1])
 BAD.add("QueryNetworkHint"); rows, l3 = read(); BAD.clear()
 check("where the switch ports may not be read the VLANs still are, and it is told", rows == [] and l3[0]["ports"] and "Permission" in l3[0]["error"], l3[0]["error"])
 VERSIONS[0] = ""; read(); check("a vCenter that does not list its versions is asked in one that all have", {c[2] for c in CALLS} == {f"urn:vim25/{vsphere.VERSION}"})

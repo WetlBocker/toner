@@ -464,9 +464,10 @@ def panos(logical, ethernet=""):
 
 
 # ---------------------------------------------------------------- Proxmox
-def proxmox(data, entry, hosts=None):
+def proxmox(data, entry, hosts=None, found=None):
     """The VLANs that the guests and the nodes of a Proxmox cluster use, on each node's network ports. `data(path)`: the answer's data, or
-    raises; `hosts`: {address: the inventory's device there}. The entry stands for the node that answers."""
+    raises; `hosts`: {address: the inventory's device there}. The entry stands for the node that answers. `found`: a list that the guests themselves
+    are put in, a row for each node (core/guests.py)."""
     def maybe(path):
         try:
             return data(path) or []
@@ -481,6 +482,9 @@ def proxmox(data, entry, hosts=None):
     vnets = {str(v.get("vnet")): (zones[str(v.get("zone"))], _number(v.get("tag")), str(v.get("alias") or v.get("vnet"))) for v in maybe("/cluster/sdn/vnets") if isinstance(v, dict) and str(v.get("zone")) in zones}
     guests = [g for g in maybe("/cluster/resources?type=vm") if isinstance(g, dict) and not g.get("template") and g.get("vmid") and g.get("type") in ("qemu", "lxc")]
     names, used, missed = {v: name for _b, v, name in vnets.values() if v}, {}, max(0, len(guests) - MOST_GUESTS)
+    held = {str(n["node"]): {} for n in nodes}
+    for g in guests:
+        held.setdefault(str(g.get("node")), {})[g["vmid"]] = (g, None)
     for g in guests[:MOST_GUESTS]:                                         # {node: {bridge: the VLANs that its guests use there}}
         try:
             conf = data(f"/nodes/{g['node']}/{g['type']}/{g['vmid']}/config") or {}
@@ -488,6 +492,7 @@ def proxmox(data, entry, hosts=None):
             quiet.ignored()
             missed += 1
             continue
+        held[str(g["node"])][g["vmid"]] = (g, conf)
         for k, v in conf.items():
             if not re.match(r"^net\d+$", str(k)):
                 continue
@@ -497,6 +502,9 @@ def proxmox(data, entry, hosts=None):
                 bridge, tag, _name = vnets[bridge]
             tags = used.setdefault(str(g["node"]), {}).setdefault(bridge, set())
             tags |= numbers(net.get("trunks", "").replace(";", ",")) | ({int(tag)} if tag else set())
+    if found is not None:
+        from core import guests as machines
+        found += [machines.row(called(n), "vm", [machines.proxmox(g, conf, vnets) for g, conf in some.values()]) for n, some in held.items() if some]
     out = []
     for n in nodes:
         who = called(str(n["node"]))

@@ -180,7 +180,7 @@ class Readings:
     def link(self, l):
         """What runs over a link of the map: {'in' (to A), 'out' (from A), 'speed', 'util' (the busier way, % of the speed; None without either),
         'down', 'new' ({side: new errors})}, or None when neither end's port was read. A Port-Channel is its members together."""
-        if l.get("group_link") or l.get("change") == "gone":
+        if l.get("group_link") or l.get("guest") or l.get("change") == "gone":      # a virtual machine's or a Wi-Fi client's has no port of its own
             return None
         names = {s: [m[i] for m in l["members"]] if l.get("channel") else [l.get(f"{s}_port")] for i, s in enumerate("ab")}
         ends = {s: self._end(l[s], names[s]) for s in "ab"}

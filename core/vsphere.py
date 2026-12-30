@@ -1,17 +1,18 @@
 """What VMware vCenter says of its hosts' networks, read only: the switch port that each host's network ports are plugged into, as the switch
-announces itself (CDP or LLDP), and the VLANs of the port groups that leave through them. The REST API has neither, so this speaks the older
+announces itself (CDP or LLDP), and the VLANs of the port groups that leave through them; and the hosts' virtual machines. The REST API has neither, so this speaks the older
 web services API (SOAP, /sdk), which every vCenter answers with the same login; a read-only role is enough. Gives rows as core/topology.py
 and core/vlans.py have them, named by the host."""
 import re
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-from core import quiet, vlans
+from core import guests, quiet, vlans
 
 VERSION = "6.5"                      # of the API, when vCenter does not list the ones it speaks
 MOST_HOSTS = 500
 _XSI = "{http://www.w3.org/2001/XMLSchema-instance}type"
 HOST = ("name", "configManager.networkSystem", "runtime.connectionState", "config.network.vswitch", "config.network.proxySwitch", "config.network.portgroup")
+MACHINE = ("name", "runtime.host", "runtime.powerState", "config.template", "config.hardware.device", "guest.net", "guest.ipAddress")
 GROUP = ("name", "config.defaultPortConfig", "config.distributedVirtualSwitch", "config.uplink")
 
 
@@ -97,8 +98,31 @@ def group_vlans(config):
     return vlans.numbers(_text(v, "pvlanId") or _text(v, "vlanId"))
 
 
+def _machines(api, hosts, groups):
+    """The virtual machines of the hosts, a row for each host that has any (core/guests.py). `hosts`: {id: (its name, {port group: its VLAN})};
+    `groups`: {a distributed port group's id: (its name, its VLANs)}. An address needs VMware Tools in the machine."""
+    held = {}
+    for m in api.all("VirtualMachine", MACHINE).values():
+        at = hosts.get(_text(m.get("runtime.host")))
+        if at is None or _text(m.get("config.template")) == "true":
+            continue
+        cards, on, tags = [], [], set()
+        for c in m.get("config.hardware.device") if m.get("config.hardware.device") is not None else ():
+            if not _text(c, "macAddress"):                             # a disk, a keyboard
+                continue
+            key = _text(c, "backing/port/portgroupKey")
+            name, tag = groups.get(key, ("", set())) if key else (_text(c, "backing/deviceName"), at[1].get(_text(c, "backing/deviceName"), set()))
+            cards.append(_text(c, "macAddress"))
+            tags |= tag
+            on += [name] if name and name not in on else []
+        told = [_text(m.get("guest.ipAddress")), *(_text(a) for n in (m.get("guest.net") if m.get("guest.net") is not None else ()) for a in n.iter("ipAddress"))]
+        addr = next((a for a in told if re.match(r"^\d+\.\d+\.\d+\.\d+$", a)), told[0])
+        held.setdefault(at[0], []).append(guests.guest(_text(m.get("name")), cards, addr, vlans.ranges(tags), _text(m.get("runtime.powerState")) == "poweredOn", port=", ".join(on)))
+    return [guests.row(name, "vm", some) for name, some in held.items()]
+
+
 def read(api):
-    """(Layer 2 rows, VLAN rows) of every connected host."""
+    """(Layer 2 rows, VLAN rows and rows of virtual machines) of every connected host."""
     hosts = api.all("HostSystem", HOST)
     groups = api.all("DistributedVirtualPortgroup", GROUP)
     switches = {_text(x.get("uuid")): i for i, x in api.all("DistributedVirtualSwitch", ("uuid",)).items()}
@@ -110,18 +134,20 @@ def read(api):
         shared.setdefault(_text(g.get("config.distributedVirtualSwitch")), set()).update(found)
         if len(found) == 1:
             names.setdefault(str(next(iter(found))), _text(g.get("name")))
-    rows, l3 = [], []
-    for h in list(hosts.values())[:MOST_HOSTS]:
+    rows, l3, connected = [], [], {}
+    for ref, h in list(hosts.items())[:MOST_HOSTS]:
         name = _text(h.get("name"))
         if not name or _text(h.get("runtime.connectionState")) not in ("", "connected"):
             continue
         on = {}                                                        # {network port: the VLANs that leave through it}
-        local = {}
+        local, own = {}, {}
+        connected[ref] = (name, own)
         for g in h.get("config.network.portgroup") if h.get("config.network.portgroup") is not None else ():
             v = _text(g, "spec/vlanId")
             if v.isdigit() and 0 < int(v) < 4095:                      # 0: untagged, 4095: the guests tag
                 local.setdefault(_text(g, "spec/vswitchName"), set()).add(int(v))
                 names.setdefault(v, _text(g, "spec/name"))
+                own[_text(g, "spec/name")] = {int(v)}
         for path, called, tags in (("config.network.vswitch", "name", local), ("config.network.proxySwitch", "dvsUuid", {u: shared.get(i, set()) for u, i in switches.items()})):
             for s in h.get(path) if h.get(path) is not None else ():
                 for p in s.findall("pnic"):
@@ -135,7 +161,12 @@ def read(api):
         l3.append(vlans.row(ports, uses=True, error=error, device=name))
     for r in l3:
         r["names"] = {v: names.get(v, "") for p in r["ports"] for v in map(str, sorted(vlans.numbers(p["vlans"])))}
-    return rows, [r for r in l3 if r["ports"] or r["error"]]
+    l3 = [r for r in l3 if r["ports"] or r["error"]]
+    try:
+        l3 += _machines(api, connected, {i: (_text(g.get("name")), group_vlans(g.get("config.defaultPortConfig"))) for i, g in groups.items()})
+    except (ValueError, OSError) as e:
+        l3.append(guests.row(next(iter(connected.values()))[0] if connected else "", "vm", [], error=vlans._why(e)))
+    return rows, l3
 
 
 def hints(host, answer):
