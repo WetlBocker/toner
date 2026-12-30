@@ -65,7 +65,7 @@ def drawio_xml(name, tiles, links):
         cells.append(f'<mxCell id="{eid}" style={_attr(style)} edge="1" parent="1" source="{a}" target="{b}">'
                      f'<mxGeometry relative="1" as="geometry">{turns}</mxGeometry></mxCell>')
         marks = [(text, _along(points, x, y)) for text, x, y in l["marks"]] if points else [(l.get("label_a"), -0.72), (l.get("label_b"), 0.72)]
-        for side, (text, pos) in zip("ab", marks):
+        for side, (text, pos) in zip("abc", marks):
             if text:
                 cells.append(f'<mxCell id="{eid}{side}" value={_attr(text)} '
                              'style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;fontSize=9;fontFamily=Consolas;" '

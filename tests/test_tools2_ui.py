@@ -87,7 +87,7 @@ ROWS = [{"device": "core1", "via": "SSH", "protocol": "LLDP", "local_port": "Gi1
 L3 = [{"device": "core1", "protocol": "OSPF", "neighbor": "10.0.0.2", "state": "FULL", "up": True, "interface": "Gi1/0/1", "as": "", "router_id": "10.0.0.2"},
       {"device": "core1", "protocol": "BGP", "neighbor": "198.51.100.1", "state": "Established", "up": True, "interface": "", "as": "64500", "router_id": ""}]
 topology.collect = lambda devs, workers=6, on_done=None, tables=None: ([on_done(d["name"]) for d in devs] and None) or (ROWS, L3, {"bad-one": "timeout"})
-topology.devices = lambda: [d for d in db.list_devices() if d["name"] in ("core1", "dist1")]
+topology.devices = lambda hosts=True: [d for d in db.list_devices() if d["name"] in ("core1", "dist1")]
 P.go.click(); pump(lambda: P.go.isEnabled())
 check("the rail's checks count devices over both layers, links and one-way links; the status names the failure", P.stat_devices[1].text() == "6" and P.stat_links[1].text() == "3 + 2" and P.stat_oneway[1].text() == "0"
       and "failed" in P.status.text() and "1 link(s)" not in P.status.text(), (P.stat_devices[1].text(), P.stat_links[1].text(), P.status.text()))
@@ -126,8 +126,8 @@ P.find.setText("ap-1"); QCoreApplication.processEvents()
 check("the search keeps the matching tile and its neighbour bright and fades the rest", P.l2.boxes["ap-1"].opacity() == 1.0 and P.l2.boxes["dist1"].opacity() == 1.0 and P.l2.boxes["core1"].opacity() < 0.5)
 P.find.setText(""); QCoreApplication.processEvents()
 P.tab_links.setChecked(True); QCoreApplication.processEvents()
-check("the Links tab lists both layers with Seen from, ports, protocol and state", P.table.columnCount() == 10 and P.table.rowCount() == 4 and {P.table.item(i, 0).text() for i in range(4)} == {"Layer 2", "Layer 3"}
-      and any(P.table.item(i, 1).text() == "both ends" for i in range(4)) and any("AS 64500" in P.table.item(i, 8).text() for i in range(4)), [[P.table.item(i, j).text() for j in range(10)] for i in range(P.table.rowCount())])
+check("the Links tab lists both layers with Seen from, ports, protocol and state", P.table.columnCount() == 13 and P.table.rowCount() == 4 and {P.table.item(i, 0).text() for i in range(4)} == {"Layer 2", "Layer 3"}
+      and any(P.table.item(i, 1).text() == "both ends" for i in range(4)) and any("AS 64500" in P.table.item(i, 8).text() for i in range(4)), [[P.table.item(i, j).text() for j in range(13)] for i in range(P.table.rowCount())])
 P.links_filter.set("both"); QCoreApplication.processEvents()
 check("...filtered to links seen from both ends", P.table.rowCount() == 1 and P.table.item(0, 2).text() == "core1")
 P.links_filter.set("all"); P.tab_l2.setChecked(True); QCoreApplication.processEvents()
@@ -143,7 +143,7 @@ check("the next discovery marks what is gone since the one before, in the status
 P.relayout_btn.click(); check("Re-run layout forgets the dragged positions", topology.positions("l2") == {})
 again = T2.TopologyTab()
 check("a new visit shows the last discovery, with its time", again.table.rowCount() >= 3 and again.status.text()[:2] == "20" and again.nodes, again.status.text())
-topology.devices = lambda: []
+topology.devices = lambda hosts=True: []
 P.go.click(); check("no devices that can report neighbours -> explained, not a crash", P.go.isEnabled())
 
 print("== Live ping")

@@ -623,6 +623,7 @@ def neighbors(client):
     # ---- CDP
     cbase = NAMES["cdpCacheEntry"]
     cid, cport, cplat, caddr = (client.try_column(f"{cbase}.{i}") for i in (6, 7, 8, 4))
+    native = client.try_column(f"{cbase}.11") if cid else {}
     ifdescr = client.try_column(NAMES["ifDescr"]) if cid else {}
     for idx in sorted(cid):
         ifidx = idx.split(".")[0]
@@ -636,7 +637,8 @@ def neighbors(client):
                 addr = ""
         out.append({"protocol": "CDP", "local_port": text_of(ifdescr.get(ifidx, "")) or ifidx,
                     "remote_name": text_of(cid[idx]), "remote_port": text_of(cport.get(idx, "")),
-                    "remote_desc": text_of(cplat.get(idx, "")), "remote_addr": addr})
+                    "remote_desc": text_of(cplat.get(idx, "")), "remote_addr": addr,
+                    "remote_native": "" if text_of(native.get(idx, "")) == "0" else text_of(native.get(idx, ""))})
     return out
 
 
