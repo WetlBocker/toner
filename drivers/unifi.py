@@ -1,4 +1,4 @@
-from core import proxy, display, quiet, tlsverify
+from core import proxy, display, quiet, redirects, tlsverify
 import requests
 from .base import AuthRejected, Driver, OK, WARN, FAIL, grade, grade_low
 
@@ -77,6 +77,7 @@ class UnifiDriver(Driver):
         verify = tlsverify.verify(d)
         base = f"https://{d['host']}" + (f":{d['port']}" if d.get("port") else "")
         s = requests.Session()
+        s.hooks["response"].append(redirects.stay)
         s.proxies.update(proxy.requests_kwargs(d).get("proxies", {}))
         timeout = self.opts["http_timeout"]
         # requests lets REQUESTS_CA_BUNDLE (core/trust.py sets it) override a session's verify=False, so each call carries the flag itself

@@ -156,9 +156,9 @@ def _cli_rows(dev, tables=False):
 
 def _api_rows(dev, tables=False):
     import requests
-    from core import proxy, tlsverify
+    from core import proxy, redirects, tlsverify
     opts = db.runtime_options()
-    kw = dict(verify=tlsverify.verify(dev), timeout=opts["http_timeout"], **proxy.requests_kwargs(dev))
+    kw = dict(verify=tlsverify.verify(dev), timeout=opts["http_timeout"], hooks=redirects.STAY, **proxy.requests_kwargs(dev))
     base = f"https://{dev['host']}:{dev.get('port') or 443}"
     token = profiles.secret(dev) or ""
     if dev["vendor"] == "fortinet":
@@ -210,11 +210,12 @@ def unifi_console(dev):
     that the entry covers). The device list is /proxy/network/api/s/<site>/stat/device. shortcut: the key is sent to that same list, which a console may refuse it (the error says so);
     read the Integration API's uplinks then, when someone needs the map from a key alone."""
     import requests
-    from core import proxy, tlsverify
+    from core import proxy, redirects, tlsverify
     base = f"https://{dev['host']}" + (f":{dev['port']}" if dev.get("port") else "")
     timeout = db.runtime_options()["http_timeout"]
     by_key = dev["vendor"] == "unifi_network"
     s = requests.Session()
+    s.hooks["response"].append(redirects.stay)
     verify = tlsverify.verify(dev)             # requests lets REQUESTS_CA_BUNDLE (core/trust.py sets it) override a session's verify=False, so each call carries the flag itself
     s.proxies.update(proxy.requests_kwargs(dev).get("proxies", {}))
     if by_key:
@@ -321,7 +322,7 @@ def parse_unifi(devices, entry, host=""):
             far = far_port(d, n, other) if other else _pick(n, "port_id", "port_descr")
             mbps = p.get("speed") if isinstance(p.get("speed"), (int, float)) else 0
             cable = lambda p: "" if air and _MAC.match(p) else p            # over the air an end is a radio's address, which is no port
-            rows.append({"device": name(d), "protocol": "LLDP", "local_port": cable(port(n)),
+            rows.append({"device": name(d), "protocol": "LLDP", "local_port": cable(port(n)), "local_chassis": mac(d), "remote_chassis": chassis(n),
                          "local_up": p.get("up") if isinstance(p.get("up"), bool) else None,
                          "local_speed": f"{mbps / 1000:g} Gbps" if mbps >= 1000 else f"{mbps:g} Mbps" if mbps else "",
                          "local_desc": _pick(d, "model"), "local_caps": _UNIFI_CAPS.get(kind(d), ""),
@@ -582,20 +583,41 @@ def channel_members(channels):
     return out
 
 
+def _same_end(a, b):
+    """The same of a device's ports in two readings, each {its names}; or one of the two not known."""
+    return not a or not b or bool(a & b)
+
+
+def _names(*names):
+    return {short_port(n) for n in names if n}
+
+
 def _same_port(a, b):
     """Two readings of one end of a cable: the same port, or one of them not known."""
     return not a or not b or short_port(a) == short_port(b)
 
 
 def one_box(rows):
-    """{address: the address its tile goes by} for a box that announces itself with several: neighbours known only by a MAC address, heard
-    on the same port and naming the same port of their own."""
-    heard = {}
+    """{address: what its tile goes by}. For a device that said its own address (over LLDP it sends no neighbour more than that), the device.
+    For a neighbour that sent an address and no name: the device in the inventory at the address it says it is managed at. And for a box that
+    announces itself with several addresses, one of them: neighbours known only by a MAC address, heard on the same port and naming the same
+    port of their own."""
+    heard, own, at, hosts = {}, {}, {}, {}
+    for d in db.list_devices():
+        if d.get("host"):
+            hosts.setdefault((d["host"], db.split_key(d["key"])[1]), set()).add(d["key"])
     for r in rows:
         name, port = (r.get("remote_name") or "").lower(), (r.get("remote_port") or "").lower()
         if _MAC.match(name) and _MAC.match(port):
             heard.setdefault((r["device"], r["local_port"], port), set()).add(name)
-    return {name: min(names) for names in heard.values() if len(names) > 1 for name in names}
+        if r.get("local_chassis"):
+            own.setdefault(r["local_chassis"].lower(), set()).add(r["device"])
+        if name and name == (r.get("remote_chassis") or "").lower() and r.get("remote_addr"):
+            at.setdefault(name, set()).update(hosts.get((r["remote_addr"], db.split_key(r["device"])[1]), ()))
+    out = {name: min(names) for names in heard.values() if len(names) > 1 for name in names}
+    for known in (at, own):                                      # an address that two devices call their own (one was copied from the other) names neither
+        out.update({name: next(iter(who)) for name, who in known.items() if len(who) == 1})
+    return out
 
 
 def build_graph(rows, boxes=None):
@@ -603,7 +625,7 @@ def build_graph(rows, boxes=None):
     one cable: the same cable reported from both ends is merged. `boxes`: see one_box, for discoveries that are compared: of all their
     rows. nodes: {id: {'inventory': bool, 'addr': str, 'names': what it was called, 'maker': who made a neighbour that gave only a MAC
     address}}, links: [{'a','b','a_port','b_port','a_channel','b_channel','protocols','rows' (indexes into rows),'down','speed','change',
-    'kept','both','unasked','oneway','wireless'}]; a link seen from one end is 'unasked' when Toner has no way to ask the other, else 'oneway'; a_channel / b_channel name the Port-Channel the port at that end belongs to, where the device reported one; 'kept' is the
+    'kept','both','unasked','oneway','wireless','a_desc','b_desc' (the ports' descriptions),'a_names','b_names' (every name its port goes by)}]; a link seen from one end is 'unasked' when Toner has no way to ask the other, else 'oneway'; a_channel / b_channel name the Port-Channel the port at that end belongs to, where the device reported one; 'kept' is the
     time of the discovery the link is from, when no device answered for it since (see keep_unanswered)."""
     devs = db.list_devices()
     keys, inv, others = {d["key"] for d in devs}, Names(devs), Names()
@@ -621,14 +643,25 @@ def build_graph(rows, boxes=None):
             n["addr"] = addr
         return canon
 
-    def same_cable(link, a, ap, bp):
-        have = (link["a_port"], link["b_port"]) if link["a"] == a else (link["b_port"], link["a_port"])
-        return _same_port(have[0], ap) and _same_port(have[1], bp)
+    called = {}                                                 # {what a device calls itself: the devices that do, by the address sent with the name}
+    for r in rows:
+        if boxes.get((r.get("remote_chassis") or "").lower()):
+            called.setdefault((r["remote_name"] or "").lower(), set()).add(boxes[r["remote_chassis"].lower()])
+
+    def far(said, r):
+        """The neighbour's tile: by its name, unless only the address it sent says which of the devices it is."""
+        addr, org = r.get("remote_addr", ""), db.split_key(r["device"])[1]
+        if said.lower() in boxes:
+            said = boxes[said.lower()]
+        elif said not in keys and not inv.find(said, addr, org):
+            who = called.get(said.lower(), ())
+            said = boxes.get((r.get("remote_chassis") or "").lower()) or (next(iter(who)) if len(who) == 1 else said)
+        return node(said, addr, org)
 
     for i, r in enumerate(rows):
         a = node(r["device"])
         said = r["remote_name"] or r.get("remote_addr") or "?"
-        b = node(boxes.get(said.lower(), said), r.get("remote_addr", ""), db.split_key(r["device"])[1])
+        b = far(said, r)
         nodes[b]["names"].add(_key(said))
         if r.get("remote_maker"):
             nodes[b]["maker"] = r["remote_maker"]
@@ -636,26 +669,29 @@ def build_graph(rows, boxes=None):
             continue
         ap, bp = r["local_port"], r["remote_port"]
         down, speed = r.get("local_up") is False, r.get("local_speed") or ""
+        mine, its = _names(ap, r.get("local_port_id")), _names(bp, r.get("remote_port_id"))
         near = between.setdefault(frozenset((a, b)), [])
-        found = next((l for l in near if same_cable(l, a, ap, bp)), None)
+        found = next((l for l in near if all(_same_end(l["a_names" if l["a"] == n else "b_names"], x) for n, x in ((a, mine), (b, its)))), None)
         if found:
             found["protocols"].add(r["protocol"])
             found["rows"].append(i)
             found["down"] = found["down"] or down
             found["speed"] = found["speed"] or speed
             found["wireless"] = found["wireless"] or bool(r.get("wireless"))
-            side = {found["a"]: "a_port", found["b"]: "b_port"}
-            if not found[side[a]]:
-                found[side[a]] = ap
-            if not found[side[b]]:
-                found[side[b]] = bp
-            chan = {found["a"]: "a_channel", found["b"]: "b_channel"}
-            if r.get("local_channel") and not found.get(chan[a]):
-                found[chan[a]] = r["local_channel"]
+            x, y = ("a", "b") if found["a"] == a else ("b", "a")
+            if ap and not _same_port(ap, found[f"{x}_port"]) or not found[f"{x}_port"]:      # a device knows its own port best
+                found[f"{x}_port"] = ap
+            found[f"{y}_port"] = found[f"{y}_port"] or bp
+            found[f"{x}_names"] |= mine
+            found[f"{y}_names"] |= its
+            found[f"{x}_desc"] = r.get("local_port_desc") or found[f"{x}_desc"]
+            found[f"{y}_desc"] = found[f"{y}_desc"] or r.get("remote_port_desc") or ""
+            found[f"{x}_channel"] = found[f"{x}_channel"] or r.get("local_channel") or ""
         else:
             links.append({"a": a, "b": b, "a_port": ap, "b_port": bp, "a_channel": r.get("local_channel") or "", "b_channel": "",
                           "protocols": {r["protocol"]}, "rows": [i], "down": down, "speed": speed, "change": "",
-                          "wireless": bool(r.get("wireless"))})
+                          "wireless": bool(r.get("wireless")), "a_names": mine, "b_names": its,
+                          "a_desc": r.get("local_port_desc") or "", "b_desc": r.get("remote_port_desc") or ""})
             near.append(links[-1])
     tells = {d["key"] for d in devices()} | {inv.find(r["device"]) or r["device"] for r in rows}
     for l in links:
@@ -681,11 +717,15 @@ _MAC = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$", re.I)
 
 def same_link(x, y):
     """The same cable in two discoveries, though an end reads differently: its port was not known in one of them, or is a radio's address
-    in both (a wireless uplink is on whichever radio it joined last)."""
+    in both (a wireless uplink is on whichever radio it joined last), or was known by its description before."""
     if {x["a"], x["b"]} != {y["a"], y["b"]}:
         return False
-    other = (y["a_port"], y["b_port"]) if x["a"] == y["a"] else (y["b_port"], y["a_port"])
-    return all(_same_port(p, q) or (_MAC.match(p) and _MAC.match(q)) for p, q in zip((x["a_port"], x["b_port"]), other))
+
+    def end(s, t):
+        p, q = x[f"{s}_port"], y[f"{t}_port"]
+        return (_same_end(x.get(f"{s}_names") or _names(p), y.get(f"{t}_names") or _names(q)) or bool(_MAC.match(p) and _MAC.match(q))
+                or short_port(p) == short_port(y.get(f"{t}_desc")) or short_port(q) == short_port(x.get(f"{s}_desc")))
+    return end("a", "a") and end("b", "b") if x["a"] == y["a"] else end("a", "b") and end("b", "a")
 
 
 def mark_changes(nodes, links, prev_links):

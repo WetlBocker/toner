@@ -359,6 +359,7 @@ def interface_table(rows):
 # ======================================================================================================
 NAMES.update({
     "lldpRemTable": "1.0.8802.1.1.2.1.4.1", "lldpRemEntry": "1.0.8802.1.1.2.1.4.1.1",
+    "lldpLocChassisId": "1.0.8802.1.1.2.1.3.2.0", "lldpRemManAddrTable": "1.0.8802.1.1.2.1.4.2",
     "lldpLocSysName": "1.0.8802.1.1.2.1.3.3", "lldpLocPortTable": "1.0.8802.1.1.2.1.3.7",
     "cdpCacheTable": "1.3.6.1.4.1.9.9.23.1.2.1", "cdpCacheEntry": "1.3.6.1.4.1.9.9.23.1.2.1.1",
     "ucd": "1.3.6.1.4.1.2021", "memTotalReal": "1.3.6.1.4.1.2021.4.5", "memAvailReal": "1.3.6.1.4.1.2021.4.6",
@@ -540,25 +541,85 @@ def _mac_or_text(raw):
     return text
 
 
+def _said_id(raw, kind, mac):
+    """An LLDP chassis or port ID as text. `kind`: the number of its subtype; `mac`: the one that says it is a MAC address, whose six bytes
+    can happen to be letters."""
+    try:
+        b = bytes(raw)
+    except Exception:
+        return text_of(raw)
+    return b.hex(":") if len(b) == 6 and kind == mac else text_of(raw)
+
+
+def _kinds(client, root):
+    return {i: int(number_of(x, 0) or 0) for i, x in client.try_column(root).items()}
+
+
+def lldp_ports(client):
+    """{LLDP's number of a port: (the interface's name, its description, the ID that the device sends its neighbours for it)}. LLDP numbers the
+    ports its own way and may call one by its description, so each is looked up in the interface table."""
+    root = NAMES["lldpLocPortTable"]
+    desc, ids, kinds = client.try_column(root + ".1.4"), client.try_column(root + ".1.3"), _kinds(client, root + ".1.2")
+    if not desc and not ids:
+        return {}
+    text = lambda oid: {i: text_of(x) for i, x in client.try_column(oid).items()}
+    name, descr, alias = text(NAMES["ifName"]), text(NAMES["ifDescr"]), text("1.3.6.1.2.1.31.1.1.1.18")
+    by_name, by_alias = {}, {}
+    for i in {*name, *descr}:
+        for n in (name.get(i), descr.get(i)):
+            if n:
+                by_name.setdefault(n.lower(), i)
+    for i, n in alias.items():
+        if n:
+            by_alias.setdefault(n.lower(), []).append(i)
+    out = {}
+    for no in {*desc, *ids}:
+        said, kind = text_of(desc.get(no)), kinds.get(no, 0)
+        id_ = _said_id(ids[no], kind, 3) if no in ids else ""
+        called = by_alias.get(said.lower(), [])
+        i = (by_name.get(id_.lower()) or by_name.get(said.lower()) or (id_ if id_ in name or id_ in descr else None)
+             or (called[0] if len(called) == 1 else None) or (no if no in name or no in descr else None))
+        if i:
+            port = said if said and said in (name.get(i), descr.get(i)) else name.get(i) or descr.get(i)
+        else:
+            port = (id_ if kind == 5 else "") or said or id_ or no        # 5: the ID is the interface's name
+        about = said or alias.get(i or "", "")
+        out[no] = (port, "" if about.lower() in {port.lower(), name.get(i or "", "").lower(), descr.get(i or "", "").lower()} else about, id_)
+    return out
+
+
 def neighbors(client):
     """LLDP and CDP neighbours as a list of dicts: protocol, local_port, remote_name, remote_port, remote_desc,
-    remote_addr. Either protocol may be absent on a device; that is not an error."""
+    remote_addr. Either protocol may be absent on a device; that is not an error. An LLDP one also has what the two devices call themselves
+    and the cable's ports (local_chassis, remote_chassis, local_port_id, remote_port_id), and the ports' descriptions (local_port_desc,
+    remote_port_desc)."""
     out = []
     # ---- LLDP
     base = NAMES["lldpRemEntry"]
     names, ports, pdesc, sdesc = (client.try_column(f"{base}.{i}") for i in (9, 7, 8, 10))
     chassis = client.try_column(f"{base}.5")
-    loc = client.try_column(NAMES["lldpLocPortTable"] + ".1.4")        # local port descriptions
-    locid = client.try_column(NAMES["lldpLocPortTable"] + ".1.3")
-    for idx in sorted(set(names) | set(ports) | set(chassis)):
+    found = sorted(set(names) | set(ports) | set(chassis))
+    if found:
+        chassis_kinds, port_kinds, mine = _kinds(client, f"{base}.4"), _kinds(client, f"{base}.6"), lldp_ports(client)
+        me = client.try_get(NAMES["lldpLocChassisId"]).get(NAMES["lldpLocChassisId"])
+        me = _said_id(me, 4, 4) if me is not None else ""
+        managed = {}                                       # <the neighbour's index>.<1: IPv4>.<4 bytes>.<the address it is managed at>
+        for i in client.try_column(NAMES["lldpRemManAddrTable"] + ".1.3"):
+            p = i.split(".")
+            if p[3:5] == ["1", "4"] and len(p) == 9:
+                managed.setdefault(".".join(p[:3]), ".".join(p[5:]))
+    for idx in found:
         parts = idx.split(".")
         local_no = parts[1] if len(parts) >= 3 else ""
-        rport = text_of(pdesc.get(idx)) if idx in pdesc and text_of(pdesc[idx]) else text_of(ports.get(idx, ""))
-        out.append({"protocol": "LLDP",
-                    "local_port": (text_of(loc[local_no]) if local_no in loc and text_of(loc[local_no])
-                                   else text_of(locid.get(local_no, "")) or local_no),
-                    "remote_name": text_of(names.get(idx, "")) or text_of(chassis.get(idx, "")),
-                    "remote_port": rport, "remote_desc": text_of(sdesc.get(idx, ""))[:120], "remote_addr": ""})
+        port, about, id_ = mine.get(local_no, (local_no, "", ""))
+        kind = port_kinds.get(idx, 0)
+        rid, rdesc = _said_id(ports.get(idx), kind, 3) if idx in ports else "", text_of(pdesc.get(idx))
+        rport = rid if kind == 5 and rid else rdesc or rid
+        rchassis = _said_id(chassis.get(idx), chassis_kinds.get(idx, 0), 4) if idx in chassis else ""
+        out.append({"protocol": "LLDP", "local_port": port, "remote_name": text_of(names.get(idx, "")) or rchassis,
+                    "remote_port": rport, "remote_desc": text_of(sdesc.get(idx, ""))[:120], "remote_addr": managed.get(".".join(parts[:3]), ""),
+                    "local_chassis": me, "remote_chassis": rchassis, "local_port_id": id_, "remote_port_id": rid,
+                    "local_port_desc": about, "remote_port_desc": "" if rdesc.lower() == rport.lower() else rdesc})
     # ---- CDP
     cbase = NAMES["cdpCacheEntry"]
     cid, cport, cplat, caddr = (client.try_column(f"{cbase}.{i}") for i in (6, 7, 8, 4))

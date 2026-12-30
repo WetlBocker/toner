@@ -1639,7 +1639,9 @@ class TopologyTab(QWidget):
             facts = [("Ports" if link["b_port"] else "Port", "  ⇄  ".join(x for x in (link["a_port"], link["b_port"]) if x)), ("Not checked", f"since {link['kept'][:16]}" if link["kept"] else "")]
         else:
             sub = "Link" + ("" if link.get("both") else ", the other end is a device Toner can't ask" if link.get("unasked") else ", seen from one end only") + (", a port is down" if link.get("down") else "")
-            facts = [("Ports", f"{link.get('a_port') or '?'}  ⇄  {link.get('b_port') or '?'}"), ("Protocol", ", ".join(sorted(link.get("protocols") or []))),
+            facts = [("Ports", f"{link.get('a_port') or '?'}  ⇄  {link.get('b_port') or '?'}"),
+                     ("Port descriptions", f"{link.get('a_desc') or 'none'}  ⇄  {link.get('b_desc') or 'none'}" if link.get("a_desc") or link.get("b_desc") else ""),
+                     ("Protocol", ", ".join(sorted(link.get("protocols") or []))),
                      ("Speed", link.get("speed", "") or ("wireless" if link.get("wireless") else ""))]
         if self.readings is not None and link.get("change") != "gone":
             r = self.readings.link(link)

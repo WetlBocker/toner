@@ -4,7 +4,7 @@ Stored text is cleaned first: volatile lines (timestamps, byte counts) are dropp
 has passwords, keys and SNMP communities masked; with masking turned off they are kept in `secret`, encrypted to the backups key
 (core/roles.py), which only roles allowed to see them hold. With sign-in off there is no such key: the body is kept as it was read.
 """
-from core import proxy
+from core import proxy, redirects
 import difflib
 import hashlib
 import io
@@ -301,7 +301,7 @@ def _fetch_firewall(dev, opts):
 def _api_config(dev, token, opts):
     import requests
     from core import tlsverify
-    kw = dict(verify=tlsverify.verify(dev), timeout=max(opts["http_timeout"], 60), **proxy.requests_kwargs(dev))
+    kw = dict(verify=tlsverify.verify(dev), timeout=max(opts["http_timeout"], 60), hooks=redirects.STAY, **proxy.requests_kwargs(dev))
     base = f"https://{dev['host']}:{dev.get('port') or 443}"
     if dev["vendor"] == "fortinet":
         url, headers = f"{base}/api/v2/monitor/system/config/backup", {"Authorization": f"Bearer {token}"}

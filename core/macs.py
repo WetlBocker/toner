@@ -189,6 +189,7 @@ def unifi(devices, clients, entry, host=""):
     devices = [d for d in devices or [] if isinstance(d, dict)]
     me = own_device(devices, host)
     text = lambda x: str(x or "").strip()
+    address = lambda c: c.get("ip") or c.get("last_ip") or (c.get("fixed_ip") if c.get("use_fixedip") else "")       # UniFi Network 10 may leave ip out
     named = lambda d: entry if d is me else text(d.get("name") or d.get("hostname") or d.get("mac"))
     by, seen, names, arp = {clean(d.get("mac")): d for d in devices if clean(d.get("mac"))}, {}, {}, {}
 
@@ -207,7 +208,7 @@ def unifi(devices, clients, entry, host=""):
     for c in clients or []:
         mac = clean(c.get("mac")) if isinstance(c, dict) else ""
         if mac:
-            names[mac], arp[mac] = text(c.get("name") or c.get("hostname")), text(c.get("ip"))
+            names[mac], arp[mac] = text(c.get("name") or c.get("hostname")), text(address(c))
             if c.get("is_wired") and mac not in by:
                 put(mac, c.get("sw_mac"), c.get("sw_port"))
     for mac, d in by.items():

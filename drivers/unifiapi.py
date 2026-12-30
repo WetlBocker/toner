@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import requests
 
-from core import proxy, tlsverify
+from core import proxy, redirects, tlsverify
 from .base import Driver, OK, WARN, FAIL
 
 CLOUD_HOST = "api.ui.com"
@@ -38,7 +38,7 @@ class UnifiApi(Driver):
         for attempt in range(2):                                      # one polite retry when the rate limit is hit
             r = requests.get(self.base() + path, params=params or None,
                              headers={"X-API-KEY": self.password or "", "Accept": "application/json"},
-                             timeout=self.opts["http_timeout"], verify=self.verify(), **proxy.requests_kwargs(self.dev))
+                             timeout=self.opts["http_timeout"], verify=self.verify(), hooks=redirects.STAY, **proxy.requests_kwargs(self.dev))
             if r.status_code == 429 and attempt == 0:
                 try:
                     wait = float(r.headers.get("Retry-After", 1))
