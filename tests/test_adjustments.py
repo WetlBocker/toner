@@ -337,6 +337,11 @@ w.go("Tools"); w.tools.tabs.setCurrentWidget(tp); app.processEvents()
 tp.select_link(links[0], "l2"); app.processEvents()
 check("clicking a Port-Channel's line opens a card listing its members", tp.l2.card.isVisible() and tp.l2.card.role.text() == "Port-Channel Po1  ⇄  Po1, 2 members"
       and tp.l2.card.grid.count() == 4, tp.l2.card.role.text())
+tp.select_link({**links[1], "a_port": "Gi1/0/5", "b_port": "Gi1/0/9", "a_desc": "Uplink to the closet", "b_desc": ""}, "l2"); app.processEvents()
+said = [widget_at(tp.l2.card.grid, i).text() for i in range(tp.l2.card.grid.count())]
+check("a cable's card has its ports' descriptions", "Port descriptions" in said and any("Uplink to the closet" in x for x in said), said)
+tp.select_link(links[1], "l2"); app.processEvents()
+check("...and no line for them when the ports have none", "Port descriptions" not in [widget_at(tp.l2.card.grid, i).text() for i in range(tp.l2.card.grid.count())])
 sc = QGraphicsScene()
 na, nb = TU.NodeItem("sw1", "switch", "", True, "sw1"), TU.NodeItem("sw2", "switch", "", True, "sw2")
 na.setPos(0, 0); nb.setPos(400, 0); sc.addItem(na); sc.addItem(nb)

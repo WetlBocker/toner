@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import requests
 
-from core import proxy, tlsverify
+from core import proxy, redirects, tlsverify
 from core import quiet
 
 DEFAULT_PORT = 8006
@@ -39,7 +39,7 @@ def create_token(dev, username, password, timeout=20):
     host, port = dev["host"], dev.get("port") or DEFAULT_PORT
     verify = tlsverify.verify(dev)
     base = f"https://{host}:{port}/api2/json"
-    common = dict(verify=verify, timeout=timeout, **proxy.requests_kwargs(dev))
+    common = dict(verify=verify, timeout=timeout, hooks=redirects.STAY, **proxy.requests_kwargs(dev))
     try:
         r = requests.post(f"{base}/access/ticket", data={"username": username, "password": password}, **common)
         if r.status_code != 200:

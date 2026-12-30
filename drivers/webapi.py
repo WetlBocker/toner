@@ -3,7 +3,7 @@ one session for the run, the self-signed certificate accepted unless 'Verify SSL
 and readable errors for the usual failures. Each driver adds its own way of signing in (a token, a cookie, a header)."""
 import requests
 
-from core import proxy, tlsverify
+from core import proxy, redirects, tlsverify
 from core import quiet
 from .base import AuthRejected, Driver
 
@@ -43,7 +43,7 @@ class WebApi(Driver):
         """One request. JSON back (None for an empty body); `optional`: a 400, 404 or 501 (this version has no such path) gives None;
         `raw`: the response itself. A 401 ends the run (AuthRejected): every check would fail the same way."""
         kw.setdefault("timeout", self.opts["http_timeout"])
-        r = self.transport(method, (self.base() + path) if path.startswith("/") else path, **{**proxy.requests_kwargs(self.dev), **kw})
+        r = self.transport(method, (self.base() + path) if path.startswith("/") else path, **{**proxy.requests_kwargs(self.dev), "hooks": redirects.STAY, **kw})
         code = getattr(r, "status_code", 200)
         if code in (400, 404, 501) and optional:
             return None

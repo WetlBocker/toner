@@ -56,10 +56,10 @@ class TruenasDriver(RestApi):
             return {}
         try:
             import requests
-            from core import proxy
+            from core import proxy, redirects
             headers, _auth = self.auth()
             r = requests.post(self.base() + "/disk/temperatures", json={"names": names}, headers={"Accept": "application/json", **headers},
-                              timeout=self.opts["http_timeout"], verify=tlsverify.verify(self.dev), **proxy.requests_kwargs(self.dev))
+                              timeout=self.opts["http_timeout"], verify=tlsverify.verify(self.dev), hooks=redirects.STAY, **proxy.requests_kwargs(self.dev))
             if r.status_code != 200:
                 return {}
             data = r.json()

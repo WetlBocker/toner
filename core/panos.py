@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 
 import requests
 
-from core import proxy, tlsverify
+from core import proxy, redirects, tlsverify
 
 
 def keygen(dev, username, password, timeout=20):
@@ -16,7 +16,7 @@ def keygen(dev, username, password, timeout=20):
     verify = tlsverify.verify(dev)
     try:
         r = requests.post(f"https://{host}:{port}/api/", data={"type": "keygen", "user": username, "password": password},
-                          verify=verify, timeout=timeout, **proxy.requests_kwargs(dev))
+                          verify=verify, timeout=timeout, hooks=redirects.STAY, **proxy.requests_kwargs(dev))
     except requests.exceptions.SSLError:
         raise ValueError("The firewall's certificate is not trusted. Untick 'Verify SSL certificate' on this tab to accept it, then try again.") from None
     except requests.exceptions.Timeout:

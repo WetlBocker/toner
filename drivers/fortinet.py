@@ -1,6 +1,6 @@
 import re
 
-from core import display, proxy, tlsverify
+from core import display, proxy, redirects, tlsverify
 from core import quiet
 import requests
 
@@ -60,7 +60,7 @@ class FortinetDriver(Driver):
         port = d.get("port") or 443
         r = requests.get(f"https://{d['host']}:{port}/api/v2/{api}/{path}",
                          headers={"Authorization": f"Bearer {self.password}"},
-                         verify=tlsverify.verify(d), timeout=self.opts["http_timeout"], **proxy.requests_kwargs(d))
+                         verify=tlsverify.verify(d), timeout=self.opts["http_timeout"], hooks=redirects.STAY, **proxy.requests_kwargs(d))
         r.raise_for_status()
         return r.json() if whole else r.json()["results"]
 

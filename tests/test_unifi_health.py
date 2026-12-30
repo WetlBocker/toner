@@ -32,7 +32,7 @@ class Resp:
         if isinstance(self.body, int): raise requests.HTTPError(f"{self.body} error")
     def json(self): return self.body
 class Session:
-    def __init__(self): self.headers, self.proxies = {}, {}
+    def __init__(self): self.headers, self.proxies, self.hooks = {}, {}, {"response": []}
     def post(self, url, **k): return Resp({})
     def get(self, url, **k):
         asked.append(url)

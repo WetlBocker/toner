@@ -82,7 +82,7 @@ class Resp:
         if self.status_code >= 400: raise requests.HTTPError(f"{self.status_code} error")
 class Session:
     made, refuse = [], False
-    def __init__(self): self.headers, self.proxies, self.verify, self.calls, self.verifies = {}, {}, True, [], []; Session.made.append(self)
+    def __init__(self): self.headers, self.proxies, self.hooks, self.verify, self.calls, self.verifies = {}, {}, {"response": []}, True, [], []; Session.made.append(self)
     def post(self, url, **k): self.verifies.append(k.get("verify")); self.calls.append(("POST", url, k.get("json"))); return Resp([])
     def get(self, url, **k):
         self.verifies.append(k.get("verify")); self.calls.append(("GET", url, None))

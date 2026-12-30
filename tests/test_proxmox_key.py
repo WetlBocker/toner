@@ -135,7 +135,7 @@ th = db.get_thresholds()
 rows = run_one({"name": "mer", "vendor": "meraki", "host": "127.0.0.1", "password": "k", "checkopts": "", "location": ""}, th, {**db.runtime_options(), "retries": 2, "retry_delay": 0})
 check("Meraki with a bad key: one 'connection' row that says what happened", len(rows) == 1 and rows[0].message == "the device's API answered HTTP 401: the login or key was not accepted", rows)
 check("... and no address in it", "api.meraki.com" not in rows[0].message and "http" not in rows[0].message.lower().replace("api answered http", ""))
-UN.requests.Session = lambda: type("S", (), {"verify": True, "proxies": {}, "headers": {}, "post": lambda self, *a, **k: R(401)})()
+UN.requests.Session = lambda: type("S", (), {"verify": True, "proxies": {}, "headers": {}, "hooks": {"response": []}, "post": lambda self, *a, **k: R(401)})()
 rows = run_one({"name": "uni", "vendor": "unifi", "host": "127.0.0.1", "username": "u", "password": "k", "checkopts": "", "location": ""}, th, {**db.runtime_options(), "retries": 0})
 check("the UniFi console login with a bad password says the sign-in was refused, with no address", rows[0].message == "the console did not accept the user name and password (HTTP 401)", rows)
 class Weird(Exception): pass

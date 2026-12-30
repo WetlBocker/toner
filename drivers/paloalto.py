@@ -1,4 +1,4 @@
-from core import proxy, display, tlsverify
+from core import proxy, display, redirects, tlsverify
 from core import quiet
 import json
 import re
@@ -86,7 +86,7 @@ class PaloAltoDriver(Driver):
         d = self.dev
         r = requests.get(f"https://{d['host']}:{d.get('port') or 443}/api/",
                          params={"type": "op", "cmd": cmd}, headers={"X-PAN-KEY": self.password or ""},
-                         verify=tlsverify.verify(d), timeout=self.opts["http_timeout"], **proxy.requests_kwargs(d))
+                         verify=tlsverify.verify(d), timeout=self.opts["http_timeout"], hooks=redirects.STAY, **proxy.requests_kwargs(d))
         if r.status_code in (401, 403):
             why = ""
             try:

@@ -457,7 +457,7 @@ class LoginResp:
     def json(self): return {"data": self.data}
     def raise_for_status(self): pass
 class LoginSession:
-    def __init__(self): self.headers, self.proxies, self.verify = {}, {}, True
+    def __init__(self): self.headers, self.proxies, self.verify, self.hooks = {}, {}, True, {"response": []}
     verifies, refuse, sent = [], None, []
     def post(self, url, **k):
         LoginSession.verifies.append(k.get("verify")); LoginSession.sent.append(k.get("json"))
