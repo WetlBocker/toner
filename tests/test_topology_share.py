@@ -61,7 +61,7 @@ print("== a copy that is safe to share")
 path = lambda n: os.path.join(SP, n)
 asked = []
 def save(name): QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (asked.append(a[2]), (path(name), ""))[1])
-SECRET = ("8.8.8", "example", "corp")
+HIDDEN = ("8.8.8", "example", "corp")
 tab.drop_domain.setChecked(False); tab.redraw(); pump()
 before = [(b.caption, b.sub) for b in tab.l2.boxes.values()]
 menu = next(a.menu() for a in tab.save_btn.menu().actions() if a.menu())
@@ -72,17 +72,17 @@ for i, kind in enumerate(("png", "svg", "drawio", "vsdx", "csv")):
         check("a picture is written", os.path.getsize(path("safe.png")) > 5000); continue
     raw = open(path(f"safe.{kind}"), "rb").read()
     text = "\n".join(zipfile.ZipFile(path("safe.vsdx")).read(n).decode("utf-8", "replace") for n in zipfile.ZipFile(path("safe.vsdx")).namelist()) if kind == "vsdx" else raw.decode("utf-8")
-    left = [s for s in SECRET if s in text.replace("purl.org", "").replace("schemas.microsoft.com", "")]
+    left = [s for s in HIDDEN if s in text.replace("purl.org", "").replace("schemas.microsoft.com", "")]
     check(f"{kind}: no public address and no domain, the rest is there", not left and "192.0.2.2" in text and "public 1" in text and "sw1" in text, (left, text[:300]))
 check("the file is called so", all("to-share" in n for n in asked), asked)
 check("it says what was taken out, and what is still in it", "1 public address" in told[-1] and "domain name" in told[-1] and "Device names" in told[-1], told[-1])
-check("the map on the screen is as it was", [(b.caption, b.sub) for b in tab.l2.boxes.values()] == before and any("example.com" in c for c, _s in before))
+check("the map on the screen is as it was", [(b.caption, b.sub) for b in tab.l2.boxes.values()] == before and before[0][0] and not any("domain 1" in c or "public 1" in c for c, _s in before), before)
 save("plain.drawio"); tab.save_btn.menu().actions()[2].trigger()
 check("the ordinary copy still has everything", "8.8.8.8" in open(path("plain.drawio"), encoding="utf-8").read())
 tab.tab_l3.setChecked(True); pump()
 save("l3.drawio"); menu.actions()[2].trigger()
 text = open(path("l3.drawio"), encoding="utf-8").read()
-check("the Layer 3 map too: a public network", not [s for s in SECRET if s in text] and "192.0.2.0/24" in text and "public" in text, text[:400])
+check("the Layer 3 map too: a public network", not [s for s in HIDDEN if s in text] and "192.0.2.0/24" in text and "public" in text, text[:400])
 seen_ = {}
 tab.save_picture = lambda kind, share=None: ""
 n = len(told); menu.actions()[0].trigger()
