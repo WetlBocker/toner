@@ -438,11 +438,7 @@ class ScanningTab(ResultsTab):
 
     def _advisory_rows(self):
         """The advisory rows among what is shown: a check that is neither a fixed row nor a hardening rule, with a CVSS score (or "CVSS not given") in its value."""
-        out = []
-        for r in self.shown_rows():
-            if scanfindings.is_advisory(r):
-                out.append((r, advisories.cvss_of(r.value)))
-        return out
+        return [(r, advisories.cvss_of(r.value)) for r in self._shown() if scanfindings.is_advisory(r)]
 
     def draw_charts(self):
         if not getattr(self, "charts", None) or not self.charts.isVisible():
@@ -454,10 +450,12 @@ class ScanningTab(ResultsTab):
             self.vendor_chart.draw(lambda p: chartspec.empty(note))
             self.cvss_chart.draw(lambda p: chartspec.empty(""))
             return
-        by_vendor = {}
+        by_vendor, names = {}, {}
         for r, _score in rows:
-            key = r.device.split("@@")[0]
-            vendor = display.vendor_name(self._vendors.get(r.device) or self._vendors.get(key) or "") or "(no vendor)"
+            vendor = names.get(r.device)
+            if vendor is None:
+                vendor = display.vendor_name(self._vendors.get(r.device) or self._vendors.get(r.device.split("@@")[0]) or "") or "(no vendor)"
+                names[r.device] = vendor
             by_vendor.setdefault(vendor, {"FAIL": 0, "WARN": 0, "OK": 0})
             by_vendor[vendor][r.status if r.status in ("FAIL", "WARN") else "OK"] += 1
         vendors_ = sorted(by_vendor, key=lambda v: (-sum(by_vendor[v].values()), v.lower()))
@@ -553,15 +551,19 @@ class ScanningTab(ResultsTab):
     def _save(self):
         db.save_scan(self.ran)
 
-    def shown_rows(self, what=None):
-        """A tab's rows (None: the open one, BOTH: all), device by device, worst first: what an export holds, however the list is grouped."""
-        out = []
+    def _shown(self, what=None):
+        """A tab's rows (None: the open one, BOTH: all) that the search box and the filter leave, device by device, worst first."""
         for rows in self._searched(self._group(what)).values():
             include, listed = self._rows_for(rows)
-            for r in listed if include else ():
-                copy = type(r)(**{**r.__dict__, "device": db.label_org(r.device)})
-                copy.url = self.link_for(r)                        # the report links an advisory id to its page
-                out.append(copy)
+            yield from listed if include else ()
+
+    def shown_rows(self, what=None):
+        """Those rows as an export holds them, however the list is grouped: copies, with the device's label and the advisory's page."""
+        out = []
+        for r in self._shown(what):
+            copy = type(r)(**{**r.__dict__, "device": db.label_org(r.device)})
+            copy.url = self.link_for(r)                            # the report links an advisory id to its page
+            out.append(copy)
         return out
 
     def export(self, title, pattern, fn, open_after, what=None):
