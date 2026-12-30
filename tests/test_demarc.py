@@ -549,9 +549,10 @@ print("== a reply that never arrived")
 db.save_device(dev("core-sw5"))
 server.inject.append(("/ingest/v1/batch", None, None))        # Demarc stores it, then the connection drops
 before = server.last_seq
-snd.step()
+now = time.time()
+snd.step(now)
 check("Toner keeps the changes and tries again later", q.waiting() == 1 and q.get("error", {}).get("code") == "unreachable")
-check("...after 15 seconds", 14 <= q.get("next_try") - time.time() <= 16)
+check("...after 15 seconds", q.get("next_try") == now + 15, q.get("next_try") - now)      # counted from the start of the round, however slow the computer
 q.set(next_try=None)
 snd.step()
 check("the resend is stored once, and acknowledged", q.waiting() == 0 and server.last_seq == before + 1 and q.get("error") is None)
