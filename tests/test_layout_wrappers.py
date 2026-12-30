@@ -57,6 +57,19 @@ snap = SD.snapshot(pg)
 check("the page reads as before", set(snap) == {"Secret", "Both"}, snap)
 check("reading it keeps no item wrappers", items_held() == [], len(items_held()))
 
+print("== the device page's time range")
+import keyring
+keyring.get_password = lambda s, u: None
+from ui.device_view import DeviceView
+db.save_device(dict(name="fw", vendor="fortinet", host="192.0.2.1", port=0, platform="", username="u", site="default", verify_ssl=0, ha_expected=0, enabled=1, location="", folder_id=None))
+view = DeviceView(db.find_device("fw")); view.show(); app.processEvents()
+held_for_range = lambda: [o for o in items_held() if o.widget() is view.range]
+check("it moves between the History and Trends tabs, so no wrapper is kept for its place on either", held_for_range() == [], held_for_range())
+for tab in (2, 1, 2):
+    view.tabs.setCurrentIndex(tab); app.processEvents()
+    check(f"...nor after a move to tab {tab}", view.range.isVisibleTo(view.tabs.widget(tab)) and held_for_range() == [], held_for_range())
+view.hide()
+
 print("== a layout written in Python (FlowLayout)")
 flow_host = QWidget(); flow = FlowLayout(); flow_host.setLayout(flow)
 for t in "abc": flow.addWidget(QLabel(t))
