@@ -40,6 +40,9 @@ Tick **Virtual machines** and **Wi-Fi clients** there too. For a Proxmox node an
 Meraki, Mist, Cisco Catalyst 9800 over SSH and over SNMP, an older Cisco controller, Aruba Instant, an Aruba controller, Ruckus ZoneDirector, MikroTik with its own radios and with CAPsMAN): pick an access point and compare how many
 are on each Wi-Fi name, and one client's address and VLAN, with the controller's own client page. The access point should be the tile that the switch already announced, not a second one. None of these were tried on real equipment yet.
 
+With an **OPNsense** firewall: its networks, VLANs and VPNs on the Layer 3 map against Interfaces > Overview, its routes against System > Routes > Status, and, with Devices by MAC address ticked, a few names against its DHCP leases. With
+os-lldpd installed its cables are on the Layer 2 map too.
+
 Read the **Addresses** lines under Checks on the same page: each has to be a real mistake. One that is not (a cluster, a pair that shares an address in a way of its own, a device with several networks) is worth a report. Then save a
 **Copy that is safe to share** of both maps and the Links table, and look for your public addresses and domain names in them.
 
