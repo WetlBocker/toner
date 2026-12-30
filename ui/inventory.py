@@ -4,7 +4,7 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QSplitter, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
-from core import agents, audit, bulk, db, display, findall, orgs, perms, profiles, scope, unifikids, vendors
+from core import agents, audit, bulk, byhand, db, display, findall, orgs, perms, profiles, scope, unifikids, vendors
 from ui import icons, motion, status as st, theme, viewonly
 from ui.agentfleet import AgentFleet
 from ui.columns import ColumnChooser
@@ -832,6 +832,7 @@ class InventoryTab(InventoryFiles, QWidget):
                 db.move_device_secrets(old_name, dev["name"])          # password, token and SNMP secrets follow the name
                 agents.rename(old_name, dev["name"])
                 unifikids.rename(old_name, dev["name"])
+                byhand.rename(old_name, dev["name"])
             if secret:
                 db.set_secret(db.secret_name(dev["name"]), secret)
             elif drop:                                                 # a stale key or password of another kind (DeviceDialog.drops_secret)

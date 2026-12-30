@@ -45,6 +45,8 @@ os-lldpd installed its cables are on the Layer 2 map too.
 
 Read the **Addresses** lines under Checks on the same page: each has to be a real mistake. One that is not (a cluster, a pair that shares an address in a way of its own, a device with several networks) is worth a report. Then save a
 **Copy that is safe to share** of both maps and the Links table, and look for your public addresses and domain names in them.
+Fold a folder with **Folded**, and compare the tile's lines with the cables that leave those devices. Add a link with **By hand**, discover again, and see that it is still there; one that you add where a cable is already on the map has to become
+part of that cable, not a second line.
 
 Also check **Configs**: back up the device, change one line, back up again. Toner should show a diff of exactly that line.
 
