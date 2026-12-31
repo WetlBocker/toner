@@ -713,6 +713,7 @@ class MapView(QGraphicsView):
             n.setPos(x, y)
             n.setToolTip(f"{topology.label_of(name, nodes)}\n{topology.ROLE_NAMES[info['role']]}\nClick to see what is in it" if info.get("net") else
                          f"{topology.label_of(name, nodes)}\n{info['fold'].partition(': ')[0]} of {info['sub']}\nClick for details, double-click to unfold" if info.get("fold") else
+                         f"{caption}\n{topology.ROLE_NAMES.get(roles.get(name, 'unknown'))}\nClick for details, double-click to unfold" if info.get("set") and info["set"] not in (opts.get("opened") or ()) else
                          f"{db.label(name)}\n{topology.ROLE_NAMES.get(roles.get(name, 'unknown'))}" + (f"\n{info['addr']}" if info.get("addr") else "")
                          + ("" if info.get("inventory") else "\nnot in the inventory") + "\nClick for details, double-click to open, right-click for actions")
             if (opts.get("notes") or {}).get(name):
@@ -1029,6 +1030,7 @@ class TopologyTab(QWidget):
         self.wrong_addresses, self.addresses_read = [], 0              # what core/addresses.py said of the last discovery
         self.drawn = {"l2": ({}, []), "l3": ({}, [])}
         self.whole = dict(self.drawn)                                  # the same before folders and locations are folded: the Links table and the counts
+        self.turned, self.opened = set(), {}                           # the groups that are not as Endpoints says; those drawn one by one: {group: (what its tile is called, its members)}
         self.selected = {"l2": None, "l3": None}
         self.vlan_ports, self.vlan_names, self.vlan_colours, self.vlan_wrong = vlans.Ports([]), {}, {}, []      # what the discovery read of VLANs
         self.on_path = None                                            # the layer whose map has a path lit up
@@ -1279,6 +1281,9 @@ class TopologyTab(QWidget):
         self.live.toggled.connect(self._live)
         self.find.textChanged.connect(lambda _t: self._highlight())
         self.funnel.changed.connect(self.redraw)
+        self.endpoints.changed.connect(lambda _k: self.turned.clear())      # the switch is for all of them
+        for b in self.endpoints.buttons.values():                      # also a click on the choice that it is on
+            b.clicked.connect(lambda *_: self.turned and (self.turned.clear(), self.redraw()))
         for seg in (self.protocol, self.seen, self.endpoints, self.layout_mode, self.links_filter):
             seg.changed.connect(lambda _k: self.redraw())
         for box in (self.show_ip, self.show_platform, self.merge, self.short_ports, self.drop_domain, self.show_nets):
@@ -1406,6 +1411,7 @@ class TopologyTab(QWidget):
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3 = [], [], "", [], []
         self.nodes, self.links, self.nodes3, self.links3, self.by_mac, self.by_arp, self.guests = {}, [], {}, [], ({}, []), [], []
         self.wrong_addresses, self.addresses_read = [], 0              # core/addresses.py
+        self.turned.clear()
         self._blank()
         self._list_routers()
         self._list_vlans()
@@ -1632,7 +1638,8 @@ class TopologyTab(QWidget):
         nodes = {n: info for n, info in self.nodes.items() if any(n in (l["a"], l["b"]) for l in links)}
         kinds = self._guest_kinds()
         mine = {h[s] for h in self.hand["links"] for s in "ab"} | {n["on"] for n in self.hand["notes"] if n.get("on")}      # a phone with a link or a note of its own stays a tile of its own
-        nodes, links = topology.group_endpoints(nodes, links, self.roles, o["endpoints"], {r["device"] for r in self.guests if r["of"] in kinds} | mine)
+        self.opened = {}
+        nodes, links = topology.group_endpoints(nodes, links, self.roles, o["endpoints"], {r["device"] for r in self.guests if r["of"] in kinds} | mine, self.turned, self.opened)
         for l in links:
             if l["b"] in nodes and nodes[l["b"]].get("group"):
                 l["group_link"] = True
@@ -1647,7 +1654,7 @@ class TopologyTab(QWidget):
             nodes = {**{n: more[n] for l in lines for n in (l["a"], l["b"])}, **nodes}
             links = links + lines
         known = {**self.by_mac[0], **self.nodes}
-        more, lines = guests.draw(self.guests, nodes, o["endpoints"], kinds, keep)
+        more, lines = guests.draw(self.guests, nodes, o["endpoints"], kinds, keep, self.turned, self.opened)
         nodes, links = {**nodes, **{n: known.get(n) or info for n, info in more.items()}}, links + lines
         if self.hand["links"] and o["seen"] != "both":
             hidden = {n for n, info in self.nodes.items() if n not in nodes and not info["inventory"] and self.roles.get(n) in topology.ENDPOINT_ROLES} if o["endpoints"] == "hide" else ()
@@ -1712,7 +1719,7 @@ class TopologyTab(QWidget):
                 pos = self._organic(layer, nodes, links, fixed)
             self.drawn[layer] = (nodes, links)
             about = {n: info for n, info in nodes.items() if not info.get("net")}
-            view.draw(nodes, links, pos, roles, status, {**o, "notes": byhand.notes_on(self.hand["notes"], about)}, columns, [n for n in self.hand["notes"] if n.get("layer") == layer])
+            view.draw(nodes, links, pos, roles, status, {**o, "notes": byhand.notes_on(self.hand["notes"], about), "opened": self.opened}, columns, [n for n in self.hand["notes"] if n.get("layer") == layer])
             view.card.hide()
         self.fold_btn.setText(f"{n} folded" if (n := sum(bool(i.get("fold")) for i in {**self.drawn["l2"][0], **self.drawn["l3"][0]}.values())) else "None")
         self._show_live()
@@ -1978,8 +1985,11 @@ class TopologyTab(QWidget):
                 it.setPos(it.note["x"], it.note["y"])
 
     def _open(self, name):
+        key = self._info(name).get("set")
         if self._info(name).get("fold"):
             self.fold(self._info(name)["fold"], False)
+        elif key and key not in self.opened:
+            self.turn(key)
         elif self._info(name).get("inventory"):
             self.open_device.emit(name)
 
@@ -2115,14 +2125,14 @@ class TopologyTab(QWidget):
             actions = [("Details", lambda: self.open_device.emit(name)), ("SSH", lambda: self.open_ssh.emit(name)),
                        ("Run checks", lambda: self.run_checks.emit([name])), ("Ping", lambda: self.ping.emit(name))]
         elif info.get("many"):
-            actions = [("Show each", lambda: self.endpoints.set("each"))] if info.get("guests") else []
+            actions = self._unfolds(info)
         elif info.get("fold"):
             actions = [("Unfold", lambda: self.fold(info["fold"], False))]
         elif info.get("group"):
-            actions = [("Show each", lambda: self.endpoints.set("each"))]
+            actions = self._unfolds(info)
         else:
             actions = [("Add to inventory...", lambda: self._add(name))]
-        actions = [a for a in actions if role_ok(a[0])]
+        actions = [a for a in actions if role_ok(a[0])] + self._folds(name, layer)
         if layer == "l3" and any(r["device"] == name for r in self.route_rows):
             actions.append(("Routes", lambda: self.show_routes(name)))
         if len(nodes) > 1 and not (layer == "l3" and name == l3map.INTERNET):      # the internet has no table to start from
@@ -2203,15 +2213,15 @@ class TopologyTab(QWidget):
             return [a for a in [("Details...", lambda: self.open_device.emit(name)), ("Edit...", lambda: self.inventory_action.emit("edit", name)),
                     ("Open SSH session", lambda: self.open_ssh.emit(name)), ("Run Checks", lambda: self.run_checks.emit([name])),
                     ("Scan for vulnerabilities", lambda: self.inventory_action.emit("scan", name)),
-                    ("Edit tags, folder, profile...", lambda: self.inventory_action.emit("tags", name)), ("Ping", lambda: self.ping.emit(name)), *noted, tier,
+                    ("Edit tags, folder, profile...", lambda: self.inventory_action.emit("tags", name)), ("Ping", lambda: self.ping.emit(name)), *noted, *self._folds(name, layer), tier,
                     ("Delete...", lambda: self.inventory_action.emit("delete", name))] if role_ok(a[0])]
         if info.get("many"):
-            return [("Details...", lambda: self.select(name, layer)), *([("Show each", lambda: self.endpoints.set("each"))] if info.get("guests") else []), tier]
+            return [("Details...", lambda: self.select(name, layer)), *self._unfolds(info), *self._folds(name, layer), tier]
         if info.get("group"):
-            return [("Show each", lambda: self.endpoints.set("each")), tier]
+            return [*self._unfolds(info), tier]
         if info.get("net"):
             return [("Details...", lambda: self.select(name, layer))] + ([tier] if name != l3map.INTERNET else [])
-        return [*([] if info.get("own") else [("Add to inventory...", lambda: self._add(name))]), *noted, tier]
+        return [*([] if info.get("own") else [("Add to inventory...", lambda: self._add(name))]), *noted, *self._folds(name, layer), tier]
 
     def node_menu(self, name, pos, layer="l2"):
         self._menu(self.node_actions(name, layer), pos)
@@ -2223,6 +2233,26 @@ class TopologyTab(QWidget):
                 menu.addSeparator()
             menu.addAction(label.replace("&", "&&"), fn)
         menu.exec(pos)
+
+    # ---------------------------------------------------------------- one group of endpoints, virtual machines or Wi-Fi clients
+    def turn(self, key):
+        """Unfold a group that is one tile, or fold it again; the others stay as they are. The card that comes up has the way back."""
+        self.turned ^= {key}
+        self.path_from = None
+        self.redraw()
+        nodes = self.drawn["l2"][0]
+        name = key[0] if key in self.opened else next((n for n, info in nodes.items() if info.get("set") == key), None)
+        if name in nodes:                                              # not where its host is in a folded folder
+            self.l2.boxes[name].setSelected(True)
+            self.select(name, "l2")
+
+    def _unfolds(self, info):
+        key = info.get("set")
+        return [("Unfold", lambda *_: self.turn(key))] if key and key not in self.opened else []
+
+    def _folds(self, name, layer):
+        """What is drawn one by one under this tile, or together with it, to fold again."""
+        return [(f"Fold {what}", lambda *_, key=key: self.turn(key)) for key, (what, members) in self.opened.items() if name == key[0] or name in members] if layer == "l2" else []
 
     # ---------------------------------------------------------------- folded folders and locations
     def fold(self, label, on):

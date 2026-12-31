@@ -146,10 +146,10 @@ def how_many(r):
     return ", ".join(few(n - boxes, "VM") + few(boxes, "container"))
 
 
-def draw(found, nodes, mode="group", kinds=KINDS, among=None):
+def draw(found, nodes, mode="group", kinds=KINDS, among=None, but=(), opened=None):
     """({name: info}, [link]) to draw beside a graph whose tiles are `nodes`: the guests that find() gave, one tile for each host or Wi-Fi name ('group'),
     each its own ('each'), or only those that are in the inventory ('hide'), which always are their own. `among`: the inventory's devices that the
-    map is narrowed to: a host that is one of them with all it has, and those of the others' guests that are."""
+    map is narrowed to: a host that is one of them with all it has, and those of the others' guests that are. `but` and `opened`: as in topology.group_endpoints, a group being (host, 'vm' or 'wifi', Wi-Fi name)."""
     from core import topology
     keys = {d["key"] for d in db.list_devices()}
     new, out = {}, []
@@ -159,8 +159,11 @@ def draw(found, nodes, mode="group", kinds=KINDS, among=None):
         host, here = r["device"], lambda n: n in nodes or n in new
         some = r["guests"] if among is None or r["device"] in among else [g for g in r["guests"] if g["is"] in among]
         left = r["count"] - len(r["guests"]) if some is r["guests"] else 0
-        own = [g for g in some if g["is"] or mode == "each"]
-        rest = [g for g in some if not (g["is"] or mode == "each")] if mode != "hide" else []
+        key, loose = (host, r["of"], r["group"]), [g for g in some if not g["is"]]
+        each = mode != "hide" and (mode == "each") != (key in but)
+        own = [g for g in some if g["is"] or each]
+        rest = loose if mode != "hide" and not each else []
+        members = opened.setdefault(key, (how_many({**r, "guests": loose, "count": len(loose) + left}), set()))[1] if each and loose and len(loose) + left > 1 and opened is not None else set()
         if len(rest) + (left if mode != "hide" else 0) == 1 and rest:
             own, rest = own + rest, []
         if mode == "hide" and host not in keys and not here(host) or not own and not rest and not (left and mode != "hide"):
@@ -177,12 +180,15 @@ def draw(found, nodes, mode="group", kinds=KINDS, among=None):
             if not here(name):
                 new[name] = {"inventory": name in keys, "addr": g["addr"], "names": {topology._key(name), *g["macs"]}, "said": g["name"], "maker": macs.oui.maker(name) if role == "client" and _MAC.match(name) else "",
                              "role": role, "guest": g, "sub": ", ".join(x for x in (vlan_words([g]), "" if g["on"] else "off") if x)}
+            if not g["is"]:
+                members.add(name)
             out.append({**line, "b": name, "a_port": g["port"] or r["group"], "a_vlans": _carried(g)})
         n = len(rest) + left if mode != "hide" else 0
         if n:
             name = f"{host} » {r['group'] or ('Wi-Fi' if r['of'] == 'wifi' else 'virtual machines')}"
+            members.add(name)                                                          # the tile of those that are only counted
             seen = [{"mac": next(iter(g["macs"]), ""), "name": g["name"], "addr": g["addr"], "maker": "", "is": g["is"], "guest": g} for g in rest]
-            new[name] = {"inventory": False, "addr": "", "group": True, "guests": r["of"], "on": r["group"], "role": role, "count": n, "members": [g["name"] or next(iter(g["macs"]), "") for g in rest], "seen": seen,
+            new[name] = {"inventory": False, "addr": "", "group": True, "set": key if loose else None, "guests": r["of"], "on": r["group"], "role": role, "count": n, "members": [g["name"] or next(iter(g["macs"]), "") for g in rest], "seen": seen,
                          "many": how_many({**r, "guests": rest, "count": n}) if rest else f"{n} more", "sub": vlan_words(rest)}
             out.append({**line, "b": name, "a_port": "", "a_vlans": None, "under": [{"a_vlans": _carried(g)} for g in rest]})
     return new, out

@@ -177,7 +177,7 @@ check("the box is as it was set, and each is a tile: its name, or how many are o
 check("their lines are their own kind, and in the legend", {e._pen().style() for e in view.lines if e.link.get("mac")} == {U.Qt.PenStyle.DashDotLine} and "Seen by MAC address" in [view.legend_lay.itemAt(i).widget().text() for i in range(view.legend_lay.count())])
 check("the count says them apart from the cables", "10 seen by MAC address" in tab.changes_line.text() and tab.stat_links[1].text() == "1 + 0" and "1 link(s) between 2 device(s)" in tab.status.text(), (tab.changes_line.text(), tab.stat_links[1].text()))
 tab.select(group, "l2"); pump()
-check("the card of a port lists its devices", "8 devices on Port 7" in card() and "10.20.0.60" in card() and M(10) in card() and "Show each" not in [b.text() for b in view.card._buttons], card())
+check("the card of a port lists its devices", "8 devices on Port 7" in card() and "10.20.0.60" in card() and M(10) in card() and "Unfold" not in [b.text() for b in view.card._buttons], card())
 tab.select(M(1), "l2"); pump()
 check("...and of one device its address, MAC address and that it can be added", "printer" in card() and M(1) in card() and "Add to inventory..." in [b.text() for b in view.card._buttons], card())
 tab.select_link(next(e.link for e in view.lines if e.link["b"] == M(1)), "l2"); pump()

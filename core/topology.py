@@ -1429,21 +1429,21 @@ def cables_between(links, a, b):
 
 
 # ---------------------------------------------------------------- the picture: grouping, merging, tiers
-def group_endpoints(nodes, links, roles, mode="group", keep=()):
+def group_endpoints(nodes, links, roles, mode="group", keep=(), but=(), opened=None):
     """Endpoints (phones, access points, hosts) outside the inventory: shown one by one ('each'), folded into one tile per
     switch and kind ('group': '6 IP phones'), or left out ('hide'). `keep`: those that something else hangs on (core/guests.py), which stay
-    tiles of their own in a group. Returns (nodes, links) to draw."""
-    if mode == "each":
-        return nodes, links
+    tiles of their own in a group. `but`: the groups, as (switch, kind), that are the other way than `mode`: unfolded in 'group', folded in
+    'each'. `opened`, a dict, is told of the unfolded ones: {(switch, kind): (what its tile is called, its members)}. Returns (nodes, links) to draw."""
     gone_ends = {n for l in links if l.get("change") == "gone" for n in (l["a"], l["b"])}       # a link that went is shown as it was
     ends = {n for n, info in nodes.items() if not info.get("inventory") and roles.get(n) in ENDPOINT_ROLES and n not in gone_ends}
-    if mode == "group":                                        # one that others hang on (a mesh access point), or that hangs on one, is a tile of its own
+    if mode != "hide":                                         # one that others hang on (a mesh access point), or that hangs on one, is a tile of its own
         near = {}
         for l in links:
             near.setdefault(l["a"], set()).add(l["b"])
             near.setdefault(l["b"], set()).add(l["a"])
         ends = {n for n in ends if len(near.get(n, ())) == 1 and not near[n] & ends and n not in keep}
-    if not ends:
+    folded = lambda key: (mode == "group") != (key in but)
+    if not ends or mode == "each" and not but and opened is None:
         return nodes, links
     out_nodes = {n: info for n, info in nodes.items() if n not in ends}
     out_links, groups = [], {}
@@ -1461,12 +1461,15 @@ def group_endpoints(nodes, links, roles, mode="group", keep=()):
         g["links"].append(l)
     for (parent, role), g in groups.items():
         n = len(g["members"])
-        if n == 1:                                             # one of a kind stays itself: a group of one says nothing
-            out_nodes[g["members"][0]] = nodes[g["members"][0]]
+        called = f"{n} {GROUP_WORDS[role][1]}"
+        if n == 1 or not folded((parent, role)):               # one of a kind stays itself: a group of one says nothing
+            out_nodes.update({m: nodes[m] for m in g["members"]})
             out_links.extend(g["links"])
+            if n > 1 and opened is not None:
+                opened[parent, role] = (called, set(g["members"]))
             continue
-        name = f"{parent} » {n} {GROUP_WORDS[role][1]}"
-        out_nodes[name] = {"inventory": False, "addr": "", "group": True, "members": g["members"], "role": role, "count": n}
+        name = f"{parent} » {called}"
+        out_nodes[name] = {"inventory": False, "addr": "", "group": True, "set": (parent, role), "members": g["members"], "role": role, "count": n}
         out_links.append({"a": parent, "b": name, "a_port": ", ".join(p for p in g["ports"] if p)[:60], "b_port": "", "a_channel": "", "b_channel": "",
                           "protocols": set(), "rows": [], "down": False, "speed": "", "change": "", "both": False, "under": g["links"],
                           "mismatch": [x for l in g["links"] for x in l.get("mismatch") or ()]})
