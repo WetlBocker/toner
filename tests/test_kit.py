@@ -18,7 +18,7 @@ def check(name, cond, extra=""):
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont, QFontMetrics
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QHBoxLayout, QLineEdit, QListWidget, QPushButton, QScrollArea,
                                QSpinBox, QToolButton, QWidget)
@@ -48,6 +48,27 @@ for points in (0, 9, 12, 16):
     check(f"text size {points or 'default'}: one height", len(set(got.values())) == 1, got)
     check("...32 px at the usual sizes, more when the text needs it", got["QLineEdit"] == 32 if points < 12 else got["QLineEdit"] > 32, got)
 theme.apply(app, "Light"); row.close()
+
+print("== views side by side as tabs: the chosen one is bold, and its name still fits")
+def words(button, weight):
+    font = QFont(button.font()); font.setWeight(weight)
+    return QFontMetrics(font).size(Qt.TextFlag.TextShowMnemonic, button.text()).width()
+def room(button):                                       # inside pad_tab's 12 px at each side and the 2 px between tabs
+    return button.width() - 2 - 2 * int(theme.SHAPE["pad_tab"].split()[1][:-2])
+vulns, hard = kit.ViewTab("Vulnerabilities (4)"), kit.ViewTab("Hardening (5)")
+views = kit.ViewSwitch(vulns, hard); views.resize(700, 60); views.show()
+for points in (0, 9, 12, 16):
+    theme.apply(app, "Light", points); vulns.click(); settle()
+    before = [b.geometry() for b in (vulns, hard)]
+    plain = QPushButton(hard.text()); plain.setProperty("view", True); plain.ensurePolished()
+    wider = words(hard, QFont.Weight.DemiBold) - words(hard, QFont.Weight.Normal)
+    check(f"text size {points or 'default'}: a tab is wider than its plain name asks for by what bold adds", wider > 0 and hard.width() == plain.sizeHint().width() + wider, (hard.width(), plain.sizeHint().width(), wider))
+    hard.click(); settle()
+    check("...so the chosen name fits", all(room(b) >= words(b, QFont.Weight.DemiBold) for b in (vulns, hard)), [(room(b), words(b, QFont.Weight.DemiBold)) for b in (vulns, hard)])
+    check("...and choosing it moves nothing", [b.geometry() for b in (vulns, hard)] == before, before)
+hard.setText("Hardening (1250)"); settle()
+check("a longer name fits too", room(hard) >= words(hard, QFont.Weight.DemiBold), (room(hard), words(hard, QFont.Weight.DemiBold)))
+theme.apply(app, "Light"); views.close()
 
 print("== the command bar")
 bar = kit.CommandBar(); run, export, search, filt = QPushButton("Run checks"), QPushButton("Export"), QLineEdit(), QPushButton("Filter")

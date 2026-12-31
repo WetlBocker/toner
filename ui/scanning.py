@@ -16,7 +16,7 @@ from ui import acceptfinding, chartspec, cvecheck
 from ui.theme import SPACE
 from ui.finder import shown_devices
 from drivers.base import SEVERITY, is_problem
-from ui.kit import ViewSwitch
+from ui.kit import ViewSwitch, ViewTab
 from ui.results import ROLE, ROW_ROLE, URL_ROLE, ResultsTab
 from ui.toast import toast
 from ui.vulntab import band_slices
@@ -55,7 +55,7 @@ class ScanningTab(ResultsTab):
     def __init__(self):
         super().__init__()
         self.schedule_note.hide()
-        self.tab_btns = {key: QPushButton(names[0]) for key, names in TABS.items()}
+        self.tab_btns = {key: ViewTab(names[0]) for key, names in TABS.items()}
         for key, b in self.tab_btns.items():
             b.clicked.connect(lambda _=False, key=key: self.show_tab(key))
         self.tabs_w = ViewSwitch(*self.tab_btns.values())
