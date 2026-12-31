@@ -984,10 +984,11 @@ class TopologyWorker(Thread):
 
     def __init__(self, devices, tables):
         super().__init__()
-        self.devices, self.tables = devices, tables
+        self.devices, self.tables, self.org = devices, tables, db.home()
 
     def run(self):
-        rows, l3, errors = topology.collect(self.devices, on_done=self.step.emit, tables=self.tables)
+        with db.within(self.org):                                      # whichever organization is picked meanwhile
+            rows, l3, errors = topology.collect(self.devices, on_done=self.step.emit, tables=self.tables)
         self.done.emit(rows, l3, errors)
 
 

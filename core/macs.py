@@ -242,8 +242,8 @@ def place(rows, tables, guests=()):
     from core import guests as g, topology
     short = lambda p: topology.short_port(re.sub(r"^((?:[gx]e|et|ae)-?[\d/]+)\.\d+$", r"\1", p or ""))
     hosts = {}
-    for d in db.list_devices():
-        hosts.setdefault((d.get("host") or "").strip(), d["key"])
+    for addr, key in topology.host_addresses(db.list_devices()):
+        hosts.setdefault(addr, key)
     arp, names, own = {}, {}, {}
     for t in tables:
         arp.update({m: a for m, a in t["arp"].items() if m not in arp})
