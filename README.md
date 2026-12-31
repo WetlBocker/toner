@@ -773,7 +773,9 @@ data. Ask it on any section from the round button at the edge of the window (dra
 height you like; Toner remembers where you put it): a panel slides out beside the page (the page gets narrower, nothing is
 covered) with the conversation, the steps it takes as it takes them ("Reading core-sw1's history…"),
 and a line under each answer with the tokens used and what they cost. **Send**, **Stop** and **New conversation** are the buttons;
-Enter sends and Shift+Enter makes a new line. Switching organization switches to that organization's conversation.
+Enter sends and Shift+Enter makes a new line. The **X** at the top of the panel closes it, and so does the round button; an answer
+still being written carries on. While the Assistant is not connected the round button is hidden, and **Automation/AI > Assistant >
+Open** opens a stored conversation. Switching organization switches to that organization's conversation.
 
 **What it can see.** Only what Toner already holds, through a fixed set of read-only tools: the device list and each device's
 details (with its software version as last read by the checks), the latest check results and each device's history, configuration backups (the masked copy only, never the unmasked one)

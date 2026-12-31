@@ -405,7 +405,22 @@ gone = []
 w.strip.navigate.connect(lambda s, p: gone.append((s, p)))
 w.strip.ai.clicked.emit()
 check("clicking the strip's part opens Settings > AI", gone == [("Settings", "AI")])
+# Not connected: the round button is hidden, yet Open on the Assistant's page still opens a conversation. The panel's own X closes it.
+w.open_assistant_conversation(cid, acme); settle()
+check("not connected, a stored conversation still opens, with no round button to close it", w.assistant.isVisible() and w.assistant.conv_id() == cid and not w.ai_button.isVisible())
+x = w.assistant.close_btn
+check("the panel has a close button in its top right corner", x.isVisible() and x.isEnabled() and not x.icon().isNull() and x.toolTip() == x.accessibleName() == "Close the Assistant"
+      and x.mapTo(w.assistant, x.rect().topRight()).x() > w.assistant.width() - 24 and x.mapTo(w.assistant, x.rect().bottomRight()).y() < w.assistant.transcript.y(), x.geometry())
+x.click(); settle()
+check("it closes the panel and the page has its width back", not w.assistant.isVisible() and not w.assistant_open() and w.tabs.width() == tabs_before)
+w.open_assistant_conversation(cid, acme); settle()
+check("Open brings the conversation back", w.assistant.isVisible() and w.assistant.conv_id() == cid)
+x.click(); settle()
+w.set_org(db.GLOBAL); settle()
 AI.set_state(True, "Connected: Claude Opus 5.5.", "Claude Opus 5.5"); settle()
+w.ai_button.click(); settle()
+x.click(); settle()
+check("connected, it closes the panel too and the round button is no longer pressed", not w.assistant.isVisible() and w.ai_button.isVisible() and not w.ai_button.isChecked())
 
 print("== dragging the button")
 from PySide6.QtCore import QPoint, Qt

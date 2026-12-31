@@ -261,6 +261,7 @@ class Main(QMainWindow):
         while_alive(self, AI.add_listener, AI.remove_listener, lambda on, text: self.ai_state_changed.emit(on, text))
         self.automation.assistant_page.open_requested.connect(self.open_assistant_conversation)
         self.automation.assistant_page.settings_requested.connect(lambda: (self.go("Settings"), self.settings.select_page("AI")))
+        self.assistant.close_requested.connect(lambda: self.show_assistant(False))
         self.assistant.turn_done.connect(self.automation.assistant_page.refresh_when_seen)
         from ui.statusstrip import StatusStrip
         self.strip = StatusStrip(self)
@@ -1111,6 +1112,7 @@ class Main(QMainWindow):
         self.tabs.restyle()
         self.strip.restyle()
         self.ai_button.restyle()
+        self.assistant.restyle()
         self.inventory.refresh()
         self.dashboard.restyle()
         self.history.restyle()
@@ -1140,6 +1142,7 @@ class Main(QMainWindow):
         self.strip.show_ai()
         self.ai_button.set_provider(AI.provider_id())
         self.ai_button.restyle()
+        self.assistant.restyle()
         if lists:
             self.results.refresh_groups()
             self.scanning.refresh_groups()
