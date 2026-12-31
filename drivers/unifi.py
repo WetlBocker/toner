@@ -1,5 +1,6 @@
 from core import proxy, display, quiet, redirects, tlsverify
 import requests
+from .unifiapi import console_os
 from .base import AuthRejected, Driver, OK, WARN, FAIL, grade, grade_low
 
 STATES = {0: "disconnected", 1: "connected", 2: "pending", 4: "upgrading",
@@ -107,6 +108,11 @@ class UnifiDriver(Driver):
             raise ValueError(f"site '{want}' returned no devices or health data "
                              "(check the account's permissions on this site)")
 
+        try:                                             # the Network application's version and the console's own, for Scanning
+            about = (get(f"{api}/stat/sysinfo") or [{}])[0]
+            self.found_software(about.get("version"), console_os(about.get("ubnt_device_type"), about.get("console_display_version")))
+        except Exception:                                # an account that may not read it still gets its checks
+            quiet.ignored()
         out = []
         for h in health if self.enabled("site health") else []:
             ok = h.get("status") in ("ok", "unknown")

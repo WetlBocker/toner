@@ -64,7 +64,7 @@ many = run([lan()], devices=[device(f"sw{i}", "usw", 0) for i in range(9)])["lan
 check("a long list is cut", many.count("(disconnected)") == 6 and many.endswith("(+3 more)"), many)
 r = run([lan("ok", num_disconnected=1), {"subsystem": "vpn", "status": "unknown"}])
 check("a part that is ok or not set up says nothing more", r == {"lan": ("OK", "ok", ""), "vpn": ("OK", "unknown", "")}, r)
-check("...and costs the console no more calls", len(asked) == 3, asked)
+check("...and costs the console no more calls (the fourth is the version, for Scanning)", len(asked) == 4 and sum("stat/sysinfo" in str(a) for a in asked) == 1, asked)
 
 print("== VPNs")
 r = run([vpn()], connections=[UP1])

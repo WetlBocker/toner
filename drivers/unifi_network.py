@@ -3,7 +3,7 @@ The host is the console's address; the secret is the key. The Site field picks a
 default site; * or all = every site)."""
 from core import display
 from .base import OK, WARN, FAIL, grade, grade_low
-from .unifiapi import UnifiApi, state_status
+from .unifiapi import UnifiApi, console_os, state_status
 
 MAX_STATS = 250                          # devices asked for their statistics in one run
 
@@ -15,13 +15,14 @@ class UnifiNetworkDriver(UnifiApi):
         out = []
         info = self.get("/info")
         version = (info or {}).get("applicationVersion", "") if isinstance(info, dict) else ""
-        self.found_software(version)
+        self.found_software(version)                 # (kept even when the devices can't be read; the console's own software is added below)
         if self.enabled("reachability"):
             out.append(self.result("reachability", OK, f"Network {version}" if version else "answering", "UniFi Network API"))
         sites = self.pick_sites(self.offset_pages("/sites"))
         many = len(sites) > 1
         found = [(site, self.offset_pages(f"/sites/{site.get('id')}/devices")) for site in sites]
         gw = self.gateway([d for _s, devs in found for d in devs])
+        self.found_software(version, console_os(gw.get("model"), gw.get("firmwareVersion")) if gw else "")
         for site, devices in sorted(found, key=lambda f: not any(d is gw for d in f[1])):     # the gateway's site first
             self.site_checks(out, site, f"{site.get('name')} - " if many else "", devices, gw)
         if self.enabled("pending"):

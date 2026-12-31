@@ -27,7 +27,8 @@ def check(name, cond, extra=""):
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
 
-FG, XE, PA, JN, WIN, RO, CX, SW = "fortinet:fortios", "cisco:ios_xe", "paloaltonetworks:pan-os", "juniper:junos", "microsoft:windows_server_2022", "mikrotik:routeros", "hpe:arubaos-cx", "hpe:arubaos-switch"
+FG, XE, PA, JN, WIN, RO, CX, SW, ESX, VC, UN, UO, UX7 = "fortinet:fortios", "cisco:ios_xe", "paloaltonetworks:pan-os", "juniper:junos", "microsoft:windows_server_2022", "mikrotik:routeros", "hpe:arubaos-cx", "hpe:arubaos-switch", "vmware:esxi", "vmware:vcenter_server", \
+    "ui:unifi_network_application", "ui:unifi_os", "ui:unifi_express_7_firmware"
 LONG = "An out-of-bounds write in " + "a very long description of the thing " * 6 + "ends here. More."
 CVES = [
     {"cve": "CVE-2024-55591", "product": FG, "start": "7.0.0", "end": "7.0.17", "fixed": ["7.0.17"], "cvss": 9.6, "kev": "2025-01-14", "title": "Authentication bypass in Node.js websocket module"},
@@ -50,6 +51,11 @@ CVES = [
     {"cve": "CVE-2023-39266", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "fixed": ["16.11.0013"], "cvss": 8.3, "title": "AOS-S: Stored XSS", "condition": "KB/WC"},
     {"cve": "CVE-2025-0042", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "cvss": 5.0, "title": "AOS-S: a model", "condition": "WC: 2930F Switch Series"},
     {"cve": "CVE-2025-0043", "product": SW, "start": "16.11.0000", "end": "16.11.0013", "cvss": 5.0, "title": "AOS-S: another line", "condition": "RA: 2620 Series Network Switches"},
+    {"cve": "CVE-2025-22224", "product": ESX, "start": "8.0 U3", "end": "ESXi80U3d-24585383", "fixed": ["ESXi80U3d-24585383"], "cvss": 9.3, "kev": "2025-03-04", "title": "VMware ESXi: TOCTOU race"},
+    {"cve": "CVE-2024-38812", "product": VC, "start": "8.0", "end": "8.0 U3b", "fixed": ["8.0 U3b"], "cvss": 9.8, "title": "vCenter: Heap overflow"},
+    {"cve": "CVE-2026-54405", "product": UN, "end": "10.4.57", "fixed": ["10.4.57"], "cvss": 7.5, "title": "UniFi Network: a thing"},
+    {"cve": "CVE-2026-34910", "product": UO, "end": "5.1.12", "fixed": ["5.1.12"], "cvss": 10.0, "title": "UniFi OS: Command injection"},
+    {"cve": "CVE-2026-34911", "product": UX7, "end": "5.1.12", "fixed": ["5.1.12"], "cvss": 6.5, "title": "UniFi OS: a file read"},
     {"cve": "CVE-2025-0030"}, {"cve": "CVE-2025-0031", "status": "Received"}, {"cve": "CVE-2025-0032", "status": "Rejected"}]
 F.install(F.database(CVES))
 cvedb.now = lambda: datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
@@ -75,10 +81,10 @@ A.psirt = fake_psirt
 A.fortinet_feed = lambda version: (asked.append("feed"), [])[1]
 
 n = 0
-def dev(vendor, version, platform=""):
+def dev(vendor, version, platform="", image=""):
     global n; n += 1
     d = {"name": f"{vendor}-{n}", "vendor": vendor, "host": f"10.0.0.{n}", "platform": platform, "enabled": 1}
-    d["id"] = db.save_device(d); db.set_software(d, {"version": version})
+    d["id"] = db.save_device(d); db.set_software(d, {"version": version, "image": image})
     return db.find_device(d["name"])
 def rows(d):
     asked.clear(); got = A.versions(d); return got, {r.check: r for r in got}
@@ -141,6 +147,35 @@ F.install(F.database([], without=(CX, SW)), sequence=1766397601); got, by = rows
 check("a database without them: N/A saying so, and NVD is not asked, as its search doesn't compare these versions", len(got) == 1 and line(got[0]) == ("N/A", "FL.10.13.1000", A.NOT_COVERED) and asked == [], (asked, got))
 asked.clear(); r = A.check_all([oss], ["CVE-2023-39266"])[0]
 check("...in Check CVEs too", (r["status"], r["details"]) == ("N/A", A.NOT_COVERED) and asked == [], (asked, r))
+cvedb.KEYS = trusted
+for kind in ("db", "json"): os.remove(cvedb.folder() / f"toner-cve-1766397601.{kind}")
+
+print("== VMware and UniFi: from the database only")
+got, by = rows(dev("esxi", "8.0.3", image="24414501"))
+check("ESXi by its version and build, with the fix as VMware names it", line(by["CVE-2025-22224"]) == ("FAIL", "CVSS 9.3", "VMware ESXi: TOCTOU race Fixed in ESXi80U3d-24585383.")
+      and got[0].message.startswith("ESXi 8.0.3 build 24414501, read 20") and by[A.KEV].status == "FAIL" and set(asked) == {"api.first.org"}, (asked, [(r.check, *line(r)) for r in got]))
+got, by = rows(dev("esxi", "8.0.3", image="Releasebuild-24585383")); check("the fixed build is not affected, and could not be confirmed as clean", len(got) == 1 and got[0].message == A.NOT_CONFIRMED and asked == [], got)
+got, by = rows(dev("esxi", "8.0.3")); check("without the build nothing is compared", len(got) == 1 and line(got[0]) == ("N/A", "8.0.3", A.NO_BUILD) and asked == [], got)
+got, by = rows(dev("vmware", "8.0.3.00100", image="24091160"))
+check("vCenter by the number it reports, with the fix as VMware names it", line(by["CVE-2024-38812"]) == ("FAIL", "CVSS 9.8", "vCenter: Heap overflow Fixed in 8.0 U3b.") and got[0].message.startswith("vCenter 8.0.3.00100, read 20"), [(r.check, *line(r)) for r in got])
+check("...and the release with the fix is not", [r.check for r in rows(dev("vmware", "8.0.3.00200"))[0]] == [A.SOFTWARE])
+udm, key = dev("unifi", "10.3.55", image="UniFi OS 5.1.11"), dev("unifi_network", "10.3.55")
+got, by = rows(udm)
+check("a UniFi console: the Network application and UniFi OS are both looked up, and each fix says of which", got[0].message.startswith("UniFi Network 10.3.55, UniFi OS 5.1.11, read 20") and "2 advisories" in got[0].message
+      and by["CVE-2026-54405"].message == "UniFi Network: a thing Fixed in UniFi Network 10.4.57." and by["CVE-2026-34910"].message == "UniFi OS: Command injection Fixed in UniFi OS 5.1.12." and set(asked) == {"api.first.org"}, [(r.check, *line(r)) for r in got])
+got, by = rows(key); check("with only the application known, that alone", [r.check for r in got if r.check.startswith("CVE")] == ["CVE-2026-54405"] and by["CVE-2026-54405"].message == "UniFi Network: a thing Fixed in 10.4.57.")
+got, by = rows(dev("unifi_network", "10.5.67", image="UniFi OS 5.1.11 on Express 7")); check("the two Express consoles have UniFi OS releases of their own", [r.check for r in got if r.check.startswith("CVE")] == ["CVE-2026-34911"], [(r.check, *line(r)) for r in got])
+def ask(d, cve):
+    asked.clear(); r = A.check_all([d], [cve])[0]; return r["status"], r["details"]
+check("Check CVEs: affected in either, else outside, else not listed", [ask(udm, c) for c in ("CVE-2026-34910", "CVE-2026-54405", "CVE-2024-38812")] ==
+      [("FAIL", "Affected: UniFi OS 5.1.11. CVSS 10, fixed in UniFi OS 5.1.12."), ("WARN", "Affected: UniFi Network 10.3.55. CVSS 7.5, fixed in UniFi Network 10.4.57."), ("OK", "Not affected: CVE-2024-38812 does not list UniFi Network.")]
+      and ask(dev("unifi", "10.4.57", image="UniFi OS 5.1.12"), "CVE-2026-34910") == ("OK", "Not affected: UniFi OS 5.1.12 is outside the affected versions."), [ask(udm, c) for c in ("CVE-2026-34910", "CVE-2026-54405", "CVE-2024-38812")])
+two = A.check_all([dev("esxi", "8.0.3", image="24414501"), dev("esxi", "8.0.3", image="24585383")], ["CVE-2025-22224"])
+check("two hosts of one version and different builds are answered apart", [r["status"] for r in two] == ["FAIL", "OK"], two)
+trusted = cvedb.KEYS
+F.install(F.database([], without=(ESX, VC, UN, UO, UX7)), sequence=1766397601)
+check("a database without them: N/A saying so, and NVD is not asked", all(line(rows(d)[0][0])[::2] == ("N/A", A.NOT_COVERED) and asked == [] for d in (udm, dev("vmware", "8.0.3.00100"), dev("esxi", "8.0.3", image="24414501")))
+      and ask(udm, "CVE-2026-34910") == ("N/A", A.NOT_COVERED) and asked == [], asked)
 cvedb.KEYS = trusted
 for kind in ("db", "json"): os.remove(cvedb.folder() / f"toner-cve-1766397601.{kind}")
 
