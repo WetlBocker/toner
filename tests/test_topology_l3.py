@@ -18,7 +18,7 @@ def check(name, cond, extra=""):
     global ok, bad
     if cond: ok += 1; print("  ok  ", name)
     else: bad += 1; print("  FAIL", name, extra)
-from core import l3map, topodraw, topology
+from core import l3map, topodraw, topology, toposched
 from core.routing import net, note, route
 
 
@@ -107,6 +107,29 @@ check("a network that is new, and one that went", sorted((l["a"], l["b"], l["cha
 check("nothing is new when the discovery before did not read networks", not [l for l in compare(rows, plain[:1])[1] if l["change"]], compare(rows, plain[:1])[1])
 check("...nor gone when this one could not", not [l for l in compare(plain[:1] + of("edge", note("not read")), rows[:1] + plain[:1])[1] if l["change"]])
 
+print("== a VPN between two devices on the map")
+dev("Houston", "unifi", "172.16.10.1"); dev("Edge2", "unifi", "10.60.0.1"); dev("twin.nyc", host="10.61.0.1"); dev("twin.bos", host="10.62.0.1")
+site = lambda name, lan, *vpns: of(name, net(lan + ".0/24", lan + ".1", "LAN", "LAN"), *[net("", "", v, v, role="vpn") for v in vpns])
+vpns = lambda links: [(l["a"], l["b"], l["label"], l["far"], l["names"]) for l in links if l.get("vpn")]
+locks = lambda nodes: sorted(i["title"] for i in nodes.values() if i.get("role") == "vpn")
+HOU, EDGE2 = site("Houston", "172.16.10", "Edge2.example.net"), site("Edge2", "10.60.0", "houston")
+nodes, links = l3map.build(HOU + site("Edge2", "10.60.0"))
+check("a VPN named after a device on the map is a line to it, not a tile of its own; the name may have a domain", (vpns(links), locks(nodes)) == ([("Houston", "Edge2", "VPN", "", {"Houston": ["Edge2.example.net"]})], []), (vpns(links), nodes))
+nodes, links = l3map.build(HOU + EDGE2)
+check("...one line when both ends tell of it, with each end's name for it", (vpns(links), locks(nodes)) == ([("Houston", "Edge2", "VPN", "", {"Houston": ["Edge2.example.net"], "Edge2": ["houston"]})], []), (vpns(links), nodes))
+nodes, links = l3map.build(HOU + site("Edge2", "10.60.0", "SD-WAN hub"))
+check("...a VPN with another name keeps its tile", (len(vpns(links)), locks(nodes)) == (1, ["SD-WAN hub"]), (vpns(links), locks(nodes)))
+check("a device that told of no networks is not taken for the other end: it may only have the same name", [locks(l3map.build(r)[0]) for r in (HOU, site("Houston", "172.16.10", "printer"))] == [["Edge2.example.net"], ["printer"]])
+check("...nor one of two that the name fits, nor the router itself", [locks(l3map.build(site("Houston", "172.16.10", v) + site("twin.nyc", "10.61.0"))[0]) for v in ("twin", "Houston")] == [["twin"], ["Houston"]])
+nodes, links = l3map.build(HOU + site("Edge2", "10.60.0") + of("Houston", route("10.60.0.0/24", "10.255.0.1", "Edge2.example.net", "OSPF"), route("10.63.0.0/16", "10.255.0.1", "Edge2.example.net", "OSPF")))
+check("...nor another organization's", locks(l3map.build(site("Houston@@3", "172.16.10", "Edge2") + site("Edge2", "10.60.0"))[0]) == ["Edge2"])
+check("what is behind it is for the other end to tell", sorted(n for n, i in nodes.items() if i.get("net")) == ["10.60.0.0/24", "172.16.10.0/24"], sorted(nodes))
+changed = lambda now, before: [(l["a"], l["b"], l["change"]) for l in compare(now, before)[1] if l["change"]]
+BARE = site("Houston", "172.16.10") + site("Edge2", "10.60.0")
+check("a VPN line is new, and gone", (changed(HOU + site("Edge2", "10.60.0"), BARE), changed(BARE, HOU + site("Edge2", "10.60.0"))) == ([("Houston", "Edge2", "new")], [("Houston", "Edge2", "gone")]))
+check("...but not while one end still tells of it", (changed(HOU + EDGE2, site("Houston", "172.16.10") + EDGE2), changed(site("Houston", "172.16.10") + EDGE2, HOU + EDGE2)) == ([], []), (changed(HOU + EDGE2, site("Houston", "172.16.10") + EDGE2), changed(site("Houston", "172.16.10") + EDGE2, HOU + EDGE2)))
+check("an alert says what is gone", toposched.lost([], BARE, [], HOU + EDGE2) == [("Houston", "VPN between Houston and Edge2")], toposched.lost([], BARE, [], HOU + EDGE2))
+
 print("== the routing tables")
 table = l3map.table(rows)
 mine = [(r["dest"], r["next"], r["source"], r["table"]) for r in table if r["device"] == "edge"]
@@ -181,6 +204,14 @@ check("the CSV is what is shown", open(where, encoding="utf-8").read().splitline
 tab.route_find.setText("")
 topology.remember([], []); topology.remember([], []); tab.reset_view()
 check("another organization has none of it", tab.routes.rowCount() == 0 and tab.route_rows == [] and tab.router.count() == 1, tab.routes.rowCount())
+
+topology.remember([], []); topology.remember([], HOU + EDGE2); tab.reset_view()
+lines = [e for e in tab.l3.lines if e.link.get("vpn")]
+check("the page draws the VPN as one line in the VPN's colour, and says so in the legend", len(lines) == 1 and lines[0].texts() == ("VPN", "") and lines[0]._pen().color().name() == TU.VPN_LINE[TU.st.dark()].lower()
+      and "VPN between two devices" in [view.legend_lay.itemAt(i).widget().text() for i in range(view.legend_lay.count())], [e.texts() for e in lines])
+tab.select_link(lines[0].link, "l3")
+check("...its card has each end's name for it", (tab.l3.card.role.text(), facts()) == ("VPN", {"Its name": "Edge2.example.net on Houston\nhouston on Edge2"}), (tab.l3.card.role.text(), facts()))
+check("...as has its tip", lines[0].toolTip().split("\n") == ["Houston  <->  Edge2", "VPN: Edge2.example.net on Houston", "VPN: houston on Edge2"], lines[0].toolTip())
 
 print(f"\n{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)

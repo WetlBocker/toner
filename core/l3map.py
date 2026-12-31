@@ -63,7 +63,8 @@ def _parts(l2links):
 
 def build(l3rows, l2nodes=None, l2links=()):
     """(nodes, links) of the Layer 3 map. The adjacency links are topology.build_l3's; the others have 'net': True, 'label' and 'far' (what is
-    written at each end: a router's address in the network, or how a route was learned), 'of' (the device that told of it) and 'dest' (what it told of), for mark_changes."""
+    written at each end: a router's address in the network, or how a route was learned), 'of' (the device that told of it) and 'dest' (what it told of), for mark_changes.
+    A VPN between two devices has 'vpn': True and 'names' too: {device: [what it calls the VPN]}."""
     nodes, links = topology.build_l3(l3rows, l2nodes)
     nodes, links = dict(nodes), list(links)
     keys, who, part = {d["key"] for d in topology.db.list_devices()}, everyone(l3rows, l2nodes), _parts(l2links)
@@ -175,8 +176,32 @@ def build(l3rows, l2nodes=None, l2links=()):
             line(key, device(n, ip), i, far=ip)
 
     # ---- VPNs that have a name and no addresses, and the networks behind routers that were not asked
+    over_vpn = set()                                                   # (device, interface) of a VPN to a router on the map
+    called, peers = topology.Names(topology.db.list_devices()), {}
+    for n in asked - keys:
+        called.add(n, n, "", topology.db.split_key(n)[1])
+
+    def far_end(r):
+        """The router on the map that this VPN is named after, if any: UniFi names an SD-WAN's after the gateway it goes to. No router says
+        which device is at the other end."""
+        org = topology.db.split_key(r["device"])[1]
+        n = called.find(r["name"], org=org) if r["name"] else None
+        return n if n in asked and n != r["device"] and topology.db.split_key(n)[1] == org else None
+
     for i, r in nets:
         if r["role"] == "vpn" and (r["device"], r["interface"]) not in where and (not r["subnet"] or _net(r["subnet"]) is None or _net(r["subnet"]).num_addresses == 1):
+            other = far_end(r)
+            if other:                                                  # one line, whichever of the two tells of it
+                l = peers.get(frozenset((r["device"], other)))
+                if l:
+                    l["rows"].append(i)
+                else:
+                    line(r["device"], other, i, "VPN", r["subnet"] or r["name"])
+                    l = peers[frozenset((r["device"], other))] = links[-1]
+                    l.update(vpn=True, names={})
+                l["names"].setdefault(r["device"], []).append(r["name"])
+                over_vpn.add((r["device"], r["interface"]))
+                continue
             key = where[r["device"], r["interface"]] = tile(f"VPN {r['name'] or r['interface']} ({topology.db.label(r['device'])})", "vpn", r["name"] or r["interface"], r["subnet"])
             line(r["device"], key, i, r["address"], r["subnet"] or r["name"])
     behind, shown = {}, {info["subnet"] for info in nodes.values() if info.get("net")} | {r["subnet"] for r in wan}
@@ -187,6 +212,8 @@ def build(l3rows, l2nodes=None, l2links=()):
         over, hop = where.get((r["device"], r["interface"])), find(r["via"]) or r["via"]
         if over and nodes[over]["role"] == "vpn":
             base = over
+        elif (r["device"], r["interface"]) in over_vpn:                # the router at its other end says itself what is behind it
+            continue
         elif not hop:
             base = r["device"]
         elif hop in asked or (r["device"], r["interface"]) in out:     # that router says itself what is behind it; the internet's networks are the internet
@@ -231,12 +258,14 @@ def mark_changes(nodes, links, l3rows, prev_nodes, prev_links, prev_rows):
     lines = [l for l in links if l.get("net")]
     (now, knows), (before, knew) = _told(l3rows), _told(prev_rows)
     kind = lambda l, rows: rows[l["rows"][0]].get("kind")
+    vpns, had = ({frozenset((l["a"], l["b"])) for l in ls if l.get("vpn")} for ls in (links, prev_links))      # one line for both ends: it is there while one tells of it
+    same = lambda l, there: l.get("vpn") and frozenset((l["a"], l["b"])) in there
     for l in lines:
         what = (l["of"], l["dest"])
-        l["change"] = "new" if l["dest"] and l["rows"] and what not in before and (l["of"], kind(l, l3rows)) in knew else ""
+        l["change"] = "new" if l["dest"] and l["rows"] and what not in before and (l["of"], kind(l, l3rows)) in knew and not same(l, had) else ""
     for l in prev_links:
         what = (l.get("of"), l.get("dest"))
-        if l.get("net") and l["dest"] and l["rows"] and what not in now and (l["of"], kind(l, prev_rows)) in knows:
+        if l.get("net") and l["dest"] and l["rows"] and what not in now and (l["of"], kind(l, prev_rows)) in knows and not same(l, vpns):
             lines.append({**l, "rows": [], "change": "gone", "kept": ""})
             for n in (l["a"], l["b"]):
                 nodes.setdefault(n, prev_nodes[n])

@@ -35,6 +35,7 @@ WIRELESS = "#6FB7E9"
 NEW = "#3FBF7F"
 BY_MAC = "#A98BDB"                          # a device known by its MAC address on a port
 DOWN = "#D9534F"
+VPN_LINE = {False: "#A8467C", True: "#CE6FA3"}      # a VPN between two devices: the colour of a VPN's tile, lighter on a dark theme
 LOAD = (("#2F86D1", 1.8), ("#C27A12", 3.2), ("#C2409E", 5.0))      # Live: how full a link is, by colour and by width (toprates.band)
 # VLANs in colours, on a light and on a dark theme: far enough apart for the common kinds of colour blindness, and none is the red of a port that is down
 VLAN_COLOURS = {False: ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"),
@@ -422,7 +423,7 @@ class EdgeItem(QGraphicsItem):
         if self.layer == "l3" and not l.get("net"):
             pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))), width + 0.4)
         else:
-            pen = QPen(QColor(t.get("muted", "#8d9ea8")), width)
+            pen = QPen(QColor(VPN_LINE[st.dark()] if l.get("vpn") else t.get("muted", "#8d9ea8")), width + (0.4 if l.get("vpn") else 0))
         if l.get("wireless"):
             pen.setStyle(Qt.PenStyle.DotLine)
             pen.setColor(QColor(WIRELESS))
@@ -825,11 +826,18 @@ def end_name(l, s, nodes=None):
     return db.label(l[f"{s}_in"]) if l.get(f"{s}_in") else topology.label_of(l[s], nodes or {})
 
 
+def vpn_names(l):
+    """What each end calls a VPN between two devices: ['Branch on hq', ...]"""
+    return [f"{name} on {db.label(d)}" for d, names in l["names"].items() for name in names]
+
+
 def link_tip(l, layer, nodes=None):
     a, b = (end_name(l, end, nodes) for end in "ab")
     if l.get("folded"):
         return "\n".join([f"{a}  <->  {b}", f"{l['count']} links (click the line to see them)"] + ["a port is down" if layer == "l2" else "an adjacency is down"] * bool(l["down"]))
-    if l.get("net"):
+    if l.get("vpn"):
+        lines = [f"{a}  <->  {b}", *(f"VPN: {x}" for x in vpn_names(l))]
+    elif l.get("net"):
         lines = [f"{a} {l['label']}  <->  {b} {l['far']}", l["interface"]]
     elif layer == "l3":
         lines = [f"{a}  <->  {b}", l.get("protocol", "") + (f", AS {l['as']}" if l.get("as") else ""), l.get("state", "")]
@@ -1769,7 +1777,8 @@ class TopologyTab(QWidget):
             kinds = [(True, k) for k in load] + [(True, ("line", quiet, "Not read"))] + ([(True, ("dot", DOWN, "Gone"))] if any(l.get("change") == "gone" for l in links) else [])
         self.l2.set_legend(tiles(nodes) + [k for on, k in [*kinds, flag] if on])
         kinds = [(not links3 or any(l.get("protocol") == p for l in links3), ("line", topology.L3_COLORS[p], p)) for p in topology.L3_PROTOCOLS]
-        kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (any(l.get("net") for l in links3), ("line", quiet, "Link")), (same(links3, "new"), ("thick", NEW, "New")),
+        kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (any(l.get("net") and not l.get("vpn") for l in links3), ("line", quiet, "Link")),
+                  (any(l.get("vpn") for l in links3), ("line", VPN_LINE[st.dark()], "VPN between two devices")), (same(links3, "new"), ("thick", NEW, "New")),
                   (some(links3, "down"), ("line", DOWN, "Down")), (same(links3, "gone"), ("dot", DOWN, "Gone"))]
         kinds += [(any(e.live for e in self.l3.lines), k) for k in load]
         self.l3.set_legend(tiles(nodes3) + [k for on, k in kinds if on])
@@ -2022,6 +2031,8 @@ class TopologyTab(QWidget):
             n = link.get("count", 1)
             sub = f"Port-Channel {names}, {n} member{'s' if n != 1 else ''}"
             facts = [(ap or "?", f"⇄  {bp or '?'}") for ap, bp in link.get("members", [])]
+        elif link.get("vpn"):
+            sub, facts = "VPN", [("Its name", "\n".join(vpn_names(link)))]
         elif link.get("net"):
             sub, facts = "In this network" if link["dest"] and link["label"] else "Way to this network", [("Address", link["label"] or link["far"]), ("Interface", link["interface"])]
         elif layer == "l3":
