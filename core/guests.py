@@ -100,6 +100,29 @@ def find(l3rows, nodes, links, rows):
     return out
 
 
+def on_host(rows, l3rows):
+    """The Layer 2 rows, with a neighbour that is a virtual machine, known only by a MAC address of its own, turned into the host it runs on.
+    A virtual firewall announces itself (LLDP) through its host's virtual switch, so the switch hears it on the port that the host is plugged
+    into: that is the host's cable. Which of its ports the host has there is not told. Heard on the host itself, or by another machine on it, it is left as it was."""
+    from core import topology
+    named = lambda r: (r.get("remote_name") or "").lower()
+    if not any(r.get("kind") == "guests" and r["of"] == "vm" for r in l3rows) or not any(_MAC.match(named(r)) for r in rows):
+        return rows
+    homes, inside = {}, {}                                                 # {a card's address: its hosts}, {host: itself and the inventory's devices that run on it}
+    for r in find(l3rows, *topology.build_graph(rows), rows):
+        for g in r["guests"] if r["of"] == "vm" else ():
+            inside.setdefault(r["device"], {r["device"]}).add(g["is"])
+            for m in g["macs"]:
+                homes.setdefault(m, set()).add(r["device"])
+    out = []
+    for r in rows:
+        at = homes.get(named(r), ())
+        host = next(iter(at)) if len(at) == 1 else ""                      # an address on two hosts (a copied machine) names neither
+        out.append({**r, "remote_name": host, "remote_caps": "host", "by_guest": named(r), **dict.fromkeys(("remote_port", "remote_port_id", "remote_port_desc", "remote_chassis", "remote_desc", "remote_addr", "remote_maker", "remote_native"), "")}
+                   if host and r["device"] not in inside[host] else r)
+    return out
+
+
 def _carried(g):
     """The VLANs of a guest as a port has them (core/vlans.py), for the line to it."""
     have = vlans.numbers(g["vlans"])

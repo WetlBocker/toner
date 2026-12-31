@@ -1505,6 +1505,7 @@ class TopologyTab(QWidget):
         self._list_history()
         then = topology.from_history(self.since) if self.since else None
         prev_rows, prev_l3 = then or (prev_rows, prev_l3)
+        rows, prev_rows = guests.on_host(rows, l3), guests.on_host(prev_rows, l3)      # both by where the machines are now: one that moved is no news
         self.rows, self.l3rows, self.at, self.prev_rows, self.prev_l3, self.errors = rows, l3, at, prev_rows, prev_l3, errors
         boxes = topology.one_box(rows + prev_rows)
         nodes, links = topology.build_graph(rows, boxes)

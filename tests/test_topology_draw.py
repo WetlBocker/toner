@@ -51,6 +51,11 @@ wide = topodraw.tree(dict.fromkeys(pos), L, {"gw": "router"}, widths={"ap1": 300
 check("a long name has room before the next tile", wide["vm"][0] - wide["ap1"][0] > 300 + topodraw.TEXT, wide)
 two, _c = topodraw.tree(dict.fromkeys("abcde"), [link("a", "", "b", ""), link("c", "", "d", ""), link("c", "", "e", "")], {"a": "router"})
 check("parts that are not linked stand side by side, each with its own top", two["a"][1] == two["c"][1] < two["b"][1] == two["d"][1] and two["d"][0] > two["a"][0] and two["b"][0] < two["d"][0], two)
+vm = [link("gw", "1", "sw", "1"), link("sw", "27", "esx", ""), {**link("esx", "", "fw", ""), "guest": "vm"}]
+on = lambda ls, **k: [topodraw.tree(dict.fromkeys(("gw", "sw", "esx", "fw")), ls, {"gw": "router", "fw": "firewall"}, **k)[0][n][1] for n in ("gw", "sw", "esx", "fw")]
+check("a virtual firewall stands under its host, the host under its switch", on(vm) == sorted(on(vm)) and len(set(on(vm))) == 4, on(vm))
+check("...on top when its host has no cable, or it is pinned there", on(vm[::2])[3] < on(vm[::2])[2] and on(vm, pinned={"fw"})[3] < on(vm, pinned={"fw"})[2])
+check("...or when it is the only one", (lambda p: p["fw"][1] < p["esx"][1])(topodraw.tree(dict.fromkeys(("sw", "esx", "fw")), vm[1:], {"fw": "firewall"})[0]))
 check("nothing gives nothing", topodraw.tree({}, [], {}) == ({}, {}) and topodraw.elbows([], {}, []) == [])
 chain = [link(f"s{i}", "1", f"s{i + 1}", "2") for i in range(1500)]
 check("a very long chain is no trouble", len({y for _x, y in topodraw.tree(dict.fromkeys(f"s{i}" for i in range(1501)), chain, {"s0": "router"})[0].values()}) == 1501)
