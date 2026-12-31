@@ -848,8 +848,10 @@ def _fresh_rules(devices):
 def scan_all(devices, on_rows=None, workers=4):
     """scan() each device, a few at a time (the sources rate-limit); on_rows(rows) per device as they finish. Returns every row."""
     from concurrent.futures import ThreadPoolExecutor
+    from core import livesettings
     _freshen(devices)
     _fresh_rules(devices)
+    livesettings.begin()
     out = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for rows in ex.map(_safe_scan, devices):

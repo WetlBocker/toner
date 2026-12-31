@@ -4,6 +4,7 @@ web services API (SOAP, /sdk), which every vCenter answers with the same login; 
 and core/vlans.py have them, named by the host."""
 import re
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from xml.sax.saxutils import escape
 
 from core import guests, quiet, vlans
@@ -68,6 +69,16 @@ class Vsphere:
                          f'<container type="Folder">{escape(self.at["rootFolder"])}</container><type>{kind}</type><recursive>true</recursive>').findtext("returnval")
         spec = (f"<specSet><propSet><type>{kind}</type>" + "".join(f"<pathSet>{p}</pathSet>" for p in paths) + f'</propSet><objectSet><obj type="ContainerView">{escape(view)}</obj><skip>true</skip>'
                 '<selectSet xsi:type="TraversalSpec"><name>all</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet></specSet><options/>')
+        return self._properties(spec)
+
+    def of(self, kind, refs, paths):
+        """all(), for objects that no view lists: the ones with these ids."""
+        if not refs:
+            return {}
+        return self._properties(f"<specSet><propSet><type>{kind}</type>" + "".join(f"<pathSet>{p}</pathSet>" for p in paths) + "</propSet>"
+                                + "".join(f'<objectSet><obj type="{kind}">{escape(r)}</obj></objectSet>' for r in refs) + "</specSet><options/>")
+
+    def _properties(self, spec):
         out, at = {}, self.call("RetrievePropertiesEx", self.at["propertyCollector"], "PropertyCollector", spec)
         while at is not None:
             page = at.find("returnval")
@@ -186,8 +197,9 @@ def hints(host, answer):
     return [r for r in rows if r["remote_name"]]
 
 
-def ask(dev, secret, timeout):
-    """(Layer 2 rows, VLAN rows) of a vCenter in the inventory."""
+@contextmanager
+def signed_in(dev, secret, timeout):
+    """A signed-in session with a vCenter in the inventory, signed out at the end."""
     import requests
     from core import proxy, redirects, tlsverify
     s = requests.Session()
@@ -195,10 +207,16 @@ def ask(dev, secret, timeout):
     api = Vsphere(base, s, verify=tlsverify.verify(dev), timeout=timeout, hooks=redirects.STAY, **proxy.requests_kwargs(dev))
     api.sign_in(dev.get("username") or "", secret or "")
     try:
-        return read(api)
+        yield api
     finally:
         try:
             api.sign_out()
         except (ValueError, OSError):
             quiet.ignored()
         s.close()
+
+
+def ask(dev, secret, timeout):
+    """(Layer 2 rows, VLAN rows) of a vCenter in the inventory."""
+    with signed_in(dev, secret, timeout) as api:
+        return read(api)

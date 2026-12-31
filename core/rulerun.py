@@ -15,7 +15,7 @@ from core import backup, ruleformats
 from drivers.base import FAIL, NA, OK, WARN
 
 log = logging.getLogger("toner")
-LEVEL = 1                                    # what the functions here and in ruleformats.py offer; a pack names the level it needs
+LEVEL = 2                                    # what the functions here and in ruleformats.py offer; a pack names the level it needs
 LIMIT = 10                                   # seconds one rule may take
 KEPT = "No problem found"                    # the message of a rule that is kept
 MASKED = "the stored backup masks it (Settings > Config backups)"

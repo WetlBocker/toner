@@ -1,11 +1,12 @@
-"""Configuration hardening for the Scanning section: a device's newest configuration backup, or the settings a Windows agent reported,
-read offline against a list of rules, one row per rule with what was found. The rules are a pack of their own that is updated apart from
+"""Configuration hardening for the Scanning section: a device's newest configuration backup, the settings a Windows agent reported, or
+those a UniFi console or vCenter is asked for while it is scanned (core/livesettings.py), read against a list of rules, one row per rule with what was found. The rules are a pack of their own that is updated apart from
 Toner (core/rulepack.py); core/rulerun.py runs them and core/ruleformats.py reads the configurations for them. Stored backups mask
 passwords and communities, so the rules that need the secret itself say so instead of guessing, and a finding never prints a community name
 other than public or private."""
 import json
+from datetime import datetime
 
-from core import backup, db, rulepack, rulerun
+from core import backup, db, livesettings, rulepack, rulerun
 from core.rulerun import KEPT, MASKED, NOT_HERE, NOT_SWITCH                 # noqa: F401  (part of what a scan says)
 from drivers.base import FAIL, NA, WARN, Result
 
@@ -20,6 +21,11 @@ PREFIX = "Hardening: "                      # the check name of a rule's row; di
 def vendors():
     """The vendors there are rules for (rulerun.Vendor), in the order they are shown."""
     return rulepack.current().vendors
+
+
+def vendor_of(vendor):
+    """The vendor whose rules a device of this one is checked against: a UniFi console is one, by its login or by its API key."""
+    return livesettings.VENDORS.get(vendor, vendor)
 
 
 def rules():
@@ -52,7 +58,7 @@ def scan(dev):
     name, org = dev["name"], dev.get("org")
     row = lambda check, status, message="": Result(name, check, status, "", message, org=org)
     pack = rulepack.current()                  # one pack for the whole device, though a newer one may arrive meanwhile
-    vendor = next((v for v in pack.vendors if v.id == (dev.get("vendor") or "")), None)
+    vendor = next((v for v in pack.vendors if v.id == vendor_of(dev.get("vendor") or "")), None)
     if not vendor:
         return [row(PREFIX.rstrip(": "), NA, NO_RULES)]
     off = rules_off()
@@ -66,6 +72,11 @@ def scan(dev):
             return [row(PREFIX.rstrip(": "), NA, NO_SETTINGS)]
         snap = {**snap, "product": db.software_of(dev)["version"]}      # the edition decides some defaults
         text, taken, noun = json.dumps(snap), (taken or "")[:16], "read"
+    elif dev["vendor"] in livesettings.VENDORS:
+        try:
+            text, taken, noun = json.dumps(livesettings.read(dev)), f"{datetime.now():%Y-%m-%d %H:%M}", "read"
+        except livesettings.Unread as e:
+            return [row(PREFIX.rstrip(": "), NA, str(e))]
     else:
         latest = backup.latest(dev.get("key") or name)
         if not latest:

@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "level": 1,
- "version": "2026.12.29.1",
+ "level": 2,
+ "version": "2026.12.31",
  "common": "# What the scripts of every vendor share. Toner reads this file first, then the vendor's own.\n\n\ndef na(reason):\n    \"\"\"The rule can't be answered, or doesn't apply: shown as N/A with the reason.\"\"\"\n    return (\"na\", reason)\n\n\ndef warn(reason):\n    \"\"\"A lesser finding of a FAIL rule.\"\"\"\n    return (\"warn\", reason)\n\n\ndef unique(items):\n    \"\"\"The items once each, in order.\"\"\"\n    return list({i: True for i in items})\n\n\ndef first(pattern, items):\n    \"\"\"Group 1 of the first item that `pattern` fits, or None.\"\"\"\n    for i in items:\n        m = match(pattern, i)\n        if m:\n            return m[1]\n    return None\n\n\ndef number(text, otherwise):\n    return int(text) if text != None and text.isdigit() else otherwise\n\n\ndef count(items, one, many):\n    return \"%d %s\" % (len(items), one if len(items) == 1 else many)\n\n\ndef some_of(bad, every, what, example):\n    return \"%d of %d %s: %s\" % (len(bad), len(every), what, example)\n\n\ndef joined(findings):\n    \"\"\"The findings as one, or None (the rule is kept) when there are none.\"\"\"\n    return \"; \".join(findings) or None\n\n\ndef as_list(value):\n    return value if type(value) == \"list\" else [value]\n\n\ndef simple(check):\n    \"\"\"A rule that needs no script (`check:` in a vendor's .yaml).\n    when: only asked when this is present.   require / forbid: this must be, or must not be, there (a list of require: any one will do).\n    setting with is / is_not: its value, or `default` when it isn't written.\"\"\"\n    if \"when\" in check and not present(check[\"when\"]):\n        return None\n    value = \"\"\n    if \"require\" in check:\n        kept = any([present(x) for x in as_list(check[\"require\"])])\n    elif \"forbid\" in check:\n        kept = not any([present(x) for x in as_list(check[\"forbid\"])])\n    else:\n        value = setting(*check[\"setting\"])\n        value = check.get(\"default\", \"\") if value == None else value\n        kept = value in as_list(check[\"is\"]) if \"is\" in check else value not in as_list(check[\"is_not\"])\n    return None if kept else check[\"finding\"].replace(\"{value}\", value)\n",
  "vendors": [
   {
@@ -2749,6 +2749,693 @@
       [
        "MikroTik: NTP",
        "https://manual.mikrotik.com/docs/system-information-and-utilities/ntp/"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "unifi",
+   "name": "UniFi",
+   "config": "UniFi settings",
+   "format": "settings",
+   "script": "# UniFi, over the settings Toner reads from the console while it scans, not a backup: about(\"sites\") is a list with an entry per site. A part\n# or a setting that could not be read is left out of it, and the rule answers N/A for that, never a pass.\nUNSEEN = \"unseen\"               # what a rule's function says of a site: it could not be read,\nSKIP = \"skip\"                   # or the rule doesn't apply to it; else None, a finding, or warn(a lesser finding)\nREAD = \"Toner could not read this setting with this login or key.\"\nADMIN = {\"22\": \"SSH\", \"23\": \"Telnet\", \"135\": \"RPC\", \"445\": \"SMB\", \"3389\": \"Remote Desktop\", \"5900\": \"VNC\", \"5985\": \"WinRM\", \"5986\": \"WinRM\"}\n\n\ndef over(look):\n    \"\"\"What `look` says of each site, as one answer. With more than one site a finding starts with the site's name.\"\"\"\n    sites = about(\"sites\") or []\n    bad, lesser, said = [], [], []\n    for s in sites:\n        got = look(s)\n        said.append(got if type(got) == \"string\" else \"\")\n        at = \"%s: \" % s[\"name\"] if len(sites) > 1 else \"\"\n        if type(got) == \"tuple\":\n            lesser.append(at + got[1])\n        elif got not in (None, UNSEEN, SKIP):\n            bad.append(at + got)\n    if bad:\n        return joined(bad + lesser)\n    if lesser:\n        return warn(joined(lesser))\n    if UNSEEN in said or not sites:\n        return na(READ)\n    return na(NOT_HERE) if all([x == SKIP for x in said]) else None\n\n\ndef named(networks):\n    return \", \".join([w[\"name\"] for w in networks])\n\n\ndef switch(s, key):\n    \"\"\"[a setting of the site], or [] when it could not be read.\"\"\"\n    settings = s.get(\"settings\") or {}\n    return [settings[key]] if key in settings else []\n\n\ndef wifi(s, broken):\n    \"\"\"(the site's Wi-Fi networks that `broken` says True of, whether it could not be told of one).\"\"\"\n    said = [(w, broken(w)) for w in s[\"wlans\"]]\n    return [w for w, b in said if b == True], any([b == None for w, b in said])\n\n\ndef open_wifi():\n    def look(s):\n        if \"wlans\" not in s:\n            return UNSEEN\n        # (Protected Management Frames are required for Enhanced Open, which encrypts without a password)\n        found, unsure = wifi(s, lambda w: w[\"security\"] == \"open\" and w.get(\"pmf\") != \"required\" if \"security\" in w else None)\n        staff, guests = [w for w in found if not w[\"guest\"]], [w for w in found if w[\"guest\"]]\n        text = \"no password and no encryption on %s\"\n        if staff:\n            return text % named(staff + guests)\n        return warn(text % named(guests) + \" (for guests)\") if guests else UNSEEN if unsure else None\n    return over(look)\n\n\ndef old_wifi():\n    def look(s):\n        if \"wlans\" not in s:\n            return UNSEEN\n        wep, unsure = wifi(s, lambda w: w[\"security\"] == \"wep\" if \"security\" in w else None)\n        old, _ = wifi(s, lambda w: w.get(\"security\") not in (\"wep\", \"open\") and (w.get(\"wpa\") in (\"wpa1\", \"auto\") or w.get(\"cipher\") == \"tkip\"))\n        found = ([\"WEP on \" + named(wep)] if wep else []) + ([\"WPA1 or TKIP on \" + named(old)] if old else [])\n        return joined(found) if wep else warn(joined(found)) if old else UNSEEN if unsure else None\n    return over(look)\n\n\ndef short_password():\n    def look(s):\n        if \"wlans\" not in s:\n            return UNSEEN\n        with_one = [w for w in s[\"wlans\"] if w.get(\"security\") == \"wpapsk\"]\n        found = [w for w in with_one if w.get(\"short\")]\n        if found:\n            return \"the password of %s is shorter than 12 characters\" % named(found)\n        return UNSEEN if [w for w in with_one if \"short\" not in w] else None\n    return over(look)\n\n\ndef pmf():\n    def look(s):\n        if \"wlans\" not in s:\n            return UNSEEN\n        found, unsure = wifi(s, lambda w: False if w.get(\"security\") in (\"open\", \"wep\") else w[\"pmf\"] == \"disabled\" if \"pmf\" in w else None)\n        return \"PMF is disabled on \" + named(found) if found else UNSEEN if unsure else None\n    return over(look)\n\n\ndef upnp():\n    def look(s):\n        if s.get(\"gateway\") == False:\n            return SKIP\n        v = switch(s, \"upnp\")\n        return UNSEEN if not v else \"UPnP is on\" if v[0] == True else None\n    return over(look)\n\n\ndef ips():\n    def look(s):\n        if s.get(\"gateway\") == False:\n            return SKIP\n        v = switch(s, \"ips\")\n        return UNSEEN if not v or \"gateway\" not in s else \"Intrusion Prevention is off\" if v[0] == \"disabled\" else None\n    return over(look)\n\n\ndef ssh():\n    def look(s):\n        v = switch(s, \"ssh\")\n        return UNSEEN if not v else \"Device SSH Authentication is on\" if v[0] == True else None\n    return over(look)\n\n\ndef snmp_community():\n    def look(s):\n        v, name = switch(s, \"snmp\"), switch(s, \"community\")\n        if v == [True]:\n            return UNSEEN if not name else \"SNMP is on with the community %s\" % name[0] if name[0] in (\"public\", \"private\") else None\n        return None if v else UNSEEN\n    return over(look)\n\n\ndef snmp_version():\n    def look(s):\n        v = switch(s, \"snmp\")\n        return UNSEEN if not v else \"SNMP version 1 and 2c is on\" if v[0] == True else None\n    return over(look)\n\n\ndef syslog():\n    def look(s):\n        v = switch(s, \"syslog\")\n        return UNSEEN if not v else None if v[0] == True else \"no SIEM or syslog server is set\"\n    return over(look)\n\n\ndef remote_ports(text):\n    \"\"\"The names of the services for administrators among ports written as 22, 22,3389 or 20-30.\"\"\"\n    found = []\n    for part in text.replace(\" \", \"\").split(\",\"):\n        ends = part.replace(\":\", \"-\").split(\"-\")\n        if not all([e.isdigit() for e in ends]):\n            continue\n        found += [what for port, what in ADMIN.items() if int(ends[0]) <= int(port) and int(port) <= int(ends[-1])]\n    return unique(found)\n\n\ndef forwards():\n    def look(s):\n        if \"forwards\" not in s:\n            return UNSEEN\n        found = [(f, remote_ports(f[\"to\"])) for f in s[\"forwards\"] if not f[\"limited\"]]\n        return joined([\"%s forwards %s from any address\" % (f[\"name\"], \", \".join(what)) for f, what in found if what])\n    return over(look)\n\n\ndef l2tp():\n    def look(s):\n        if \"vpns\" not in s:\n            return UNSEEN\n        found = [v[\"name\"] for v in s[\"vpns\"] if v[\"type\"] == \"l2tp-server\"]\n        return \"an L2TP VPN server is on: %s\" % \", \".join(found) if found else None\n    return over(look)\n",
+   "rules": [
+    {
+     "id": "uf open wifi",
+     "name": "Open Wi-Fi network",
+     "severity": "FAIL",
+     "why": "Anyone nearby can join, and read what others send without encryption.",
+     "fix": "Settings > WiFi > the network > Security Protocol: WPA2/WPA3. For guests, turn on Enhanced Open (OWE), which encrypts without a password.",
+     "added": "2026.12.31",
+     "script": "open_wifi",
+     "links": [
+      [
+       "UniFi WiFi SSID and AP Settings Overview",
+       "https://help.ui.com/hc/en-us/articles/32065480092951"
+      ]
+     ],
+     "plain": [
+      "A Wi-Fi network without a password",
+      "Anyone nearby can join it and read along."
+     ]
+    },
+    {
+     "id": "uf old wifi",
+     "name": "Outdated Wi-Fi encryption",
+     "severity": "FAIL",
+     "why": "WEP is broken in minutes. WPA1 and TKIP are outdated and have known weaknesses.",
+     "fix": "Settings > WiFi > the network > Security Protocol: WPA2/WPA3, or WPA2 for old devices. Devices that know only WEP or WPA1 can't join any more.",
+     "added": "2026.12.31",
+     "script": "old_wifi",
+     "links": [
+      [
+       "UniFi WiFi SSID and AP Settings Overview",
+       "https://help.ui.com/hc/en-us/articles/32065480092951"
+      ],
+      [
+       "Ubiquiti UniFi PCI Compliance",
+       "https://help.ui.com/hc/en-us/articles/32734956721943-Ubiquiti-UniFi-PCI-Compliance"
+      ]
+     ],
+     "plain": [
+      "Outdated Wi-Fi encryption",
+      "Someone nearby can break into the wireless network."
+     ]
+    },
+    {
+     "id": "uf wifi password",
+     "name": "Short Wi-Fi password",
+     "severity": "WARN",
+     "why": "Someone nearby can record a device joining a WPA2 network and guess the password at home, as fast as they like. A short one is found soon.",
+     "fix": "Settings > WiFi > the network > Password: at least 12 characters, better a longer phrase. Every device has to be given the new one.",
+     "added": "2026.12.31",
+     "script": "short_password",
+     "links": [
+      [
+       "Ubiquiti UniFi PCI Compliance",
+       "https://help.ui.com/hc/en-us/articles/32734956721943-Ubiquiti-UniFi-PCI-Compliance"
+      ]
+     ]
+    },
+    {
+     "id": "uf pmf",
+     "name": "Protected Management Frames disabled",
+     "severity": "WARN",
+     "why": "Anyone nearby can send messages that throw devices off the Wi-Fi.",
+     "fix": "Settings > WiFi > the network > PMF: Optional. Keep a separate network for old devices that can't join with it.",
+     "added": "2026.12.31",
+     "script": "pmf",
+     "links": [
+      [
+       "UniFi WiFi SSID and AP Settings Overview",
+       "https://help.ui.com/hc/en-us/articles/32065480092951"
+      ]
+     ]
+    },
+    {
+     "id": "uf upnp",
+     "name": "UPnP on",
+     "severity": "WARN",
+     "why": "Any device or program inside can open ports to the internet by itself, and nobody is asked.",
+     "fix": "Turn UPnP off in the internet settings of the gateway, and add the port forwards that are needed by hand.",
+     "added": "2026.12.31",
+     "script": "upnp",
+     "links": [
+      [
+       "UniFi Gateway - UPnP",
+       "https://help.ui.com/hc/en-us/articles/12648697125783-UniFi-Gateway-UPnP"
+      ]
+     ]
+    },
+    {
+     "id": "uf ips",
+     "name": "Intrusion prevention off",
+     "severity": "WARN",
+     "why": "The gateway doesn't look for known attacks in what passes through it.",
+     "fix": "Settings > CyberSecure > Protection > Intrusion Prevention, and pick the networks. It takes processor time: the fastest internet lines can get slower.",
+     "added": "2026.12.31",
+     "script": "ips",
+     "links": [
+      [
+       "UniFi Gateway - Intrusion Detection and Prevention (IDS/IPS)",
+       "https://help.ui.com/hc/en-us/articles/360006893234"
+      ]
+     ]
+    },
+    {
+     "id": "uf ssh",
+     "name": "SSH to UniFi devices on",
+     "severity": "WARN",
+     "why": "All access points and switches of the site share one SSH login. Ubiquiti doesn't recommend SSH unless its support asks for it.",
+     "fix": "UniFi Devices > Device Updates and Settings > Device SSH Settings: untick Device SSH Authentication. Leave it on where a tool, such as a backup, signs in over SSH.",
+     "added": "2026.12.31",
+     "script": "ssh",
+     "links": [
+      [
+       "Connecting to UniFi with Debug Tools & SSH",
+       "https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH"
+      ]
+     ]
+    },
+    {
+     "id": "uf snmp community",
+     "name": "SNMP community public or private",
+     "severity": "FAIL",
+     "why": "public and private are the first communities that are tried.",
+     "fix": "Settings > CyberSecure > Traffic Logging > SNMP: another community, or better version 3 with a user name and password. Change it in the monitoring too.",
+     "added": "2026.12.31",
+     "script": "snmp_community",
+     "links": [
+      [
+       "SNMP Monitoring in UniFi Network",
+       "https://help.ui.com/hc/en-us/articles/33502980942615-SNMP-Monitoring-in-UniFi-Network"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "uf snmp version",
+     "name": "SNMP version 1 or 2c in use",
+     "severity": "WARN",
+     "why": "Versions 1 and 2c send the community and all the answers in clear text.",
+     "fix": "Settings > CyberSecure > Traffic Logging > SNMP: turn on version 3 with a user name and password, move the monitoring to it, then turn version 1 and 2c off.",
+     "added": "2026.12.31",
+     "script": "snmp_version",
+     "links": [
+      [
+       "SNMP Monitoring in UniFi Network",
+       "https://help.ui.com/hc/en-us/articles/33502980942615-SNMP-Monitoring-in-UniFi-Network"
+      ]
+     ]
+    },
+    {
+     "id": "uf syslog",
+     "name": "No logging host",
+     "severity": "WARN",
+     "why": "Messages kept only on the device are gone when it fails, and can be cleared by whoever gets in.",
+     "fix": "Integration > System Logging / SIEM: choose SIEM Server and give the address and port of the log server.",
+     "added": "2026.12.31",
+     "script": "syslog",
+     "links": [
+      [
+       "UniFi System Logs & SIEM Integration",
+       "https://help.ui.com/hc/en-us/articles/33349041044119"
+      ],
+      [
+       "Ubiquiti UniFi PCI Compliance",
+       "https://help.ui.com/hc/en-us/articles/32734956721943-Ubiquiti-UniFi-PCI-Compliance"
+      ]
+     ]
+    },
+    {
+     "id": "uf forward",
+     "name": "Remote access forwarded from the internet",
+     "severity": "FAIL",
+     "why": "Remote Desktop, SSH and the like are tried with stolen and guessed passwords all day when the whole internet can reach them.",
+     "fix": "Remove the port forward and use a VPN, or limit it: Settings > Policy Engine > Port Forwarding > the entry > From.",
+     "added": "2026.12.31",
+     "script": "forwards",
+     "links": [
+      [
+       "UniFi Gateway - Port Forwarding",
+       "https://help.ui.com/hc/en-us/articles/235723207-UniFi-Gateway-Port-Forwarding"
+      ]
+     ],
+     "plain": [
+      "A computer inside can be reached from the internet",
+      "Attackers can try passwords on it at any time."
+     ]
+    },
+    {
+     "id": "uf l2tp",
+     "name": "L2TP VPN server on",
+     "severity": "WARN",
+     "why": "Ubiquiti calls L2TP less secure than Teleport and WireGuard. Everyone shares one key.",
+     "fix": "Settings > VPN: set up WireGuard or Teleport for the people who use it, then remove the L2TP server.",
+     "added": "2026.12.31",
+     "script": "l2tp",
+     "links": [
+      [
+       "UniFi Gateway - L2TP VPN Server",
+       "https://help.ui.com/hc/en-us/articles/12594825307927-UniFi-Gateway-L2TP-VPN-Server"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "vmware",
+   "name": "VMware vCenter",
+   "config": "vCenter settings",
+   "format": "settings",
+   "script": "# VMware vCenter, over the settings that Toner reads from it while it scans, not a backup. What could not be read is left out, and the rule\n# answers N/A for that, never a pass.\nREAD = \"Toner could not read this setting from vCenter with this account.\"\n\n\ndef own(key):\n    return value(\"appliance\", key)\n\n\ndef shells():\n    ssh, shell = own(\"ssh\"), own(\"shell\")\n    on = ([\"SSH\"] if ssh == [True] else []) + ([\"the Bash shell\"] if shell == [True] else [])\n    return \"%s %s on\" % (\" and \".join(on), \"is\" if len(on) == 1 else \"are\") if on else na(READ) if not ssh or not shell else None\n\n\ndef none_of(key, finding):\n    v = own(key)\n    return na(READ) if not v else None if v[0] else finding\n\n\ndef syslog():\n    return none_of(\"syslog\", \"no syslog server is set\")\n\n\ndef backup():\n    return none_of(\"backups\", \"no backup schedule is on\")\n\n\ndef firewall():\n    return none_of(\"firewall\", \"the appliance's firewall has no rules: any address may connect\")\n\n\ndef time():\n    how, servers = own(\"time\"), own(\"ntp\")\n    if how == [\"DISABLED\"]:\n        return \"time synchronization is off\"\n    if how == [\"NTP\"] and servers == [0]:\n        return \"no NTP server is set\"\n    return na(READ) if not how or how == [\"NTP\"] and not servers else None\n\n\ndef tls():\n    v = own(\"tls\")\n    return na(\"This version of vCenter has no TLS profiles, or Toner could not read them.\") if not v else \"the TLS profile is %s\" % v[0] if v[0].startswith(\"COMPATIBLE\") else None\n\n\ndef accepts(keys, what):\n    \"\"\"The distributed port groups whose security policy accepts one of `keys`.\"\"\"\n    every = about(\"groups\")\n    if every == None:\n        return na(READ)\n    known = [g for g in every if all([k in g for k in keys])]\n    bad = [g for g in known if any([g[k] for k in keys])]\n    if bad:\n        return some_of(bad, every, \"distributed port groups accept %s\" % what, bad[0][\"name\"])\n    return na(NOT_HERE) if not every else na(READ) if len(known) < len(every) else None\n\n\ndef promiscuous():\n    return accepts([\"promiscuous\"], \"promiscuous mode\")\n\n\ndef forged():\n    return accepts([\"mac\", \"forged\"], \"forged transmits or MAC address changes\")\n",
+   "rules": [
+    {
+     "id": "vc ssh",
+     "name": "SSH or Bash shell on",
+     "severity": "WARN",
+     "why": "Either gives full control of vCenter, and with it of every host and virtual machine.",
+     "fix": "https://<vcenter>:5480 > Access > Edit: turn off SSH Login and Bash Shell. Turn them on only while they are needed.",
+     "added": "2026.12.31",
+     "script": "shells",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "vc syslog",
+     "name": "No logging host",
+     "severity": "WARN",
+     "why": "Messages kept only on the device are gone when it fails, and can be cleared by whoever gets in.",
+     "fix": "https://<vcenter>:5480 > Syslog > Configure: the address, protocol and port of the log server.",
+     "added": "2026.12.31",
+     "script": "syslog",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "vc ntp",
+     "name": "Clock not synchronized",
+     "severity": "WARN",
+     "why": "With a wrong clock, sign-ins and certificates fail, and logs can't be put in order after an incident.",
+     "fix": "https://<vcenter>:5480 > Time > Time Synchronization > Edit: NTP, with the servers the hosts use.",
+     "added": "2026.12.31",
+     "script": "time",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "vc backup",
+     "name": "No scheduled backup of vCenter",
+     "severity": "WARN",
+     "why": "After an attack or a failure, vCenter with its permissions, networks and clusters has to be set up again by hand.",
+     "fix": "https://<vcenter>:5480 > Backup > Configure: a schedule to a server that vCenter's administrators can't clear. Switch this rule off when another product makes the backups.",
+     "added": "2026.12.31",
+     "script": "backup",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ]
+     ]
+    },
+    {
+     "id": "vc tls",
+     "name": "TLS profile allows old ciphers",
+     "severity": "WARN",
+     "why": "The default profile still accepts older cipher suites, for the sake of old programs.",
+     "fix": "Set the TLS profile NIST_2024 as the KB describes (8.0 U3 and later), then restart the services. Check backup and monitoring programs first, and Auto Deploy, which doesn't support it.",
+     "added": "2026.12.31",
+     "script": "tls",
+     "links": [
+      [
+       "Configure vCenter TLS Profiles to Disable Weak Cipher Suites",
+       "https://knowledge.broadcom.com/external/article/377237"
+      ],
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "vc mgmt access",
+     "name": "Management not limited by address",
+     "severity": "WARN",
+     "why": "Every address that reaches it can try to sign in, or to use a flaw that isn't patched yet.",
+     "fix": "https://<vcenter>:5480 > Firewall: first a rule that accepts the networks of the administrators, the hosts and the programs that use vCenter, then one that rejects the rest. The wrong order cuts you off.",
+     "added": "2026.12.31",
+     "script": "firewall",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "vc promiscuous",
+     "name": "Promiscuous mode accepted",
+     "severity": "WARN",
+     "why": "A virtual machine can read what the others on the same port group send.",
+     "fix": "Networking > the distributed port group > Edit Settings > Security > Promiscuous mode: Reject. Leave it for a network sensor that needs it.",
+     "added": "2026.12.31",
+     "script": "promiscuous",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "vc forged mac",
+     "name": "Forged addresses accepted",
+     "severity": "WARN",
+     "why": "A virtual machine can pass itself off as another device on the network.",
+     "fix": "Networking > the distributed port group > Edit Settings > Security: MAC address changes and Forged transmits Reject. Leave them for clusters and virtual firewalls that share an address.",
+     "added": "2026.12.31",
+     "script": "forged",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "esxi",
+   "name": "VMware ESXi",
+   "config": "ESXi settings",
+   "format": "settings",
+   "script": "# VMware ESXi, over the settings of the host that Toner reads from its vCenter while it scans, not a backup. What could not be read is left\n# out, and the rule answers N/A for that, never a pass.\nREAD = \"Toner could not read this setting from vCenter with this account.\"\nAUTO = \"Config.HostAgent.plugins.hostsvc.esxAdminsGroupAutoAdd\"\n\n\ndef option(key):\n    \"\"\"[the value of an advanced setting], [] when the settings could not be read, None when this version of ESXi doesn't have it.\"\"\"\n    if not present(\"options\"):\n        return []\n    return value(\"options\", key) or None\n\n\ndef missing(v):\n    return na(READ) if v == [] else na(NOT_HERE)\n\n\ndef service(key):\n    \"\"\"(what is wrong with a service that should be off, or None; whether it could be read).\"\"\"\n    if not present(\"services\"):\n        return None, False\n    s = about(\"services\").get(key)\n    if not s:\n        return None, True\n    how = ([\"is running\"] if s[\"running\"] else []) + ([\"starts with the host\"] if s[\"policy\"] == \"on\" else [])\n    return \" and \".join(how) or None, True\n\n\ndef off(key, name):\n    how, seen = service(key)\n    return na(READ) if not seen else \"%s %s\" % (name, how) if how else None\n\n\ndef ssh():\n    return off(\"TSM-SSH\", \"SSH\")\n\n\ndef shell():\n    return off(\"TSM\", \"the ESXi Shell\")\n\n\ndef slp():\n    return off(\"slpd\", \"the SLP service\")\n\n\ndef lockdown():\n    mode = about(\"lockdown\")\n    return na(READ) if not mode else \"lockdown mode is off\" if mode == \"lockdownDisabled\" else None\n\n\ndef limits(settings):\n    \"\"\"The settings of a list of (key, whether a value is wrong) that are, as a finding.\"\"\"\n    got = [(key, option(key), wrong) for key, wrong in settings]\n    bad = [\"%s is %s\" % (key.split(\".\")[1], v[0]) for key, v, wrong in got if v and wrong(v[0])]\n    unread = [v for key, v, wrong in got if not v]\n    return joined(bad) or (missing(unread[0]) if unread else None)\n\n\ndef shell_timeout():\n    return limits([(\"UserVars.ESXiShellTimeOut\", lambda v: v == 0 or v > 600), (\"UserVars.ESXiShellInteractiveTimeOut\", lambda v: v == 0 or v > 900)])\n\n\ndef lockout():\n    return limits([(\"Security.AccountLockFailures\", lambda v: v == 0 or v > 5), (\"Security.AccountUnlockTime\", lambda v: v != 0 and v < 900)])\n\n\ndef password_length():\n    old, new = option(\"Security.PasswordQualityControl\"), option(\"Security.PasswordQualityControlPwquality\")\n    if old == []:\n        return na(READ)\n    m = search(r\"\\bminlen=(\\d+)\", str(new[0])) if new and (not old or old[0] in (\"UNUSED\", \"\")) else None\n    if m:\n        shortest = int(m[1])\n    else:\n        m = search(r\"\\bmin=([\\w,]+)\", str(old[0])) if old else None\n        lengths = [int(x) for x in m[1].split(\",\") if x.isdigit()] if m else []\n        if not lengths:\n            return na(\"Toner could not tell the shortest password from this host's password rules.\")\n        shortest = min(lengths)\n    return \"passwords of %d characters are accepted\" % shortest if shortest < 15 else None\n\n\ndef syslog():\n    v = option(\"Syslog.global.logHost\")\n    return missing(v) if not v else None if v[0] else \"Syslog.global.logHost is not set\"\n\n\ndef time():\n    if not present(\"services\") or not present(\"time_servers\"):\n        return na(READ)\n    if service(\"ptpd\")[0]:\n        return None\n    ntp = about(\"services\").get(\"ntpd\") or {}\n    bad = ([] if ntp.get(\"running\") else [\"the NTP service is not running\"]) + ([] if about(\"time_servers\") else [\"no NTP server is set\"])\n    return joined(bad)\n\n\ndef mob():\n    v = option(\"Config.HostAgent.plugins.solo.enableMob\")\n    return missing(v) if not v else \"the Managed Object Browser is on\" if v[0] == True else None\n\n\ndef domain_admins():\n    joined_domain, v, group = about(\"joined\"), option(AUTO), option(\"Config.HostAgent.plugins.hostsvc.esxAdminsGroup\")\n    if joined_domain == None:\n        return na(READ)\n    if not joined_domain:\n        return na(NOT_HERE)\n    if not v:\n        return na(READ)\n    return \"esxAdminsGroupAutoAdd is on: a domain group becomes administrator of the host by its name alone\" if v[0] == True and group != [\"\"] else None\n\n\ndef snmp():\n    s = about(\"snmp\")\n    if not s:\n        return na(READ)\n    known = [c for c in s[\"communities\"] if c in (\"public\", \"private\")] if s[\"on\"] else []\n    return \"SNMP is on with the community %s\" % \", \".join(known) if known else None\n\n\ndef firewall():\n    v = about(\"incoming_blocked\")\n    return na(READ) if v == None else None if v else \"incoming traffic is allowed unless a rule blocks it\"\n\n\ndef any_address():\n    v = about(\"open_to_all\")\n    return na(READ) if v == None else \"any address may connect to: %s\" % \", \".join(v) if v else None\n\n\ndef accepts(keys, what):\n    \"\"\"The standard switches and port groups whose security policy accepts one of `keys`.\"\"\"\n    every = about(\"switches\")\n    if every == None:\n        return na(READ)\n    known = [s for s in every if all([k in s for k in keys])]\n    bad = [s for s in known if any([s[k] for k in keys])]\n    if bad:\n        return some_of(bad, every, \"standard switches and port groups accept %s\" % what, bad[0][\"name\"])\n    return na(NOT_HERE) if not every else na(READ) if len(known) < len(every) else None\n\n\ndef promiscuous():\n    return accepts([\"promiscuous\"], \"promiscuous mode\")\n\n\ndef forged():\n    return accepts([\"mac\", \"forged\"], \"forged transmits or MAC address changes\")\n",
+   "rules": [
+    {
+     "id": "esx ssh",
+     "name": "SSH on",
+     "severity": "WARN",
+     "why": "SSH gives full control of the host and everything on it. Ransomware groups use it to encrypt all virtual machines at once.",
+     "fix": "Host > Configure > Services > SSH: stop it, and set the startup policy to Start and stop manually. Start it only while it is needed.",
+     "added": "2026.12.31",
+     "script": "ssh",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx shell",
+     "name": "ESXi Shell on",
+     "severity": "WARN",
+     "why": "It gives full control of the host to whoever is at its screen or its remote management card.",
+     "fix": "Host > Configure > Services > ESXi Shell: stop it, and set the startup policy to Start and stop manually.",
+     "added": "2026.12.31",
+     "script": "shell",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx lockdown",
+     "name": "Lockdown mode off",
+     "severity": "WARN",
+     "why": "Anyone with a login of the host can change it directly, past vCenter's permissions and its record of who did what.",
+     "fix": "Host > Configure > Security Profile > Lockdown Mode: Normal. First add the accounts that need the host itself, such as a backup's, as exception users, and make sure vCenter works: without it only the console is left.",
+     "added": "2026.12.31",
+     "script": "lockdown",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx shell timeout",
+     "name": "SSH and Shell without a time limit",
+     "severity": "WARN",
+     "why": "SSH that was started for a moment stays on for months, and a session that was left open can be used by someone else.",
+     "fix": "Host > Configure > Advanced System Settings: UserVars.ESXiShellTimeOut 600 and UserVars.ESXiShellInteractiveTimeOut 900.",
+     "added": "2026.12.31",
+     "script": "shell_timeout",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx lockout",
+     "name": "Weak account lockout",
+     "severity": "WARN",
+     "why": "Without a lockout, passwords can be guessed without end.",
+     "fix": "Host > Configure > Advanced System Settings: Security.AccountLockFailures 5 and Security.AccountUnlockTime 900.",
+     "added": "2026.12.31",
+     "script": "lockout",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx password",
+     "name": "Password minimum under 15",
+     "severity": "WARN",
+     "why": "Short passwords are guessed quickly.",
+     "fix": "Host > Configure > Advanced System Settings: in Security.PasswordQualityControl set min=disabled,disabled,disabled,disabled,15 (it is 7 at first), or from 9.1 minlen=15 in Security.PasswordQualityControlPwquality.",
+     "added": "2026.12.31",
+     "script": "password_length",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx syslog",
+     "name": "No logging host",
+     "severity": "WARN",
+     "why": "Messages kept only on the device are gone when it fails, and can be cleared by whoever gets in.",
+     "fix": "Host > Configure > Advanced System Settings: Syslog.global.logHost, such as ssl://log.example.com:6514.",
+     "added": "2026.12.31",
+     "script": "syslog",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx ntp",
+     "name": "Clock not synchronized",
+     "severity": "WARN",
+     "why": "With a wrong clock, sign-ins and certificates fail, and logs can't be put in order after an incident.",
+     "fix": "Host > Configure > Time Configuration: add an NTP server, and let the service start and stop with the host.",
+     "added": "2026.12.31",
+     "script": "time",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx mob",
+     "name": "Managed Object Browser on",
+     "severity": "WARN",
+     "why": "It is a tool for developers that shows and changes the host's inner settings from a browser.",
+     "fix": "Host > Configure > Advanced System Settings: Config.HostAgent.plugins.solo.enableMob false.",
+     "added": "2026.12.31",
+     "script": "mob",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx admins group",
+     "name": "Domain group becomes administrator by its name",
+     "severity": "FAIL",
+     "why": "Whoever can make a domain group with the right name, ESX Admins at first, controls the host. Ransomware groups have done so (CVE-2024-37085).",
+     "fix": "Host > Configure > Advanced System Settings: Config.HostAgent.plugins.hostsvc.esxAdminsGroupAutoAdd false, and give the domain's administrators a role in vCenter instead.",
+     "added": "2026.12.31",
+     "script": "domain_admins",
+     "links": [
+      [
+       "Secure Default Settings for ESXi Active Directory integration",
+       "https://knowledge.broadcom.com/external/article/369707/"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ],
+     "plain": [
+      "A domain group can take over the virtualization host",
+      "An attacker in the domain could control all virtual machines."
+     ]
+    },
+    {
+     "id": "esx slp",
+     "name": "SLP service on",
+     "severity": "WARN",
+     "why": "It is off unless someone turns it on, and hardly anything needs it. Ransomware has come in through its flaws.",
+     "fix": "Host > Configure > Services > slpd: stop it, and set the startup policy to Start and stop manually.",
+     "added": "2026.12.31",
+     "script": "slp",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ]
+     ]
+    },
+    {
+     "id": "esx snmp",
+     "name": "SNMP community public or private",
+     "severity": "FAIL",
+     "why": "public and private are the first communities that are tried.",
+     "fix": "esxcli system snmp set --communities with a name that is hard to guess, or better version 3 with a user. Change it in Toner too.",
+     "added": "2026.12.31",
+     "script": "snmp",
+     "links": [
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ],
+     "plain": [
+      "Devices that can be read or changed with a well-known password",
+      "Anyone on the network can try it."
+     ]
+    },
+    {
+     "id": "esx firewall",
+     "name": "Firewall lets everything in",
+     "severity": "WARN",
+     "why": "Services that nobody thought of can be reached from the network.",
+     "fix": "esxcli network firewall set --default-action false. Check first that the services in use have a rule of their own.",
+     "added": "2026.12.31",
+     "script": "firewall",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx mgmt access",
+     "name": "Management not limited by address",
+     "severity": "WARN",
+     "why": "Every address that reaches it can try to sign in, or to use a flaw that isn't patched yet.",
+     "fix": "Host > Configure > Firewall > the service > Edit: allow only the networks of vCenter, the other hosts and the administrators. A wrong list cuts off the host.",
+     "added": "2026.12.31",
+     "script": "any_address",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx promiscuous",
+     "name": "Promiscuous mode accepted",
+     "severity": "WARN",
+     "why": "A virtual machine can read what the others on the same port group send.",
+     "fix": "Host > Configure > Virtual switches > the switch or port group > Edit > Security > Promiscuous mode: Reject. Leave it for a network sensor that needs it.",
+     "added": "2026.12.31",
+     "script": "promiscuous",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
+      ]
+     ]
+    },
+    {
+     "id": "esx forged mac",
+     "name": "Forged addresses accepted",
+     "severity": "WARN",
+     "why": "A virtual machine can pass itself off as another device on the network.",
+     "fix": "Host > Configure > Virtual switches > the switch or port group > Edit > Security: MAC address changes and Forged transmits Reject; a new standard switch accepts both. Leave them for clusters and virtual firewalls that share an address.",
+     "added": "2026.12.31",
+     "script": "forged",
+     "links": [
+      [
+       "VMware vSphere Security Configuration Guide 8",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/vsphere/8.0"
+      ],
+      [
+       "VMware Cloud Foundation Security Configuration Guide 9.1",
+       "https://github.com/vmware/vcf-security-and-compliance-guidelines/tree/main/security-configuration-hardening-guide/cloud-foundation/9.1"
       ]
      ]
     }
