@@ -64,7 +64,8 @@ def _parts(l2links):
 def build(l3rows, l2nodes=None, l2links=()):
     """(nodes, links) of the Layer 3 map. The adjacency links are topology.build_l3's; the others have 'net': True, 'label' and 'far' (what is
     written at each end: a router's address in the network, or how a route was learned), 'of' (the device that told of it) and 'dest' (what it told of), for mark_changes.
-    A VPN between two devices has 'vpn': True and 'names' too: {device: [what it calls the VPN]}."""
+    A VPN between two devices has 'vpn': True, 'names' {device: [what it calls the VPN]} and 'tunnel' {device: [its addresses in it]} too. Where
+    both have a line to the internet it is no line of its own: those two have it in 'vpns'."""
     nodes, links = topology.build_l3(l3rows, l2nodes)
     nodes, links = dict(nodes), list(links)
     keys, who, part = {d["key"] for d in topology.db.list_devices()}, everyone(l3rows, l2nodes), _parts(l2links)
@@ -234,7 +235,47 @@ def build(l3rows, l2nodes=None, l2links=()):
             links[-1]["rows"] += [i for i in x[1:] if i not in links[-1]["rows"]]
     for l in links:
         l["kept"] = topology._kept(l3rows, l) if l["rows"] else l["kept"]
+
+    # ---- a VPN between two devices that both have a line to the internet goes over those
+    first = {}
+    for _i, r in sorted(ways, key=lambda w: int(w[1]["distance"]) if str(w[1]["distance"]).isdigit() else 0):
+        first.setdefault(r["device"], r["interface"])
+
+    def outside(d):
+        """A device's line to the internet: one with an address before one without, then the one its default route takes. Which of several a VPN takes is not told."""
+        own = [l for l in links if l.get("net") and l["a"] == d and l["b"] == INTERNET]
+        return min(own, key=lambda l: (not is_address(l["label"]), l["interface"] != first.get(d)), default=None)
+
+    for l in peers.values():
+        l["tunnel"] = _tunnel(l, l3rows)
+        ends = [outside(l["a"]), outside(l["b"])]
+        if all(ends):
+            links.remove(l)
+            for e in ends:
+                e["far"] = "VPN"
+                e.setdefault("vpns", []).append(l)
+                links.remove(e)                                        # the first of the lines between two tiles has the labels of all: this one
+                links.insert(next((i for i, x in enumerate(links) if (x["a"], x["b"]) == (e["a"], e["b"])), len(links)), e)
     return nodes, links
+
+
+def _tunnel(l, l3rows):
+    """{device: [its addresses in the VPN]}: what it says itself, and what the other end sends to over it."""
+    out = {}
+    for r in (l3rows[i] for i in l["rows"]):
+        me, other = r["device"], l["b"] if r["device"] == l["a"] else l["a"]
+        over = [x for x in l3rows if main(x) and x["device"] == me and x["interface"] == r["interface"]]
+        hosts = lambda source: [x["dest"].split("/")[0] for x in over if x["source"] == source and x["dest"].endswith("/32")]
+        for who, found in ((me, [r["address"], *hosts("Local")]), (other, [*(x["via"] for x in over), *hosts("VPN")])):
+            for ip in found:
+                if is_address(ip) and ip not in out.setdefault(who, []):
+                    out[who].append(ip)
+    return {d: out[d] for d in (l["a"], l["b"]) if out.get(d)}
+
+
+def vpns_between(links):
+    """The VPNs between two devices on the map, once each: lines of their own, and those on lines to the internet."""
+    return list({id(v): v for l in links for v in ([l] if l.get("vpn") else l.get("vpns", ()))}.values())
 
 
 def _told(l3rows):
@@ -258,12 +299,13 @@ def mark_changes(nodes, links, l3rows, prev_nodes, prev_links, prev_rows):
     lines = [l for l in links if l.get("net")]
     (now, knows), (before, knew) = _told(l3rows), _told(prev_rows)
     kind = lambda l, rows: rows[l["rows"][0]].get("kind")
-    vpns, had = ({frozenset((l["a"], l["b"])) for l in ls if l.get("vpn")} for ls in (links, prev_links))      # one line for both ends: it is there while one tells of it
+    vpns, had = ({frozenset((l["a"], l["b"])) for l in vpns_between(ls)} for ls in (links, prev_links))      # one line for both ends: it is there while one tells of it
     same = lambda l, there: l.get("vpn") and frozenset((l["a"], l["b"])) in there
-    for l in lines:
+    on_lines = lambda ls: [v for v in vpns_between(ls) if not any(v is l for l in ls)]
+    for l in lines + on_lines(links):
         what = (l["of"], l["dest"])
         l["change"] = "new" if l["dest"] and l["rows"] and what not in before and (l["of"], kind(l, l3rows)) in knew and not same(l, had) else ""
-    for l in prev_links:
+    for l in prev_links + on_lines(prev_links):
         what = (l.get("of"), l.get("dest"))
         if l.get("net") and l["dest"] and l["rows"] and what not in now and (l["of"], kind(l, prev_rows)) in knows and not same(l, vpns):
             lines.append({**l, "rows": [], "change": "gone", "kept": ""})

@@ -289,7 +289,7 @@ class EdgeItem(QGraphicsItem):
         self.flag = None                                               # where the mark of VLANs that don't match stands on the line
         self.points, self.labels, self.run = [a.pos(), b.pos()], [], None
         self.marks = PortLabels(self)
-        self.setZValue(1)
+        self.setZValue(1.2 if link.get("vpns") else 1)                 # where it runs together with another internet line it is the one seen and clicked
         self.setToolTip(tip)
         self.setAcceptHoverEvents(True)
         self._mono = _mono()
@@ -423,7 +423,7 @@ class EdgeItem(QGraphicsItem):
         if self.layer == "l3" and not l.get("net"):
             pen = QPen(QColor(topology.L3_COLORS.get(l.get("protocol"), t.get("muted", "#8d9ea8"))), width + 0.4)
         else:
-            pen = QPen(QColor(VPN_LINE[st.dark()] if l.get("vpn") else t.get("muted", "#8d9ea8")), width + (0.4 if l.get("vpn") else 0))
+            pen = QPen(QColor(VPN_LINE[st.dark()] if l.get("vpn") or l.get("vpns") else t.get("muted", "#8d9ea8")), width + (0.4 if l.get("vpn") or l.get("vpns") else 0))
         if l.get("wireless"):
             pen.setStyle(Qt.PenStyle.DotLine)
             pen.setColor(QColor(WIRELESS))
@@ -826,9 +826,18 @@ def end_name(l, s, nodes=None):
     return db.label(l[f"{s}_in"]) if l.get(f"{s}_in") else topology.label_of(l[s], nodes or {})
 
 
-def vpn_names(l):
-    """What each end calls a VPN between two devices: ['Branch on hq', ...]"""
-    return [f"{name} on {db.label(d)}" for d, names in l["names"].items() for name in names]
+def vpn_ends(told):
+    """What each end of a VPN says of it, its names or its tunnel addresses: ['Branch on hq', ...]"""
+    return [f"{x} on {db.label(d)}" for d, those in told.items() for x in those]
+
+
+def vpn_facts(v):
+    return [("Tunnel IPs", "\n".join(vpn_ends(v["tunnel"])) or "not told by these devices"), ("VPN name", "\n".join(vpn_ends(v["names"])))]
+
+
+def vpn_far(l, v):
+    """The device at the other end of a VPN, from a line to the internet that it goes over."""
+    return db.label(v["b"] if v["a"] == (l.get("a_in") or l["a"]) else v["a"])
 
 
 def link_tip(l, layer, nodes=None):
@@ -836,7 +845,9 @@ def link_tip(l, layer, nodes=None):
     if l.get("folded"):
         return "\n".join([f"{a}  <->  {b}", f"{l['count']} links (click the line to see them)"] + ["a port is down" if layer == "l2" else "an adjacency is down"] * bool(l["down"]))
     if l.get("vpn"):
-        lines = [f"{a}  <->  {b}", *(f"VPN: {x}" for x in vpn_names(l))]
+        lines = [f"{a}  <->  {b}", *(f"VPN: {x}" for x in vpn_ends(l["names"]))]
+    elif l.get("vpns"):
+        lines = [f"{a} {l['label']}  <->  {b}", l["interface"], *(f"VPN to {vpn_far(l, v)}" + (", new since the discovery before" if v["change"] == "new" else "") for v in l["vpns"])]
     elif l.get("net"):
         lines = [f"{a} {l['label']}  <->  {b} {l['far']}", l["interface"]]
     elif layer == "l3":
@@ -977,6 +988,7 @@ class DetailCard(QFrame):
             what = f"{l.get('protocol', '')} {l.get('state', '')}".strip() if "protocol" in l and "protocols" not in l else f"<code>{mine or ''}</code> → {other} <code>{theirs or ''}</code>"
             if "protocol" in l and ("protocols" not in l or l["protocol"] or l.get("net")):
                 said = l["label"] or l["far"] if l.get("net") else l.get("state", "")
+                said = ", ".join([said, *(f"VPN to {vpn_far(l, v)}" for v in l.get("vpns", ()))])
                 what = f"{l.get('protocol')} → {other} <span style='color:{t.get('muted', '#888')}'>{said}</span>"
             rows.append(f"<span style='color:{dot}'>●</span> {what}")
         self.links.setText("<br>".join(rows) or "<i>none</i>")
@@ -1777,8 +1789,8 @@ class TopologyTab(QWidget):
             kinds = [(True, k) for k in load] + [(True, ("line", quiet, "Not read"))] + ([(True, ("dot", DOWN, "Gone"))] if any(l.get("change") == "gone" for l in links) else [])
         self.l2.set_legend(tiles(nodes) + [k for on, k in [*kinds, flag] if on])
         kinds = [(not links3 or any(l.get("protocol") == p for l in links3), ("line", topology.L3_COLORS[p], p)) for p in topology.L3_PROTOCOLS]
-        kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (any(l.get("net") and not l.get("vpn") for l in links3), ("line", quiet, "Link")),
-                  (any(l.get("vpn") for l in links3), ("line", VPN_LINE[st.dark()], "VPN between two devices")), (same(links3, "new"), ("thick", NEW, "New")),
+        kinds += [(not links3 or any(not l.get("both") for l in links3), ("dash", quiet, "One end")), (any(l.get("net") and not l.get("vpn") and not l.get("vpns") for l in links3), ("line", quiet, "Link")),
+                  (any(l.get("vpn") or l.get("vpns") for l in links3), ("line", VPN_LINE[st.dark()], "VPN between two devices")), (same(links3, "new"), ("thick", NEW, "New")),
                   (some(links3, "down"), ("line", DOWN, "Down")), (same(links3, "gone"), ("dot", DOWN, "Gone"))]
         kinds += [(any(e.live for e in self.l3.lines), k) for k in load]
         self.l3.set_legend(tiles(nodes3) + [k for on, k in kinds if on])
@@ -2032,7 +2044,13 @@ class TopologyTab(QWidget):
             sub = f"Port-Channel {names}, {n} member{'s' if n != 1 else ''}"
             facts = [(ap or "?", f"⇄  {bp or '?'}") for ap, bp in link.get("members", [])]
         elif link.get("vpn"):
-            sub, facts = "VPN", [("Its name", "\n".join(vpn_names(link)))]
+            sub, facts = "VPN", vpn_facts(link)
+        elif link.get("vpns"):
+            to = [vpn_far(link, v) for v in link["vpns"]]
+            sub = f"VPN{'s' if len(to) > 1 else ''} to {', '.join(to)}, over the internet"
+            facts = [("WAN IP" if l3map.is_address(link["label"]) else "Address", link["label"]), ("Interface", link["interface"])]
+            for far, v in zip(to, link["vpns"]):
+                facts += [("VPN to", far if len(to) > 1 else ""), *vpn_facts(v)]
         elif link.get("net"):
             sub, facts = "In this network" if link["dest"] and link["label"] else "Way to this network", [("Address", link["label"] or link["far"]), ("Interface", link["interface"])]
         elif layer == "l3":
