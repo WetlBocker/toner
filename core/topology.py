@@ -848,7 +848,7 @@ def build_graph(rows, boxes=None):
     for l in links:
         l["both"] = len({rows[i]["device"] for i in l["rows"]}) >= 2        # seen from both ends, or from one device only
         l["unasked"] = not l["both"] and not (l["a"] in tells and l["b"] in tells)
-        l["oneway"] = not l["both"] and not l["unasked"] and not l["wireless"]       # an access point does not always list those that joined it
+        l["oneway"] = not l["both"] and not l["unasked"] and not l["wireless"] and not all(rows[i].get("by_guest") for i in l["rows"])      # an access point does not always list those that joined it; a host whose machine was heard (guests.on_host) said nothing itself
         l["kept"] = _kept(rows, l)
     return nodes, links
 

@@ -30,6 +30,7 @@ class SnmpDriver(SnmpExtras, Driver):
                     self.safe(out, key, fn)
         return out
 
+    _maker = ""                          # who made it, by its sysObjectID (set by _identity)
     wan_in_run = True                    # its own check list reads wan usage, on the run's open client
 
     def check_list(self):
@@ -49,7 +50,7 @@ class SnmpDriver(SnmpExtras, Driver):
         self._uptime_ticks = number_of(got.get(N["sysUpTime"] + ".0"))
         name = text_of(got.get(N["sysName"] + ".0", ""))
         descr = " ".join(text_of(got.get(N["sysDescr"] + ".0", "")).split())
-        vendor = snmp.vendor_from_oid(text_of(got.get(N["sysObjectID"] + ".0", "")))
+        vendor = self._maker = snmp.vendor_from_oid(text_of(got.get(N["sysObjectID"] + ".0", "")))
         return self.result("reachability", OK, name or "answering", (descr[:110] + (f"  [{vendor}]" if vendor else "")))
 
     # ---------------------------------------------------------------- cpu / memory / storage
@@ -57,11 +58,14 @@ class SnmpDriver(SnmpExtras, Driver):
         c = self.c
         probes = (("hr", N["hrProcessorLoad"]), ("cisco", N["cpmCPUTotal5minRev"]),
                   ("juniper", N["jnxOperatingCPU"]))
-        for _, root in probes:
+        for kind, root in probes:
             vals = [number_of(v) for v in c.try_column(root).values()]
             vals = [v for v in vals if v is not None]
             if vals:
-                return self.level_check("cpu", max(vals))
+                # A row for each core: the average is what the host itself shows, one busy core is not a busy host. A Palo Alto's rows,
+                # and those of the other two, are whole processors with work of their own: the busiest counts.
+                cores = kind == "hr" and self._maker != "paloalto"
+                return self.level_check("cpu", sum(vals) / len(vals) if cores else max(vals))
         fg = c.try_get(N["fgSysCpuUsage"] + ".0")
         if fg:
             return self.level_check("cpu", number_of(next(iter(fg.values())), 0))
@@ -123,9 +127,14 @@ class SnmpDriver(SnmpExtras, Driver):
 
     # ---------------------------------------------------------------- uptime / temperature
     def uptime(self):
-        ticks = self._uptime_ticks
-        if ticks is None:
+        """sysUpTime counts from the start of the SNMP agent, which on a server (ESXi, vCenter, Linux, Windows) starts again without a reboot;
+        hrSystemUptime is the host's own. A host is never up for less than its agent, so the longer of the two is right, also
+        where hrSystemUptime is missing or 0, as on most switches."""
+        host = N["hrSystemUptime"] + ".0"
+        known = [t for t in (self._uptime_ticks, number_of(self.c.try_get(host).get(host))) if t is not None]
+        if not known:
             return []
+        ticks = max(known)
         hours = ticks / 100 / 3600
         t = self.th["uptime"]
         status = grade_low(hours, t["warn"], t["fail"])

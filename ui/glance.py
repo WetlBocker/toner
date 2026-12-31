@@ -44,7 +44,7 @@ class GlanceMap(QWidget):
     # ---- data
     def refresh(self, health=None):
         """Read the devices, their latest status and the links Topology found."""
-        from core import topology
+        from core import guests, topology
         devs = scope.keep(db.list_devices())
         names = [d["key"] for d in devs]
         health = health if health is not None else db.device_health()
@@ -56,7 +56,7 @@ class GlanceMap(QWidget):
         links = []
         if rows:
             try:
-                nodes, raw = topology.build_graph(rows)
+                nodes, raw = topology.build_graph(guests.on_host(rows, k.get("l3") or []))
                 keep = set(names)
                 links = sorted({tuple(sorted((l["a"], l["b"]))) for l in raw if l["a"] in keep and l["b"] in keep and l["a"] != l["b"]})
             except Exception:

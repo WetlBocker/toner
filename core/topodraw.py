@@ -38,7 +38,12 @@ def tree(nodes, links, roles, pinned=(), widths=None):
             port.setdefault((a, b), l.get("a_port") or "")
             port.setdefault((b, a), l.get("b_port") or "")
     under = lambda n: sorted(near[n], key=lambda m: (_natural(port.get((n, m))), m.lower(), m))
-    top = [n for n in names if n in pinned] or [n for n in names if roles.get(n) in ("router", "firewall")]
+    top = [n for n in names if n in pinned]
+    if not top:
+        cabled = {l[s] for l in links if not l.get("guest") for s in "ab"}
+        inside = {l["b"] for l in links if l.get("guest") and l["a"] in cabled}      # a virtual firewall stands under its host, where that has a cable, unless there is no other
+        edge = [n for n in names if roles.get(n) in ("router", "firewall")]
+        top = [n for n in edge if n not in inside] or edge
     left, start = [n for n in names if n not in set(top)], []
     for n in top:                                                      # tops that are linked stand next to each other
         stack = [n]

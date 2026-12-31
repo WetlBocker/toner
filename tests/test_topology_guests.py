@@ -117,5 +117,20 @@ topology.remember(L2, [r for r in L3 if r["kind"] != "guests"]); tab._load(); pu
 check("a virtual machine that is gone is no alarm: no link is new or gone", not any(e.link["change"] for e in view.lines) and "gone" not in tab.changes_line.text().replace("0 gone", ""), tab.changes_line.text())
 db.set_setting("topology_wifi", True); tab.refresh(); check("the boxes come back as they were left", tab.show_wifi.isChecked() and tab.show_vms.isChecked())
 
+print("== a virtual machine heard on the port of its host")
+dev("esx", "192.0.2.50", "esxi"); dev("fw", "192.0.2.254", "fortinet")
+VM = "00:50:56:98:00:01"
+HEARD = [nb("sw1", "Port 27", VM, "wan", remote_chassis=VM, remote_maker="VMware"), nb("fw", "port2", "00:50:56:98:00:02", "eth1")]
+ON = [{**guests.row("ESX.example.com", "vm", [G("FortG", [VM], "192.0.2.254", port="VM Network"), G("other", ["00:50:56:98:00:02"], port="VM Network")]), "from": "vc"}]
+got = guests.on_host(L2 + HEARD, ON)
+check("the switch's port leads to the host, by its name in the inventory, and says no port of it", (got[-2]["device"], got[-2]["local_port"], got[-2]["remote_name"], got[-2]["remote_port"]) == ("sw1", "Port 27", "esx", ""), got[-2])
+check("one that another machine on the host hears, and the other neighbours, are left as they were", got[:-2] == L2 and got[-1] == HEARD[1], got[-1])
+twice = ON + [guests.row("pve", "vm", [G("copy", [VM])])]
+check("an address on two hosts names neither, and without a host's machines nothing changes", guests.on_host(HEARD, twice) == HEARD and guests.on_host(HEARD, []) == HEARD)
+topology.remember(L2 + HEARD[:1], ON); topology.remember(L2 + HEARD[:1], ON); tab._load(); pump()
+port = [(e.a.name, e.b.name, e.link["a_port"], e.link.get("oneway"), e.link["change"]) for e in view.lines if "esx" in (e.a.name, e.b.name) and not e.link.get("guest")]
+check("on the map: a cable from the switch to the host, no alarm, and no 'VMware device'", port == [("sw1", "esx", "Port 27", False, "")] and VM not in view.boxes, (port, list(view.boxes)))
+check("...with the machine under its host", "fw" in under("esx"), list(under("esx")))
+
 print(f"\n{ok} passed, {bad} failed")
 raise SystemExit(1 if bad else 0)
