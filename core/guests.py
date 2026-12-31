@@ -87,8 +87,8 @@ def find(l3rows, nodes, links, rows):
     from core import topology
     devs = db.list_devices()
     which, inv, hosts = tiles(nodes, links, rows), topology.Names(devs), {}
-    for d in devs:
-        hosts.setdefault((d.get("host") or "").strip(), d["key"])
+    for addr, key in topology.host_addresses(devs):
+        hosts.setdefault(addr, key)
     out = []
     for r in l3rows:
         if r.get("kind") != "guests" or not r["count"]:

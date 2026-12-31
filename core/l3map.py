@@ -47,7 +47,7 @@ def everyone(l3rows, l2nodes=None):
     """{address: the device that has it}: of the inventory, of the networks the routers told of, and as neighbours announced them."""
     out = {info["addr"]: n for n, info in (l2nodes or {}).items() if info.get("addr")}
     out.update(topology.own_addresses(l3rows))
-    out.update({d["host"]: d["key"] for d in topology.db.list_devices() if d.get("host")})
+    out.update(topology.host_addresses(topology.db.list_devices()))
     return out
 
 
@@ -248,8 +248,7 @@ def devices_in(subnet, l2nodes=None):
     n, out = _net(subnet), {}
     for name, info in (l2nodes or {}).items():
         out[info.get("addr") or ""] = name
-    for d in topology.db.list_devices():
-        out[d.get("host") or ""] = d["key"]
+    out.update(topology.host_addresses(topology.db.list_devices()))
     found = [(_ip(a), name) for a, name in out.items() if _ip(a) is not None]
     return [(str(a), name) for a, name in sorted((x for x in found if n is not None and x[0].version == n.version and x[0] in n), key=lambda x: x[0])]
 

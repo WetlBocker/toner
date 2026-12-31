@@ -132,5 +132,30 @@ port = [(e.a.name, e.b.name, e.link["a_port"], e.link.get("oneway"), e.link["cha
 check("on the map: a cable from the switch to the host, no alarm, and no 'VMware device'", port == [("sw1", "esx", "Port 27", False, "")] and VM not in view.boxes, (port, list(view.boxes)))
 check("...with the machine under its host", "fw" in under("esx"), list(under("esx")))
 
+print("== a device that is in the inventory by its hostname")
+dev("vcsa", "vcsa.example.com", "vmware")
+VC = [guests.row("esx", "vm", [G("VCSA 8", [M(90)], "192.0.2.55", port="VM Network")])]
+DNS = {"vcsa.example.com": "192.0.2.55"}
+def lookup(name):
+    if name in DNS: return DNS[name]
+    raise OSError("no such name")
+topology.socket.gethostbyname = lookup
+who = lambda: [g["is"] for r in guests.find(VC, {}, [], []) for g in r["guests"]]
+check("before its name was looked up, only its name can tell", who() == [""], who())
+topology.discover = lambda d, tables=False: ([], VC)
+topology.collect([{"name": "vcsa", "key": "vcsa"}], tables=False)
+check("a discovery looks the name up: the machine at that address is the device", who() == ["vcsa"], who())
+DNS.clear(); topology.collect([], tables=False)
+check("with DNS away the address it had stands", who() == ["vcsa"], who())
+seen = macs.place([], [{"device": "sw1", **macs.table([(M(90), "Gi1/0/9")], arp={M(90): "192.0.2.55"})}])
+check("...a switch that sees it by MAC address knows it too", [x["is"] for r in seen for x in r["seen"]] == ["vcsa"], seen)
+_n, l3links = topology.build_l3([{"device": "core", "protocol": "BGP", "neighbor": "192.0.2.55", "up": True}])
+check("...and a routing neighbour at that address", [l["b"] for l in l3links] == ["vcsa"], l3links)
+topology.remember(L2, VC); tab._load(); pump()
+check("on the map: the device itself under its host, and no second tile", "vcsa" in under("esx") and M(90) not in view.boxes, list(view.boxes))
+db.save_device({**next(d for d in db.list_devices() if d["key"] == "vcsa"), "host": "192.0.2.56"}); topology.look_up(db.list_devices())
+check("one that got an address for its Host is at that one, and the name is let go", who() == [""] and db.get_setting("topology_addresses") == {}, (who(), db.get_setting("topology_addresses")))
+check("a name behind a jump host is not this computer's to look up", topology._named({"host": "x.example.com", "jump": '{"device": "j"}'}) == "" and topology._named({"host": "X.example.com", "jump": "{}"}) == "x.example.com" and topology._named({"host": "2001:db8::1"}) == "")
+
 print(f"\n{ok} passed, {bad} failed")
 raise SystemExit(1 if bad else 0)

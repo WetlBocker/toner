@@ -5,16 +5,18 @@ per organization so the map is there on opening and changes since the one before
 import base64
 import hashlib
 import heapq
+import ipaddress
 import json
 import math
 import random
 import re
+import socket
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import datetime
 
-from core import db, guests, macs, oui, profiles, quiet, routing, snmp, vendors, vlans, wificlients
+from core import db, guests, jump, macs, oui, profiles, quiet, routing, snmp, vendors, vlans, wificlients
 from drivers import clichecks
 
 # the show commands per platform; a platform not listed (ASA) reports no Layer 2 neighbours
@@ -112,7 +114,7 @@ def _host_rows(dev):
     from drivers import DRIVERS
     drv = DRIVERS["proxmox"](dev, {}, db.runtime_options())
     found = []
-    carried = vlans.proxmox(drv.data, dev.get("key") or dev["name"], {d["host"]: d["key"] for d in db.list_devices() if d.get("host")}, found)
+    carried = vlans.proxmox(drv.data, dev.get("key") or dev["name"], dict(host_addresses(db.list_devices())), found)
     return [], carried + found
 
 
@@ -631,6 +633,38 @@ def parse_mikrotik(text):
 
 
 # ---------------------------------------------------------------- asking many
+def _named(dev):
+    """A device's Host in small letters when it is a name that this computer looks up itself: not an address, and not behind a jump host."""
+    host = (dev.get("host") or "").strip().lower()
+    try:
+        ipaddress.ip_address(host)
+        return ""
+    except ValueError:
+        return "" if jump.spec(dev) else host
+
+
+def look_up(devs):
+    """Keep the addresses of the devices that are in the inventory by a name, for host_addresses(): the network tells of addresses only. DNS
+    can take seconds, so this is for a discovery's thread. A name that has no answer now keeps the one it had."""
+    names, had = sorted({n for d in devs if (n := _named(d))}), db.get_setting("topology_addresses") or {}
+
+    def ask(name):
+        try:
+            return socket.gethostbyname(name)
+        except (OSError, UnicodeError):
+            return had.get(name, "")
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        now = {n: a for n, a in zip(names, pool.map(ask, names)) if a}
+    if now != had:
+        db.set_setting("topology_addresses", now)
+
+
+def host_addresses(devs):
+    """[(a device's address, its key)] of those that have a Host: that, or for a name the address that it stood for at the last discovery."""
+    known = db.get_setting("topology_addresses") or {}
+    return [(known.get(_named(d)) or d["host"].strip(), d["key"]) for d in devs if (d.get("host") or "").strip()]
+
+
 def collect(devices, workers=6, on_done=None, tables=None):
     """Ask each device for its neighbours. Returns (Layer 2 rows, Layer 3 rows, errors) where errors is {device: message}. A row's
     'from' is the inventory device that gave it (a console gives rows of the devices it manages). With "Devices by MAC address" ticked the
@@ -652,6 +686,7 @@ def collect(devices, workers=6, on_done=None, tables=None):
                 errors[name] = str(e)
             if on_done:
                 on_done(name)
+    look_up(db.list_devices())
     found = [r for r in l3 if r.get("kind") == "table"]
     if tables:                                                 # one that has no such table was asked too: the page then knows that these were read
         found += [{**macs.table(), "device": n, "from": n} for n in futs.values() if n not in errors and not any(r["from"] == n for r in found)]
@@ -687,11 +722,12 @@ class Names:
     only when its address says which."""
 
     def __init__(self, devices=()):
+        at = {k: a for a, k in host_addresses(devices)}
         self.by = {}                                           # short name -> [(whole name, what it stands for, its address, its organization)]
         for d in devices:
             org = db.split_key(d["key"])[1]
             for name in {_key(d["name"]), _key(d["key"])}:
-                self.add(name, d["key"], d.get("host") or "", org)
+                self.add(name, d["key"], at.get(d["key"], ""), org)
 
     def add(self, name, value, addr="", org=None):
         k = _key(name)
@@ -752,9 +788,8 @@ def one_box(rows):
     announces itself with several addresses, one of them: neighbours known only by a MAC address, heard on the same port and naming the same
     port of their own."""
     heard, own, at, hosts = {}, {}, {}, {}
-    for d in db.list_devices():
-        if d.get("host"):
-            hosts.setdefault((d["host"], db.split_key(d["key"])[1]), set()).add(d["key"])
+    for addr, key in host_addresses(db.list_devices()):
+        hosts.setdefault((addr, db.split_key(key)[1]), set()).add(key)
     for r in rows:
         name, port = (r.get("remote_name") or "").lower(), (r.get("remote_port") or "").lower()
         if _MAC.match(name) and _MAC.match(port):
@@ -1294,7 +1329,7 @@ def build_l3(l3rows, l2nodes=None):
     an address the Layer 2 discovery learned for it, else an outside node named by the address. links: [{'a','b','protocol',
     'state','up','as','interface','rows','both','change'}]; the same adjacency seen from both ends is one link."""
     devs = db.list_devices()
-    inv = {d["host"]: d["key"] for d in devs if d.get("host")}
+    inv = dict(host_addresses(devs))
     keys = {d["key"] for d in devs}
     learned = {info["addr"]: name for name, info in (l2nodes or {}).items() if info.get("addr")}
     learned.update(own_addresses(l3rows))
