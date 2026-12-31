@@ -74,7 +74,13 @@ check("one that is coming up says so", r["vpn"][2] == "Denver office (connecting
 r = run([vpn()], networks=NETS + [network("n5", "Privacy VPN", "vpn-client")], connections=[UP1])
 check("a VPN client counts too", r["vpn"][2] == "Denver office (not connected), Privacy VPN (not connected)", r)
 r = run([vpn()], connections=[UP1, {"network_id": "n2", "status": "CONNECTED"}])
-check("every tunnel is up: the row stays UniFi's, and says it may be wrong", r["vpn"] == ("WARN", "error", "every VPN is connected, so UniFi's rating may be wrong"), r)
+check("every tunnel is up: the row is OK, and tells UniFi's own rating", r["vpn"] == ("OK", "connected", 'every VPN is connected, though UniFi\'s own rating is "error"'), r)
+HUB = [NETS[0], NETS[4], network("n6", "SD-WAN hub", vpn_type="sdwan-hub-spoke-tunnel"), network("n7", "WireGuard Server 2", "remote-user-vpn", vpn_type="wireguard-server")]
+spoke = {"network_id": "n6", "type": "sdwan-hub-spoke-tunnel", "status": "CONNECTED"}
+r = run([vpn(site_to_site_num_active=0, site_to_site_num_inactive=1)], networks=HUB, connections=[spoke])
+check("an SD-WAN tunnel that is up, which UniFi counts as down: OK, and VPN servers with nobody on them don't matter", r["vpn"][:2] == ("OK", "connected"), r)
+r = run([vpn()], networks=HUB)
+check("...and a warning when it drops", r["vpn"] == ("WARN", "error", "SD-WAN hub (not connected)"), r)
 counts = dict(site_to_site_num_active=1, site_to_site_num_inactive=2)
 for what, k in (("the list of connections can't be read", dict(connections=404)), ("the networks can't be read", dict(networks=403)),
                 ("the connections don't say whose they are", dict(connections=[{"type": "sdwan-hub-spoke-tunnel", "status": "CONNECTED"}])), ("no VPN is in the networks", dict(networks=NETS[:1]))):
