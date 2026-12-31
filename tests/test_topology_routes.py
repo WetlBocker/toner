@@ -247,6 +247,9 @@ got = R.unifi(answers({"s/default/rest/networkconf": CONF}), answers({"site/defa
 check("the networks by name, the internet port under its own name, a VPN without addresses; not a disabled one, not a bare VLAN", nets(got) == [
     ("10.20.0.0/22", "10.20.0.1", "Office", "", ""), ("10.20.10.0/24", "10.20.10.1", "Cameras", "10", ""), ("", "", "To the branch", "", "vpn"),
     ("10.20.30.0/24", "10.20.30.1", "Labs", "30", ""), ("198.51.100.0/24", "198.51.100.7", "Fiber", "", "wan")], nets(got))
+tunnels = [{"name": "By IPsec", "purpose": "site-vpn", "ipsec_tunnel_ip_enabled": True, "ipsec_tunnel_ip": "10.255.7.1/30"}, {"name": "Switched off", "purpose": "site-vpn", "ipsec_tunnel_ip_enabled": False, "ipsec_tunnel_ip": "10.255.8.1/30"},
+           {"name": "By OpenVPN", "purpose": "site-vpn", "openvpn_local_address": "10.255.9.1"}, {"name": "Odd", "purpose": "site-vpn", "openvpn_local_address": "gw.example"}]
+check("a VPN's own tunnel address, where the console has one", nets(R.unifi_networks(tunnels)[0]) == [("", "10.255.7.1", "By IPsec", "", "vpn"), ("", "", "Switched off", "", "vpn"), ("", "10.255.9.1", "By OpenVPN", "", "vpn"), ("", "", "Odd", "", "vpn")], nets(R.unifi_networks(tunnels)[0]))
 check("a network that a switch routes is that switch's", {r["name"]: r["device"] for r in got if r["kind"] == "net"} == {"Office": "console", "Cameras": "console", "To the branch": "console", "Labs": "Core switch", "Fiber": "console"})
 check("the live routes, each with the network's name for its interface: by its id, else by what is connected there, never the bare id", short(got) == [
     ("10.20.0.0/22", "", "Office", "Connected"), ("10.20.10.0/24", "", "Cameras", "Connected"), ("0.0.0.0/0", "", "", "Policy"), ("198.51.100.0/24", "", "Fiber", "Connected"),

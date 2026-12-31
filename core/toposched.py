@@ -53,7 +53,7 @@ def lost(rows, l3, prev_rows, prev_l3):
     for l in links3:
         if l["change"] == "gone":
             a, b = (topology.label_of(l[end], names) for end in "ab")
-            out.append((l["of"] if l.get("net") else l["a"], f"{a} to network {b}" if l.get("net") else f"{l['protocol']} between {a} and {b}"))
+            out.append((l["of"] if l.get("net") else l["a"], f"VPN between {a} and {b}" if l.get("vpn") else f"{a} to network {b}" if l.get("net") else f"{l['protocol']} between {a} and {b}"))
     return out
 
 

@@ -94,6 +94,8 @@ def unifi_networks(body, switches=None):
         if purpose == "vlan-only":                                     # a VLAN another device routes, or nobody does
             continue
         subnet, address = cidr(n.get("ip_subnet") or "") if purpose != "wan" else ("", "")
+        if purpose == "site-vpn" and not subnet:                       # this end's address in the tunnel, of those that were given one by hand
+            address = cidr((n.get("ipsec_tunnel_ip") if n.get("ipsec_tunnel_ip_enabled") else "") or n.get("openvpn_local_address") or "")[1]
         role = _UNIFI_ROLE.get(purpose, "")
         if subnet:
             names[subnet] = name
