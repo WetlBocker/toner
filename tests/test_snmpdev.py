@@ -84,7 +84,7 @@ def run(data, **dev):
 print("== generic SNMP driver")
 r = run(BASE)
 check("identity row names the device and vendor", r["reachability"].value == "sw-lab" and "Cisco IOS" in r["reachability"].message and "[cisco]" in r["reachability"].message, r["reachability"])
-check("cpu = busiest core (55%)", r["cpu"].value == "55%" and r["cpu"].status == "OK", r["cpu"])
+check("cpu = the average of the processors (45%)", r["cpu"].value == "45%" and r["cpu"].status == "OK", r["cpu"])
 check("memory from hrStorage RAM (60%)", r["memory"].value == "60%", r["memory"])
 check("storage = fullest disk (85% -> WARN)", r["storage"].value == "85%" and r["storage"].status == "WARN" and r["storage"].message == "C:\\", r["storage"])
 check("uptime 1d 1h", r["uptime"].value == "1:01:00:00" and r["uptime"].status == "OK", r["uptime"])
@@ -160,6 +160,24 @@ try:
     run({}); check("silent device is an error, not a pass", False)
 except ValueError as e:
     check("silent device is an error, not a pass", "no system information" in str(e), e)
+
+print("== a server's uptime and CPU: the host's own, not the SNMP agent's or one core's")
+HOST = {k: v for k, v in BASE.items() if not k.startswith(N["hrProcessorLoad"])}
+HOST[N["sysUpTime"] + ".0"] = TimeTicks(72300)                       # the agent was switched on 12 minutes 3 seconds ago
+HOST[N["hrSystemUptime"] + ".0"] = TimeTicks(612748800)              # the host has been up 70 days 22 hours
+HOST.update(col(N["hrProcessorLoad"], {1: Integer32(100), 2: Integer32(20), 3: Integer32(40), 4: Integer32(28)}))
+for vendor in ("snmp", "esxi"):
+    drv = DRIVERS[vendor]({"name": "host", "vendor": vendor, "host": "h"}, TH, OPTS)
+    snmp.Client = lambda *a, **k: Fake(HOST)
+    r = {x.check: x for x in drv.run()}
+    check(f"{vendor}: an agent that just started is not a reboot", r["uptime"].value == "70:22:04:48" and r["uptime"].status == "OK" and not r["uptime"].message, r["uptime"])
+    check(f"{vendor}: one busy core is not a busy host (47%)", r["cpu"].value == "47%" and r["cpu"].status == "OK", r["cpu"])
+r = run({**HOST, N["hrSystemUptime"] + ".0": TimeTicks(30000)})
+check("a host that did reboot is still a WARN", r["uptime"].value == "0:00:12:03" and r["uptime"].status == "WARN" and r["uptime"].message == "recent reboot", r["uptime"])
+r = run({**HOST, N["hrSystemUptime"] + ".0": TimeTicks(0)})
+check("a host uptime of 0 (not kept) leaves the agent's", r["uptime"].value == "0:00:12:03", r["uptime"])
+r = run({**HOST, N["sysObjectID"] + ".0": ObjectIdentifier("1.3.6.1.4.1.25461.2.3.38")})
+check("Palo Alto: its rows are whole planes, so the busiest counts", r["cpu"].value == "100%", r["cpu"])
 
 print("== switched-off checks")
 r = run(BASE, opts={"disabled": {"snmp:cpu", "snmp:bandwidth"}})
