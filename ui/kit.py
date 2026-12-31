@@ -12,7 +12,7 @@
 Sizes and gaps come from theme.SPACE and colours from the theme, so nothing here sets its own. What the parts do is told by their
 signals and by the widgets handed to them: no part knows about devices, checks or settings."""
 from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractSpinBox, QBoxLayout, QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -161,8 +161,21 @@ class CommandBar(QWidget):
         return self
 
 
+class ViewTab(QPushButton):
+    """One of a ViewSwitch's tabs. The chosen one's name is bold (theme.py), which Qt leaves out when it measures a button, so there is room
+    for that from the start: the name is never cut off, and choosing a tab moves nothing."""
+
+    def sizeHint(self):
+        size = super().sizeHint()
+        plain, bold = QFont(self.font()), QFont(self.font())
+        plain.setWeight(QFont.Weight.Normal)
+        bold.setWeight(QFont.Weight.DemiBold)
+        wide = [QFontMetrics(f).size(Qt.TextFlag.TextShowMnemonic, self.text()).width() for f in (plain, bold)]
+        return size + QSize(max(0, wide[1] - wide[0]), 0)
+
+
 class ViewSwitch(QWidget):
-    """Two or more views of one page, side by side as tabs: ViewSwitch(devices_button, agents_button)."""
+    """Two or more views of one page, side by side as tabs: ViewSwitch(devices_tab, agents_tab), each a ViewTab."""
 
     def __init__(self, *buttons):
         super().__init__()

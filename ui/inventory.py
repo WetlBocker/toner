@@ -11,7 +11,7 @@ from ui.columns import ColumnChooser
 from ui.devicedialog import BulkEditDialog, DeviceDialog
 from ui.devicepane import DetailsPane
 from ui.inventoryfiles import InventoryFiles
-from ui.kit import CommandBar, InlineMessage, ViewSwitch
+from ui.kit import CommandBar, InlineMessage, ViewSwitch, ViewTab
 from ui.orgfield import GLOBAL_ONLY_CHOICE, went_to
 from ui.orgpick import OrgPicker
 from ui.pingpop import ping_popup
@@ -164,7 +164,7 @@ class InventoryTab(InventoryFiles, QWidget):
         self.stack = QStackedWidget()
         self.stack.addWidget(self.table)
         self.stack.addWidget(self.fleet)
-        self.view_devices, self.view_agents = QPushButton("Devices"), QPushButton("Agents")
+        self.view_devices, self.view_agents = ViewTab("Devices"), ViewTab("Agents")
         self.views_w = ViewSwitch(self.view_devices, self.view_agents)
         self.view_devices.setChecked(True)
         self.view_devices.clicked.connect(lambda: self.show_view("devices"))
