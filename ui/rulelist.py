@@ -7,7 +7,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QAbstractItemView, QComboBox, QHeaderView, QLabel, QPushButton, QScrollArea, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
-from core import display, hardening, rulepack
+from core import display, hardening, livesettings, rulepack
 from ui import groupnames
 from ui.finder import SearchBox
 from ui.kit import CommandBar, StatusText
@@ -132,7 +132,7 @@ class RuleList(QWidget):
         """The vendors that have devices first, each part in the order the rules are kept in."""
         have = {l.partition(": ")[2] for l in groupnames.labels() if l.startswith("Vendor: ")}
         place = {v.id: i for i, v in enumerate(hardening.vendors())}
-        self._none = {v for v in place if display.vendor_name(v) not in have}
+        self._none = {v for v in place if not have & {display.vendor_name(x) for x in (v, *(k for k, of in livesettings.VENDORS.items() if of == v))}}
         with QSignalBlocker(self.tree):
             tops = [self.tree.takeTopLevelItem(0) for _ in range(self.tree.topLevelItemCount())]
             self.tree.addTopLevelItems(sorted(tops, key=lambda t: (t.data(0, KEY) in self._none, place[t.data(0, KEY)])))

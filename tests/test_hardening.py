@@ -1053,7 +1053,7 @@ pg = ScanningPage(); pg.load(); pg.show(); app.processEvents(); L = pg.rules
 def vendor(name): return next(t for t in L.vendors() if t.text(0).startswith(name))
 def rule(key): return next(it for it in L.rules() if it.data(0, Qt.ItemDataRole.UserRole) == key)
 def seen(): return [it.text(0) for it in L.rules() if not it.isHidden()]
-check("every rule, on, with its severity, under eight vendors, all closed", len(L.vendors()) == 8 and [it.data(0, Qt.ItemDataRole.UserRole) for t in sorted(L.vendors(), key=lambda t: [g[0] for g in H.vendors()].index(t.data(0, Qt.ItemDataRole.UserRole))) for it in L.rules(t)] == [r[0] for r in H.rules()]
+check("every rule, on, with its severity, under eleven vendors, all closed", len(L.vendors()) == 11 and [it.data(0, Qt.ItemDataRole.UserRole) for t in sorted(L.vendors(), key=lambda t: [g[0] for g in H.vendors()].index(t.data(0, Qt.ItemDataRole.UserRole))) for it in L.rules(t)] == [r[0] for r in H.rules()]
       and all(it.checkState(0) == ON for it in L.rules()) and rule("telnet").text(1) == "FAIL" and not any(t.isExpanded() for t in L.vendors()))
 used = {{"cisco": "Cisco", "windows": "Windows", "fortinet": "FortiGate", "juniper": "Juniper", "mikrotik": "MikroTik", "arista": "Arista", "paloalto": "Palo Alto", "hpe": "HPE"}[v] for v in {d["vendor"] for d in db.list_devices()} if v in {x.id for x in H.vendors()}}
 check("the vendors that have devices come first, the others say so", used and all(any(t.text(0).startswith(u) for u in used) for t in L.vendors()[:len(used)]) and all(t.text(1).endswith("no devices") for t in L.vendors()[len(used):])

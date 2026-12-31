@@ -36,7 +36,7 @@ def more(data, **rule):
 print("== the copy Toner brings")
 p = K.current()
 check("it is read, and is the one in use", p.version == BROUGHT["version"] and p.sequence == K.number(p.version) and not K.downloaded())
-check("eight vendors, every rule with a reason, a fix and a page of its vendor", len(p.vendors) == 8 and len(H.rules()) >= 162 and all(r.why and r.fix and r.links for r in H.rules()))
+check("eleven vendors, every rule with a reason, a fix and a page of its vendor", len(p.vendors) == 11 and len(H.rules()) >= 162 and all(r.why and r.fix and r.links for r in H.rules()))
 check("the ids are unique", len({r.id for r in H.rules()}) == len(H.rules()))
 check("every platform a rule names is one its format can tell", all(set(r.platforms) <= {"cisco_ios", "cisco_xe", "cisco_nxos", "cisco_asa", "aruba_aoscx", "aruba_osswitch"} for r in H.rules()))
 check("reading it again costs nothing: the same object", K.current() is p)

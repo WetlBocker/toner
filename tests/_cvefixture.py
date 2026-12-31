@@ -17,7 +17,10 @@ PRODUCTS = {"fortinet:fortios": ("Fortinet FortiOS", "numeric", "unconfirmed"), 
             "cisco:adaptive_security_appliance_software": ("Cisco ASA", "asa", "unconfirmed"), "paloaltonetworks:pan-os": ("Palo Alto PAN-OS", "panos", "unconfirmed"),
             "juniper:junos": ("Juniper Junos", "junos", "unconfirmed"), "mikrotik:routeros": ("MikroTik RouterOS", "numeric", "unconfirmed"),
             "arubanetworks:arubaos": ("HPE Aruba ArubaOS", "numeric", "unconfirmed"), "hpe:arubaos-cx": ("HPE Aruba AOS-CX", "hpe", "unconfirmed"),
-            "hpe:arubaos-switch": ("HPE Aruba AOS-S (ProCurve)", "hpe", "unconfirmed"), "microsoft:windows_server_2022": ("Windows Server 2022", "numeric", "clean")}
+            "hpe:arubaos-switch": ("HPE Aruba AOS-S (ProCurve)", "hpe", "unconfirmed"), "vmware:esxi": ("VMware ESXi", "esxi", "unconfirmed"),
+            "vmware:vcenter_server": ("VMware vCenter Server", "vcenter", "unconfirmed"), "ui:unifi_network_application": ("UniFi Network", "unifi", "unconfirmed"),
+            "ui:unifi_os": ("UniFi OS", "unifi", "unconfirmed"), "ui:unifi_express_7_firmware": ("UniFi OS on UniFi Express 7", "unifi", "unconfirmed"),
+            "microsoft:windows_server_2022": ("Windows Server 2022", "numeric", "clean")}
 
 
 def key():

@@ -41,6 +41,13 @@ OS_NAMES = {"fortinet": "FortiOS", "juniper": "Junos", "paloalto": "PAN-OS", "mi
 # HPE's switches run two kinds of software, told apart by the device's platform: NVD's name and ours. Only the CVE database is asked about
 # them: NVD's own search doesn't compare these versions (it answers the same 35 CVEs for 10.13.1000 and for a 10.99 that doesn't exist).
 HPE_SOFTWARE = {"aruba_aoscx": ("hpe:arubaos-cx", "AOS-CX"), "aruba_osswitch": ("hpe:arubaos-switch", "AOS-S")}
+# VMware and UniFi are asked about in the CVE database only too: NVD writes an ESXi release by its letter (8.0 update_3d), which a host doesn't
+# report, and files a console's software under each model.
+VMWARE_SOFTWARE = {"vmware": ("vmware:vcenter_server", "vCenter"), "esxi": ("vmware:esxi", "ESXi")}
+UNIFI_NETWORK = ("ui:unifi_network_application", "UniFi Network")
+UNIFI_OS = {"": "ui:unifi_os", "Express": "ui:unifi_express_firmware", "Express 7": "ui:unifi_express_7_firmware"}      # by the kind of console
+UNIFI = ("unifi", "unifi_network")
+DATABASE_ONLY = ("hpe", *VMWARE_SOFTWARE, *UNIFI)
 # (is a server, build number) -> NVD's name under microsoft:, each tried live
 WINDOWS_NVD = {**{(True, b): n for b, n in {"14393": "windows_server_2016", "17763": "windows_server_2019", "20348": "windows_server_2022",
                                             "25398": "windows_server_2022_23h2", "26100": "windows_server_2025"}.items()},
@@ -112,6 +119,7 @@ COULD_NOT_CONFIRM = "NVD has no data for this version, so Toner could not confir
 NOT_CONFIRMED = "Nothing in the CVE database settles this version, so Toner could not confirm it is clean."
 NOT_COMPARED = "The CVE database can't compare this version, so Toner could not confirm it is clean."
 NOT_COVERED = "The CVE database on this computer doesn't cover this software, so Toner could not confirm it is clean."
+NO_BUILD = "The host's build number is not known, and ESXi's fixes are named by it. Run the health checks; they read it."
 NO_PATCH = "The full Windows build is not known yet. Run the health checks; an older agent needs updating."
 FROM_NVD = "from NVD (Cisco PSIRT was not available)"
 NO_PSIRT = "(Cisco PSIRT was not available)"
@@ -509,6 +517,14 @@ class Answer(NamedTuple):
     why: str = ""             # when not confirmed: why
 
 
+def softwares(dev):
+    """in_database() for each software a prepared device runs that can be looked up. A UniFi console runs two with a version of their own: the
+    Network application, and UniFi OS under it (the drivers keep it as the image: 'UniFi OS 5.1.19', see drivers/unifiapi.console_os)."""
+    first = in_database(dev)
+    m = dev.get("vendor") in UNIFI and re.fullmatch(r"UniFi OS (\d\S*)(?: on (Express(?: 7)?))?", db.software_of(dev)["image"])
+    return [first, (UNIFI_OS[m[2] or ""], m[1], "UniFi OS", f"UniFi OS {m[1]}")] if m else [first]
+
+
 def in_database(dev):
     """(NVD's product name, the version as the database takes it, the product's name, what is looked up) for a prepared device."""
     vendor, version = dev.get("vendor") or "", db.software_of(dev)["version"]
@@ -524,8 +540,21 @@ def in_database(dev):
         product, name = HPE_SOFTWARE.get(dev.get("platform") or "", HPE_SOFTWARE["aruba_aoscx"])        # (blank: AOS-CX, as drivers/hpe.py takes it)
         v = version.split()[0]
         return product, v, name, f"{name} {v}"
+    if vendor in VMWARE_SOFTWARE:
+        (product, name), v = VMWARE_SOFTWARE[vendor], version
+        if vendor == "esxi":
+            v = f"{version} build {esxi_build(dev)}"
+        return product, v, name, f"{name} {v}"
+    if vendor in UNIFI:
+        return UNIFI_NETWORK[0], version, UNIFI_NETWORK[1], f"{UNIFI_NETWORK[1]} {version}"
     ver, upd = cpe_version(vendor, version)
     return NVD_CPE[vendor], version.split()[0], OS_NAMES[vendor], f"{OS_NAMES[vendor]} {ver}" + (f" {upd}" if upd != "*" else "")
+
+
+def esxi_build(dev):
+    """The build number an ESXi host reported ('24585383', also written 'Releasebuild-24585383'), or ''."""
+    m = re.search(r"\d{7,8}$", db.software_of(dev)["image"])
+    return m[0] if m else ""
 
 
 def _asked_here(question, *args):
@@ -564,14 +593,15 @@ def _only_on(conditions):
     return f" Only on {', '.join(shown)}{more}." if names else ""
 
 
-def _here_entry(h, dev):
-    """One advisory dict (see nvd()) from a CVE of the database, for a prepared device."""
+def _here_entry(h, dev, name=""):
+    """One advisory dict (see nvd()) from a CVE of the database, for a prepared device. `name` goes before the releases that fix it, for a
+    device that runs more than one software."""
     build, conditions = dev.get("vendor") == "windows", h["conditions"]
     if dev.get("vendor") == "hpe":
         conditions = _hpe_limits(conditions, db.software_of(dev)["version"])
     title, limits = h["title"].strip() or first_sentence(h["summary"]), _only_on(conditions)
     return {"id": h["cve"], "title": (title.rstrip(".") + "." + limits if limits else title), "summary": "", "cves": [h["cve"]], "cvss": h["cvss"], "sir": "",
-            "fixed": [f"build {x}" for x in h["fixed"]] if build else h["fixed"], "url": NVD_PAGE.format(cve=h["cve"])}
+            "fixed": [f"build {x}" for x in h["fixed"]] if build else [f"{name} {x}" for x in h["fixed"]] if name else h["fixed"], "url": NVD_PAGE.format(cve=h["cve"])}
 
 
 def _unsettled(got, name):
@@ -590,15 +620,25 @@ def _unsettled(got, name):
 
 def _lookup_here(dev):
     """The Answer of the CVE database here, or None when it can't be asked about this device."""
-    product, version, name, what = in_database(dev)
-    got = _asked_here(cvedb.lookup, product, version)
-    if got is None:
+    asked = [(name, what, _asked_here(cvedb.lookup, product, version)) for product, version, name, what in softwares(dev)]
+    asked = [x for x in asked if x[2] is not None]
+    if not asked:
         return None
     note = DATABASE.format(date=cvedb.date()) + (f", {OUT_OF_DATE}" if cvedb.stale() else "")
+    what = ", ".join(x[1] for x in asked)
     if dev.get("vendor") == "cisco" and cisco_os(dev)[1]:
         what += " (platform assumed from the version)"
-    return Answer(what, [_here_entry(h, dev) for h in got.hits], got.state != "unconfirmed",
-                  _unsettled(got, name) if got.readable else "", {h["cve"]: "" for h in got.hits if h["kev"]}, note, NOT_CONFIRMED if got.readable else NOT_COMPARED)
+    found, several = {}, len(asked) > 1
+    for name, _what, got in asked:
+        for h in got.hits:
+            entry = _here_entry(h, dev, name if several else "")
+            if h["cve"] in found:                        # one CVE in both: one row, with both fixes
+                found[h["cve"]]["fixed"] = found[h["cve"]]["fixed"] + entry["fixed"]
+            else:
+                found[h["cve"]] = entry
+    readable = [(name, got) for name, _what, got in asked if got.readable]
+    return Answer(what, list(found.values()), all(got.state != "unconfirmed" for _n, _w, got in asked), " ".join(filter(None, (_unsettled(got, name) for name, got in readable))),
+                  {h["cve"]: "" for _n, _w, got in asked for h in got.hits if h["kev"]}, note, NOT_CONFIRMED if readable else NOT_COMPARED)
 
 
 def _exploited(cves):
@@ -622,7 +662,7 @@ def lookup(dev, creds=None):
             except LookupError_:
                 feed = []
             return here._replace(what=f"{here.what} {FROM_FEED}", found=feed, confirmed=True, exploited=None, note="") if feed else here
-        if dev.get("vendor") == "hpe":
+        if dev.get("vendor") in DATABASE_ONLY:
             return Answer(in_database(dev)[3], [], False, why=NOT_COVERED)
     return _lookup_online(dev, creds)
 
@@ -720,10 +760,12 @@ def _prepared(dev):
     vendor = dev.get("vendor") or ""
     if not enabled():
         return dev, version, source, OFF
-    if vendor not in ("cisco", "windows", "hpe") and vendor not in NVD_CPE:
+    if vendor not in ("cisco", "windows", *DATABASE_ONLY) and vendor not in NVD_CPE:
         return dev, version, source, NO_SOURCE
     if not version:
         return dev, "", source, NO_VERSION
+    if vendor == "esxi" and not esxi_build(dev):
+        return dev, version, source, NO_BUILD
     if vendor == "windows":                    # Linux and macOS agents report as windows too: their OS text has no 'windows'
         if "windows" not in version.lower():
             return dev, version, source, NO_SOURCE
@@ -806,8 +848,10 @@ def _fresh_rules(devices):
 def scan_all(devices, on_rows=None, workers=4):
     """scan() each device, a few at a time (the sources rate-limit); on_rows(rows) per device as they finish. Returns every row."""
     from concurrent.futures import ThreadPoolExecutor
+    from core import livesettings
     _freshen(devices)
     _fresh_rules(devices)
+    livesettings.begin()
     out = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for rows in ex.map(_safe_scan, devices):
@@ -879,9 +923,17 @@ def _affected(what, a, exploited):
 
 
 def _check_here(dev, cve):
-    """check_cve's answer from the CVE database here, or None without one."""
+    """check_cve's answer from the CVE database here, or None without one. For a device that runs more than one software: affected when one of
+    them is, and not affected only when none is and none is in doubt."""
+    ran = softwares(dev)
+    answers = [a for a in (_check_software(dev, cve, *s, several=len(ran) > 1) for s in ran) if a]
+    rank = lambda a: 0 if a[0] in (WARN, FAIL) else 1 if a[0] != OK else 3 if "does not list" in a[1] else 2
+    return min(answers, key=rank) if answers else None
+
+
+def _check_software(dev, cve, product, version, name, what, several=False):
+    """_check_here for one software of the device."""
     page = NVD_PAGE.format(cve=cve)
-    product, version, name, what = in_database(dev)
     known = _asked_here(cvedb.record, cve, product)
     got = _asked_here(cvedb.lookup, product, version)
     if known is None or got is None:
@@ -893,7 +945,7 @@ def _check_here(dev, cve):
                 "not listed": (OK, NOT_LISTED.format(cve=cve, product=name), page)}[known]
     hit = next((h for h in got.hits if h["cve"] == cve), None)
     if hit:
-        return _affected(what, _here_entry(hit, dev), {cve: ""} if hit["kev"] else {})
+        return _affected(what, _here_entry(hit, dev, name if several else ""), {cve: ""} if hit["kev"] else {})
     if cve in got.unread or any(h["cve"] == cve for h in got.maybe):
         return NA, NOT_SETTLED.format(cve=cve, what=what), page
     return OK, OUTSIDE.format(what=what), page
@@ -917,7 +969,7 @@ def check_cve(dev, version, cve, record, exploited):
         here = _check_here(dev, cve)
         if here:
             return here if here[0] != NA or vendor != "fortinet" else _check_feed(dev, version, cve, exploited) or here
-        if vendor == "hpe":
+        if vendor in DATABASE_ONLY:
             return NA, NOT_COVERED, page
     if vendor == "cisco":
         os_, _guessed = cisco_os(dev)
@@ -1004,10 +1056,11 @@ def check_all(devices, cves, on_rows=None, asked=None, stop=None):
         except Exception as e:                           # one device's surprise never ends the check
             quiet.ignored()
             prepared, version, why = dev, "", f"Scan failed: {e}"
+        image = db.software_of(prepared)["image"] if prepared.get("vendor") in DATABASE_ONLY else ""       # it holds ESXi's build and a console's UniFi OS
         for cve in cves:
             if why:
                 status, details, link = NA, why, ""
-            elif (same := (prepared.get("vendor"), prepared.get("platform") or "", version, cve)) in answers:
+            elif (same := (prepared.get("vendor"), prepared.get("platform") or "", version, image, cve)) in answers:
                 status, details, link = answers[same]
             else:
                 try:

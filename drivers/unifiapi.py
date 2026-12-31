@@ -6,6 +6,7 @@ Integration APIs that UniFi publishes at developer.ui.com:
     Protect       https://<console>/proxy/protect/integration/v1/...   (plain lists)
     Site Manager  https://api.ui.com/v1/...                            (pageSize / nextToken paging, the cloud)
 """
+import re
 import time
 from datetime import datetime, timezone
 
@@ -13,6 +14,18 @@ import requests
 
 from core import proxy, redirects, tlsverify
 from .base import Driver, OK, WARN, FAIL
+
+EXPRESS = {"UX": " on Express", "EXPRESS": " on Express", "UX7": " on Express 7", "EXPRESS7": " on Express 7", "UDMA69B": " on Express 7"}      # these two have UniFi OS releases of their own
+_CONSOLE = re.compile(r"(?:UDM|UDR|UDW|UCG|UCK|EFG|UNVR|ENVR|DREAM|CLOUDKEY|CLOUDGATEWAY|ENTERPRISEFORTRESS)")
+
+
+def console_os(model, version):
+    """'UniFi OS 5.1.19' for a console's model (its code, UDMPRO, or its name, UDM Pro) and the version of its own software, 'UniFi OS 4.0.21
+    on Express' for the two that are numbered apart, or '' for a device that isn't a console. Scanning looks it up (core/advisories.softwares)."""
+    kind = re.sub(r"[^A-Z0-9]", "", str(model or "").upper().replace("UNIFI", ""))
+    m = re.match(r"v?(\d+\.\d+\.\d+)", str(version or "").strip())
+    return f"UniFi OS {m[1]}{EXPRESS.get(kind, '')}" if m and (kind in EXPRESS or _CONSOLE.match(kind)) else ""
+
 
 CLOUD_HOST = "api.ui.com"
 MAX_PAGES = 50

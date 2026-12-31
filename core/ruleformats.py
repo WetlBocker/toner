@@ -289,6 +289,14 @@ class Windows:
         return {"value": value, "about": doc.get, "present": lambda key: key in doc}
 
 
+class Settings(Windows):
+    """Not a backup either: what Toner read from a UniFi console, a vCenter or an ESXi host while it scanned (core/livesettings.py). A setting
+    that is left out could not be read. The rules ask it as they ask a Windows computer's."""
+
+    def platform(self, name, doc):
+        return ""
+
+
 def is_public_ip(address):
     try:
         ip = ipaddress.ip_address(address)
@@ -298,4 +306,5 @@ def is_public_ip(address):
 
 
 # what a pack's `format` can be
-FORMATS = {"cisco": Lines(), "arista": Arista(), "aruba": Aruba(), "fortios": FortiOS(), "panos": PanOS(), "junos": Junos(), "routeros": RouterOS(), "windows": Windows()}
+FORMATS = {"cisco": Lines(), "arista": Arista(), "aruba": Aruba(), "fortios": FortiOS(), "panos": PanOS(), "junos": Junos(), "routeros": RouterOS(), "windows": Windows(),
+           "settings": Settings()}

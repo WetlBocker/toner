@@ -490,7 +490,7 @@ with db.connect() as c:                                     # two devices with o
     twins = c.execute("SELECT COUNT(*) FROM unifi_seen WHERE device='con' AND label='Twin'").fetchone()[0]
 check("two devices of one name in one run are both kept", twins == 2, twins)
 check("every call to the console says not to verify its certificate (a session-wide setting loses to REQUESTS_CA_BUNDLE)",
-      len(LoginSession.verifies) == 5 and set(LoginSession.verifies) == {False}, LoginSession.verifies)
+      len(LoginSession.verifies) == 6 and set(LoginSession.verifies) == {False}, LoginSession.verifies)
 LoginSession.verifies.clear()
 run_and_save({**con, "verify_ssl": 1})
 check("...and to verify it when the device says so", set(LoginSession.verifies) == {True}, LoginSession.verifies)

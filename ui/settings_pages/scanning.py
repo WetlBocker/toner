@@ -20,7 +20,7 @@ DATABASE_NOTE = ("Versions are looked up in this copy, on this computer, for eve
 CISCO_NOTE = ("Optional. With an account, Cisco devices are looked up at Cisco PSIRT first. From apiconsole.cisco.com: register an application of type Service with the Client Credentials grant and the Cisco PSIRT "
               "openVuln API ticked; no redirect URL is needed.")
 NVD_NOTE = "Optional. Only used when there is no CVE database here and NIST is asked online. Raises NIST's rate limit from 5 to 50 requests every 30 seconds. Free at nvd.nist.gov/developers/request-an-api-key."
-RULES_NOTE = ("Each scan also reads a device's newest configuration backup against these rules. Untick a rule, or a whole vendor, to leave it out of every scan. "
+RULES_NOTE = ("Each scan also checks devices against these rules: by the newest configuration backup, or for UniFi, vCenter and ESXi by the settings it reads from the console or vCenter. Untick a rule, or a whole vendor, to leave it out of every scan. "
               "Choose a rule to see why it is there, how to fix what it finds, and the vendor's own page about it.")
 RULES_UPDATE_NOTE = "New rules are switched on when they arrive, so a scan can find more than the one before it. They are marked as new for 60 days."
 SCHEDULE_NOTE = ("Scans the chosen devices for vulnerabilities and hardening while Toner or its background service is running. "
