@@ -179,6 +179,21 @@ check("a host uptime of 0 (not kept) leaves the agent's", r["uptime"].value == "
 r = run({**HOST, N["sysObjectID"] + ".0": ObjectIdentifier("1.3.6.1.4.1.25461.2.3.38")})
 check("Palo Alto: its rows are whole planes, so the busiest counts", r["cpu"].value == "100%", r["cpu"])
 
+print("== file systems that are listed twice, as vCenter does")
+def discs(*rows):
+    d = {k: v for k, v in BASE.items() if not k.startswith(hr)}
+    for i, (name, unit, size, used) in enumerate(rows, 1):
+        d.update({f"{hr}.2.{i}": ObjectIdentifier("1.3.6.1.2.1.25.2.1.4"), f"{hr}.3.{i}": OctetString(name), f"{hr}.4.{i}": Integer32(unit), f"{hr}.5.{i}": Integer32(size), f"{hr}.6.{i}": Integer32(used)})
+    return run(d)["storage"]
+VCSA = [("/", 4096, 12000, 3900), ("INODE: /", 1, 3000, 100), ("/storage/log", 4096, 2500, 950), ("INODE: /storage/log", 1, 640, 3), ("/storage/containers/1/5f/rootfs", 4096, 12000, 3901), ("INODE: /storage/containers/1/5f/rootfs", 1, 3000, 100)]
+r = discs(*VCSA)
+check("each is one disk, with its bytes; a container's view of one is not another", [(x["name"], x["data"]["total"]) for x in r.items] == [("/", 12000 * 4096), ("/storage/log", 2500 * 4096)], r.items)
+check("the fullest is the result", r.value == "38%" and r.message == "/storage/log" and r.status == "OK", r)
+r = discs(*VCSA[:3], ("INODE: /storage/log", 1, 640, 620))
+check("one that is out of inodes still fails, by its name, and counts files, not bytes", r.status == "FAIL" and r.message == "/storage/log (inodes)" and r.items[-1]["name"] == "/storage/log (inodes)" and not r.items[-1]["data"], r)
+r = discs(VCSA[0], ("/data/rootfs", 4096, 900, 800))
+check("a disk of its own that is called rootfs stays", [x["name"] for x in r.items] == ["/", "/data/rootfs"], r.items)
+
 print("== switched-off checks")
 r = run(BASE, opts={"disabled": {"snmp:cpu", "snmp:bandwidth"}})
 check("disabled checks are not run", "cpu" not in r and "bandwidth" not in r and "memory" in r)

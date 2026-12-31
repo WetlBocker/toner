@@ -3,6 +3,7 @@
 Works on anything that answers standard MIBs (HOST-RESOURCES, IF-MIB, ENTITY-SENSOR, UCD-SNMP) and falls back
 to a few common vendor MIBs for CPU and memory. Checks a device does not support are left out, not failed.
 """
+import re
 import time
 
 from core import display, snmp
@@ -13,6 +14,8 @@ from .snmpextra import SnmpExtras
 N = snmp.NAMES
 HR_RAM = "1.3.6.1.2.1.25.2.1.2"
 HR_DISK = "1.3.6.1.2.1.25.2.1.4"
+INODES = re.compile(r"^INODES?:\s*(.+)$", re.I)                      # vCenter lists each file system a second time, as how many files it can hold
+CONTAINER = re.compile(r"/(?:rootfs|merged)$")                      # a container's view of a disk that is listed itself
 VIRTUAL_IF = {"24", "53", "131", "135", "136", "142", "161"}      # loopback, virtual, tunnel, vlan, lag helpers
 
 
@@ -107,21 +110,26 @@ class SnmpDriver(SnmpExtras, Driver):
         c = self.c
         base = N["hrStorageType"][:-2]
         types, descr, unit, size, used = (c.try_column(f"{base}.{i}") for i in (2, 3, 4, 5, 6))
-        worst, disks = None, []
-        for i, t in types.items():
-            if str(t) != HR_DISK and text_of(t) != "hrStorageFixedDisk":
+        t = self.th["disk"]
+        found, disks = [], []                                          # (percent, name, {'used', 'total'} in bytes, or None where it is files that are counted)
+        for i, kind in types.items():
+            if str(kind) != HR_DISK and text_of(kind) != "hrStorageFixedDisk":
                 continue
             s, un = number_of(size.get(i)), number_of(used.get(i))
             if not s or un is None:
                 continue
-            pct = un / s * 100
-            unit_b = number_of(unit.get(i), 1) or 1
-            disks.append(self.item(text_of(descr.get(i, i)), numeric=float(pct), data={"used": un * unit_b, "total": s * unit_b}))
-            if worst is None or pct > worst[0]:
-                worst = (pct, text_of(descr.get(i, i)))
-        if worst is None:
+            name, unit_b = text_of(descr.get(i, i)), number_of(unit.get(i), 1) or 1
+            files = INODES.match(name)
+            found.append((un / s * 100, f"{files.group(1)} (inodes)" if files else name, None if files else {"used": un * unit_b, "total": s * unit_b}))
+        own = [(pct, d["total"]) for pct, name, d in found if d and not CONTAINER.search(name)]
+        again = {name for pct, name, d in found if d and CONTAINER.search(name) and any(d["total"] == total and abs(pct - p) < 1 for p, total in own)}
+        found = [x for x in found if x[1].removesuffix(" (inodes)") not in again]
+        if not found:
             return []
-        t = self.th["disk"]
+        for pct, name, d in found:
+            if d or grade(pct, t["warn"], t["fail"]) != OK:            # a disk out of inodes is as full as one out of space; else they are not worth a line
+                disks.append(self.item(name, numeric=float(pct), data=d))
+        worst = max(found, key=lambda x: x[0])
         return self.result("storage", grade(worst[0], t["warn"], t["fail"]), f"{worst[0]:.0f}%", worst[1],
                            numeric=float(worst[0]), items=disks)
 

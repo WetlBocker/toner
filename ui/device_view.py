@@ -21,6 +21,8 @@ from ui.widgets import FlowLayout, GroupPicker, StatusDelegate
 from ui import chartspec, status as st, theme, viewonly
 from ui.webchart import ChartView, fit_text
 
+DISKS = 6                            # a device with more has dials for the fullest: two rows with CPU and memory
+
 
 class _Job(Thread):
     done = Signal(object)
@@ -248,12 +250,16 @@ class DeviceView(QDialog):
         self.gauges_lay = FlowLayout(8, 8)
         self.gauges_lay.setContentsMargins(0, 0, 0, 0)
         self.gauges.setLayout(self.gauges_lay)
-        self._gauges = []
+        self._gauges, self._every_disk = [], ""          # ... and the device whose disks are all shown
+        self.more_disks = QPushButton()
+        self.more_disks.setAutoDefault(False)
+        self.more_disks.clicked.connect(self._toggle_disks)
         over = QWidget()
         ol = QVBoxLayout(over)
         ol.setContentsMargins(0, SPACE["gap"], 0, 0)
         ol.setSpacing(SPACE["gap"])
         ol.addWidget(self.gauges)
+        ol.addWidget(self.more_disks, 0, Qt.AlignmentFlag.AlignLeft)
         ol.addWidget(self.summary, 1)
 
         self.pick = GroupPicker(all_text="Choose checks", noun="checks", clear_text="Clear selection")
@@ -309,7 +315,13 @@ class DeviceView(QDialog):
         self.cfg_view.currentIndexChanged.connect(self.show_config)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(over, "Overview")
+        self.summary.setMinimumHeight(240)             # below many dials the page scrolls, so that the window never grows past the screen
+        self.over_scroll = QScrollArea()
+        self.over_scroll.setWidgetResizable(True)
+        self.over_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.over_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.over_scroll.setWidget(over)
+        self.tabs.addTab(self.over_scroll, "Overview")
         self.tabs.addTab(hist, "History")
         self.tabs.addTab(trend_tab, "Trends")
         self.vuln = VulnTab()
@@ -394,6 +406,10 @@ class DeviceView(QDialog):
         self.summary._fill_checks()
         self._fill_gauges()
 
+    def _toggle_disks(self):
+        self._every_disk = "" if self._every_disk == self.dev["name"] else self.dev["name"]
+        self._fill_gauges()
+
     def _fill_gauges(self):
         """The Overview dials: CPU, memory, one per disk (a TrueNAS pool each, from its '<device> / <pool>' rows) and one per WAN
         link, from the latest readings. Nothing with a number means no dials and no empty strip."""
@@ -419,6 +435,14 @@ class DeviceView(QDialog):
                 dials[key].append((display.said(display.check_name(check), it["name"]) + size, float(it["numeric"])))
             if not shown and r.get("numeric") is not None:                       # no items (an older row): the row's own number
                 dials[key].append((display.check_name(check), float(r["numeric"])))
+        disks, warn = dials["disk"], (th.get("disk") or {}).get("warn")
+        fullest = sorted(disks, key=lambda d: -d[1])
+        few = fullest[:max(DISKS, sum(bool(warn) and v >= warn for _t, v in disks))]      # one that is past its limit is never left out
+        every = self._every_disk == self.dev["name"]
+        self.more_disks.setVisible(len(few) < len(disks))
+        self.more_disks.setText(f"Show the {len(few)} fullest disks" if every else f"Show all {len(disks)} disks")
+        if len(few) < len(disks) and not every:
+            dials["disk"] = few
         for key, found in dials.items():
             limits = th.get(key) or {}
             for title, value in found:

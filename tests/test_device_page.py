@@ -49,7 +49,7 @@ ASA = "9.12(4)67 (asa9-12-4-67-smp-k8.bin), read 8 Nov 2026 at 23:31, with the l
 assert len(ASA) >= 120
 dev = lambda name, vendor, **k: db.save_device(dict(name=name, vendor=vendor, host="10.0.0.1", port=0, platform="", username="u", site="default", verify_ssl=0,
                                                     ha_expected=0, enabled=1, location="", details=k.get("details", ""), folder_id=None))
-dev("fw", "fortinet", details=ASA); dev("nas", "truenas"); dev("rtr", "cisco"); dev("sw2", "juniper")
+dev("fw", "fortinet", details=ASA); dev("nas", "truenas"); dev("rtr", "cisco"); dev("sw2", "juniper"); dev("vc", "vmware")
 item = lambda name, numeric=None, status=None, text="", **data: {"name": name, "numeric": numeric, "status": status, "text": text, "data": data}
 GB = 1024 ** 3
 db.save_run([Result("fw", "cpu", "OK", "12%", numeric=12.0), Result("fw", "memory", "OK", "40%", numeric=40.0),
@@ -62,7 +62,8 @@ db.save_run([Result("fw", "cpu", "OK", "12%", numeric=12.0), Result("fw", "memor
              Result("nas", "cpu", "OK", "5%", numeric=5.0), Result("nas", "memory", "OK", "20%", numeric=20.0),
              Result("nas", "disks", "OK", "41 °C", numeric=41.0, items=[item("ada0", 41.0, "OK")]),
              Result("nas", "datasets", "OK", "2 dataset(s)", numeric=70.0, items=[item("tank/a", 70.0, used=7.0, total=10.0)])]
-            + [Result(f"nas / {p}", "pool space", "OK", f"{v:.0f}%", numeric=v, items=[item(p, v, used=v * GB, total=100 * GB)]) for p, v in (("tank", 55.0), ("backup", 25.0))])
+            + [Result(f"nas / {p}", "pool space", "OK", f"{v:.0f}%", numeric=v, items=[item(p, v, used=v * GB, total=100 * GB)]) for p, v in (("tank", 55.0), ("backup", 25.0))]
+            + [Result("vc", "cpu", "OK", "20%", numeric=20.0), Result("vc", "storage", "OK", "38%", numeric=38.0, items=[item(f"/storage/{i}", float(i), used=i * GB, total=100 * GB) for i in range(1, 21)])])
 time.sleep(1.05)
 
 import ui.device_view as DV
@@ -79,6 +80,16 @@ check("a WAN dial is its link's percentage, out of 100", wan["data"][0]["value"]
 N = DV.DeviceView(db.find_device("nas")); N.show(); spin(50)
 check("TrueNAS: one dial per pool from its '<device> / <pool>' rows; not SMART disks, not datasets",
       names(N) == ["CPU dial", "Memory dial", "Pool Space: backup dial", "Pool Space: tank dial"], names(N))
+C = DV.DeviceView(db.find_device("vc")); C.show(); spin(50)
+check("many disks: the six fullest, fullest first, and a button for the rest", names(C) == ["CPU dial"] + [f"Storage: /storage/{i} dial" for i in range(20, 14, -1)] and C.more_disks.isVisible() and C.more_disks.text() == "Show all 20 disks", (names(C), C.more_disks.text()))
+C.more_disks.click(); check("...which shows them all, in the device's order", names(C)[1:] == [f"Storage: /storage/{i} dial" for i in range(1, 21)] and C.more_disks.text() == "Show the 6 fullest disks", (names(C), C.more_disks.text()))
+spin(50); bar = C.over_scroll.verticalScrollBar(); bottom = max(g.geometry().bottom() for g in C._gauges)
+check("...the page scrolls to the last of them and the checks under it; the window keeps its size", bar.maximum() > 0 and C.gauges.height() >= bottom and C.summary.height() >= 240 and C.height() == 680, (bar.maximum(), C.gauges.height(), bottom, C.summary.height(), C.height()))
+C.more_disks.click(); check("...and back", len(names(C)) == 7)
+real_th = db.thresholds_for
+db.thresholds_for = lambda d: {**real_th(d), "disk": {"warn": 11, "fail": 95}}; C._fill_gauges()
+check("one that is past its limit is never left out", len(names(C)) == 11 and C.more_disks.text() == "Show all 20 disks", names(C)); db.thresholds_for = real_th
+check("a few disks need no button", not V.more_disks.isVisible() and not N.more_disks.isVisible())
 
 print("== Facts")
 def facts(form):
