@@ -53,9 +53,11 @@ def devices_down(part, h, devices):
 
 
 def vpns_down(h, read_networks, read_connections):
-    """Why UniFi rates a site's VPN badly: its tunnels and VPN clients that are not connected, by name. The list of connections has an entry for
-    each one that is up or coming up, by the id of its network; one that is not in it is down. What can't be read or matched leaves the
-    two numbers UniFi gives with the rating. Of the networks only these fields are read: the list also holds VPN keys."""
+    """(why UniFi rates a site's VPN badly, whether every VPN is connected all the same): its tunnels and VPN clients that are not connected,
+    by name. The list of connections has an entry for each one that is up or coming up, by the id of its network; one that is not in it is
+    down. What can't be read or matched leaves the two numbers UniFi gives with the rating. The rating is known to say "error" with an
+    SD-WAN tunnel up (Network 10.6 and 11.1), so the connections are believed over it. Of the networks only these fields are read: the
+    list also holds VPN keys."""
     try:
         vpns = {str(n["_id"]): str(n.get("name") or "VPN without a name") for n in read_networks()
                 if n.get("purpose") in ("site-vpn", "vpn-client") and n.get("enabled") is not False}
@@ -65,11 +67,11 @@ def vpns_down(h, read_networks, read_connections):
         vpns = {}
     down = [f"{name} ({state.get(i) or 'not connected'})" for i, name in vpns.items() if state.get(i) != "connected"]
     if down:
-        return listed(down)
+        return listed(down), False
     if vpns:
-        return "every VPN is connected, so UniFi's rating may be wrong"
+        return f"every VPN is connected, though UniFi's own rating is \"{h.get('status', '?')}\"", True
     up, off = h.get("site_to_site_num_active"), h.get("site_to_site_num_inactive")
-    return f"site-to-site VPNs: {up or 0} up, {off} down" if off else ""
+    return (f"site-to-site VPNs: {up or 0} up, {off} down" if off else ""), False
 
 
 class UnifiDriver(Driver):
@@ -116,13 +118,14 @@ class UnifiDriver(Driver):
         out = []
         for h in health if self.enabled("site health") else []:
             ok = h.get("status") in ("ok", "unknown")
-            part, why = h["subsystem"], ""
+            part, value, why = h["subsystem"], h.get("status", "?"), ""
             if not ok and part == "vpn":                 # asked for only now: a healthy site costs the console no more calls
-                why = vpns_down(h, lambda: get(f"{api}/rest/networkconf"),
-                                lambda: read(f"{base}/proxy/network/v2/api/site/{match['name']}/vpn/connections"))
+                why, ok = vpns_down(h, lambda: get(f"{api}/rest/networkconf"),
+                                    lambda: read(f"{base}/proxy/network/v2/api/site/{match['name']}/vpn/connections"))
+                value = "connected" if ok else value
             elif not ok:
                 why = devices_down(part, h, devices)
-            out.append(self.result(f"site {part}", OK if ok else WARN, h.get("status", "?"), why))
+            out.append(self.result(f"site {part}", OK if ok else WARN, value, why))
         own = own_device(devices, d.get("host"))
         for dev in devices:
             self.safe(out, "device", lambda dev=dev: self.check_device(dev, dev is own))
