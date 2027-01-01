@@ -14,7 +14,7 @@ from core import db
 from core import assistant as AI
 from core.assistant import agent, store, tools as T
 from core.threads import Thread
-from ui import brandicons, motion, theme
+from ui import brandicons, icons, motion, theme
 from ui.kit import CommandBar, heading
 from ui.panels import fit_rows
 from ui.theme import SPACE
@@ -224,6 +224,14 @@ class AssistantPanel(QWidget):
         self.model_line = QLabel("")
         self.model_line.setProperty("muted", True)
         self.model_line.setWordWrap(True)
+        self.close_btn = QPushButton()                       # always there: the round button, which also closes the panel, hides while not connected
+        self.close_btn.setProperty("ghost", True)
+        self.close_btn.setProperty("iconOnly", True)
+        self.close_btn.setFixedSize(32, 32)
+        self.close_btn.setToolTip("Close the Assistant")
+        self.close_btn.setAccessibleName("Close the Assistant")
+        self.close_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.close_btn.clicked.connect(self.close_requested)
         self.view = QTextBrowser()                           # a browser, so the Sources links open in the system browser
         self.view.setOpenExternalLinks(True)
         self.view.setOpenLinks(False)                        # nothing is followed by the widget itself: the text is the model's
@@ -254,6 +262,7 @@ class AssistantPanel(QWidget):
         head.addWidget(self.mark)
         head.addWidget(self.title)
         head.addWidget(self.model_line, 1)
+        head.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
         self.transcript = QFrame()                           # the conversation in a card, like the rest of the app's panels
         self.transcript.setProperty("card", True)
         tl = QVBoxLayout(self.transcript)
@@ -274,6 +283,12 @@ class AssistantPanel(QWidget):
         self.entries = []                           # what the transcript holds, for the tests and for reloading
         self._answer_start = None
         self.show_model()
+        self.restyle()
+
+    def restyle(self):
+        """The close button's icon, in the theme's colours."""
+        t = theme.current() or {}
+        self.close_btn.setIcon(icons.icon("close", t.get("icon", t.get("muted", "#888888")), t.get("text", "#000000")))
 
     # ---- which conversation
     def conv_id(self):
